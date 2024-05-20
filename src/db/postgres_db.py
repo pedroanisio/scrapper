@@ -1,4 +1,4 @@
-# scraper/db/postgres_db.py
+# src/db/postgres_db.py
 import psycopg2
 from datetime import datetime, timezone
 from .database import IDatabase

@@ -1,4 +1,4 @@
-# scraper/db/sqlite_db.py
+# src/db/sqlite_db.py
 import sqlite3
 from datetime import datetime, timezone
 from .database import IDatabase

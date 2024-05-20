@@ -1,10 +1,10 @@
-# scraper/api/routes.py
+# src/api/routes.py
 from fastapi import APIRouter, Depends, HTTPException
 from services.browser import Browser
 from services.navigation import Navigator
 from services.content_extractor import ContentExtractor
 from db.factory import DatabaseFactory
-from api.schemas import ScrapeRequest, ScrapeResponse
+from api.schemas import ScrapeRequest, ScrapeResponse, SearchRequest, SearchResponse
 from config import settings
 
 router = APIRouter()
@@ -41,3 +41,17 @@ def scrape(request: ScrapeRequest, db=Depends(get_db)):
         raise HTTPException(status_code=400, detail="Failed to scrape content")
     finally:
         browser.close_browser()
+
+@router.get("/search", response_model=SearchResponse)
+def search(request: SearchRequest, db=Depends(get_db)):
+    if request.url:
+        scraps = db.get_scrap_by_url(str(request.url), request.page, request.per_page)
+        total = len(scraps)
+    else:
+        scraps = db.get_all_scraps(request.page, request.per_page)
+        total = len(scraps)
+        
+    return SearchResponse(
+        scraps=[ScrapeResponse(url=scrap[1], content=scrap[2]) for scrap in scraps],
+        total=total
+    )
