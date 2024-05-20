@@ -1,0 +1,71 @@
+# scraper/db/postgres_db.py
+import psycopg2
+from datetime import datetime, timezone
+from .database import IDatabase
+from .base_db import BaseDB
+
+class PostgresDB(IDatabase, BaseDB):
+    def __init__(self, db_name="scraped_data", user="user", password="password", host="localhost", port="5432"):
+        self.connection = psycopg2.connect(
+            dbname=db_name,
+            user=user,
+            password=password,
+            host=host,
+            port=port
+        )
+        self.create_table()
+
+    def create_table(self):
+        with self.connection:
+            with self.connection.cursor() as cursor:
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS scraps (
+                        id SERIAL PRIMARY KEY,
+                        url TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        timestamp TIMESTAMPTZ NOT NULL,
+                        size INTEGER NOT NULL,
+                        md5_hash TEXT NOT NULL,
+                        UNIQUE(url, md5_hash)
+                    )
+                """)
+                self.connection.commit()
+
+    def store_scrap(self, url, content):
+        timestamp = datetime.now(timezone.utc).isoformat()
+        size = len(content)
+        md5_hash = self.generate_md5_hash(content)
+
+        if self.is_md5_unique(md5_hash):
+            with self.connection:
+                with self.connection.cursor() as cursor:
+                    try:
+                        cursor.execute("""
+                            INSERT INTO scraps (url, content, timestamp, size, md5_hash)
+                            VALUES (%s, %s, %s, %s, %s)
+                        """, (url, content, timestamp, size, md5_hash))
+                        self.connection.commit()
+                    except psycopg2.IntegrityError:
+                        print(f"Record with URL {url} already exists.")
+        else:
+            print(f"Record with MD5 hash {md5_hash} already exists.")
+
+    def is_md5_unique(self, md5_hash):
+        with self.connection:
+            with self.connection.cursor() as cursor:
+                cursor.execute("SELECT 1 FROM scraps WHERE md5_hash = %s", (md5_hash,))
+                return cursor.fetchone() is None
+
+    def get_all_scraps(self, page: int, per_page: int):
+        offset = (page - 1) * per_page
+        with self.connection:
+            with self.connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM scraps LIMIT %s OFFSET %s", (per_page, offset))
+                return cursor.fetchall()
+
+    def get_scrap_by_url(self, url, page: int, per_page: int):
+        offset = (page - 1) * per_page
+        with self.connection:
+            with self.connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM scraps WHERE url = %s LIMIT %s OFFSET %s", (url, per_page, offset))
+                return cursor.fetchall()

@@ -1,0 +1,7 @@
+fastapi
+pydantic
+pydantic-settings
+uvicorn
+selenium
+webdriver-manager
+psycopg2-binary
