@@ -27,7 +27,7 @@ def get_db():
 
 @router.post("/scrape", response_model=ScrapeResponse)
 def scrape(request: ScrapeRequest, db=Depends(get_db)):
-    browser = Browser(request.headless)
+    browser = Browser()
     driver = browser.get_driver()
     navigator = Navigator(driver, str(request.url))
     content_extractor = ContentExtractor(driver)
