@@ -45,7 +45,7 @@ def scrape(request: ScrapeRequest, db=Depends(get_db)):
 @router.get("/search", response_model=SearchResponse)
 def search(request: SearchRequest, db=Depends(get_db)):
     if request.url:
-        scraps = db.get_scrap_by_url(str(request.url), request.page, request.per_page)
+        scraps = db.search_scrap_by_url(str(request.url), request.page, request.per_page)
         total = len(scraps)
     else:
         scraps = db.get_all_scraps(request.page, request.per_page)

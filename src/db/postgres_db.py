@@ -69,3 +69,11 @@ class PostgresDB(IDatabase, BaseDB):
             with self.connection.cursor() as cursor:
                 cursor.execute("SELECT * FROM scraps WHERE url = %s LIMIT %s OFFSET %s", (url, per_page, offset))
                 return cursor.fetchall()
+
+    def search_scrap_by_url(self, url, page: int, per_page: int):
+        offset = (page - 1) * per_page
+        like_url = f"%{url}%"
+        with self.connection:
+            with self.connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM scraps WHERE url LIKE %s LIMIT %s OFFSET %s", (like_url, per_page, offset))
+                return cursor.fetchall()

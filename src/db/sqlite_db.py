@@ -57,3 +57,10 @@ class SQLiteDB(IDatabase, BaseDB):
         with self.connection:
             cursor = self.connection.execute("SELECT * FROM scraps WHERE url = ? LIMIT ? OFFSET ?", (url, per_page, offset))
             return cursor.fetchall()
+
+    def search_scrap_by_url(self, url, page: int, per_page: int):
+        offset = (page - 1) * per_page
+        like_url = f"%{url}%"
+        with self.connection:
+            cursor = self.connection.execute("SELECT * FROM scraps WHERE url LIKE ? LIMIT ? OFFSET ?", (like_url, per_page, offset))
+            return cursor.fetchall()

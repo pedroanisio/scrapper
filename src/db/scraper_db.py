@@ -1,4 +1,4 @@
-# scraper_db/scraper_db.py
+# src/db/scraper_db.py
 from .database import IDatabase
 
 class ScraperDB:
@@ -13,3 +13,6 @@ class ScraperDB:
 
     def get_scrap_by_url(self, url, page: int, per_page: int):
         return self.database.get_scrap_by_url(url, page, per_page)
+
+    def search_scrap_by_url(self, url, page: int, per_page: int):
+        return self.database.search_scrap_by_url(url, page, per_page)
