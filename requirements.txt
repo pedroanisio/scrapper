@@ -1,7 +1,7 @@
-fastapi
-pydantic
-pydantic-settings
-uvicorn
-selenium
-webdriver-manager
-psycopg2-binary
+fastapi==0.111.0
+psycopg2_binary==2.9.9
+pydantic==2.7.1
+pydantic_settings==2.2.1
+selenium==4.21.0
+uvicorn==0.29.0
+webdriver_manager==4.0.1

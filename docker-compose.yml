@@ -1,0 +1,32 @@
+version: '3.8'
+
+services:
+  web:
+    build: .
+    container_name: web_scraper_api
+    command: uvicorn src.app:app --host 0.0.0.0 --port 5006
+    ports:
+      - "5006:5006"
+    depends_on:
+      - db
+    environment:
+      POSTGRES_DB: scraped_data
+      POSTGRES_USER: web_scraper_api
+      POSTGRES_PASSWORD: aYCbTjrq9SvcLy
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+    volumes:
+      - .:/app
+
+  db:
+    image: postgres:16
+    container_name: postgres_db
+    environment:
+      POSTGRES_DB: scraped_data
+      POSTGRES_USER: web_scraper_api
+      POSTGRES_PASSWORD: aYCbTjrq9SvcLy
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:

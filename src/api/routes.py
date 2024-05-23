@@ -1,11 +1,11 @@
 # src/api/routes.py
 from fastapi import APIRouter, Depends, HTTPException, Query
-from services.browser import Browser
-from services.navigation import Navigator
-from services.content_extractor import ContentExtractor
-from db.factory import DatabaseFactory
-from api.schemas import ScrapeRequest, ScrapeResponse, SearchRequest, SearchResponse
-from config import settings
+from src.services.browser import Browser
+from src.services.navigation import Navigator
+from src.services.content_extractor import ContentExtractor
+from src.db.factory import DatabaseFactory
+from src.api.schemas import ScrapeRequest, ScrapeResponse, SearchRequest, SearchResponse
+from src.config import settings
 from typing import Optional
 
 router = APIRouter()
