@@ -1,11 +1,12 @@
 # src/api/routes.py
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from services.browser import Browser
 from services.navigation import Navigator
 from services.content_extractor import ContentExtractor
 from db.factory import DatabaseFactory
 from api.schemas import ScrapeRequest, ScrapeResponse, SearchRequest, SearchResponse
 from config import settings
+from typing import Optional
 
 router = APIRouter()
 
@@ -43,12 +44,17 @@ def scrape(request: ScrapeRequest, db=Depends(get_db)):
         browser.close_browser()
 
 @router.get("/search", response_model=SearchResponse)
-def search(request: SearchRequest, db=Depends(get_db)):
-    if request.url:
-        scraps = db.search_scrap_by_url(str(request.url), request.page, request.per_page)
+def search(
+    url: Optional[str] = Query(None),
+    page: int = Query(1, gt=0),
+    per_page: int = Query(10, gt=0),
+    db=Depends(get_db)
+):
+    if url:
+        scraps = db.search_scrap_by_url(url, page, per_page)
         total = len(scraps)
     else:
-        scraps = db.get_all_scraps(request.page, request.per_page)
+        scraps = db.get_all_scraps(page, per_page)
         total = len(scraps)
         
     return SearchResponse(
