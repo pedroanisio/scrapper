@@ -134,7 +134,7 @@ class SQLiteDB(IDatabase, BaseDB):
         Returns:
             list: List of scraps matching the URL.
         """
-        offset = (page - 1) * per page
+        offset = (page - 1) * per_page
         with self.connection:
             cursor = self.connection.execute("SELECT * FROM scraps WHERE url = ? LIMIT ? OFFSET ?", (url, per_page, offset))
             return cursor.fetchall()
