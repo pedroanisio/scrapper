@@ -1,9 +1,15 @@
-# src/services/browser.py
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
 class Browser:
+    """
+    Singleton class for managing a Selenium WebDriver instance.
+
+    Attributes:
+        headless (bool): Whether the browser should run in headless mode.
+        driver (WebDriver): Selenium WebDriver instance.
+    """
     _instance = None
 
     def __new__(cls, *args, **kwargs):
@@ -18,6 +24,9 @@ class Browser:
             self.initialized = True
 
     def setup_browser(self):
+        """
+        Set up the Selenium WebDriver with the specified options.
+        """
         options = webdriver.ChromeOptions()
         if self.headless:
             options.add_argument('--headless')
@@ -34,11 +43,20 @@ class Browser:
         self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
 
     def get_driver(self):
+        """
+        Get the Selenium WebDriver instance, setting it up if necessary.
+
+        Returns:
+            WebDriver: Selenium WebDriver instance.
+        """
         if not self.driver:
             self.setup_browser()
         return self.driver
 
     def close_browser(self):
+        """
+        Close the Selenium WebDriver instance.
+        """
         if self.driver:
             self.driver.quit()
             self.driver = None

@@ -1,11 +1,27 @@
-# src/db/postgres_db.py
 import psycopg2
 from datetime import datetime, timezone
 from .database import IDatabase
 from .base_db import BaseDB
 
 class PostgresDB(IDatabase, BaseDB):
+    """
+    Class to interact with a PostgreSQL database for storing and retrieving scraped data.
+
+    Attributes:
+        connection (psycopg2.connection): PostgreSQL database connection.
+    """
+
     def __init__(self, db_name="scraped_data", user="user", password="password", host="localhost", port="5432"):
+        """
+        Initialize the PostgresDB with database connection details.
+
+        Args:
+            db_name (str): Name of the PostgreSQL database.
+            user (str): PostgreSQL user.
+            password (str): PostgreSQL password.
+            host (str): PostgreSQL host.
+            port (str): PostgreSQL port.
+        """
         self.connection = psycopg2.connect(
             dbname=db_name,
             user=user,
@@ -16,6 +32,9 @@ class PostgresDB(IDatabase, BaseDB):
         self.create_table()
 
     def create_table(self):
+        """
+        Create the table for storing scraped data if it does not exist.
+        """
         with self.connection:
             with self.connection.cursor() as cursor:
                 cursor.execute("""
@@ -32,6 +51,13 @@ class PostgresDB(IDatabase, BaseDB):
                 self.connection.commit()
 
     def store_scrap(self, url, content):
+        """
+        Store the scraped content in the database.
+
+        Args:
+            url (str): The URL of the scraped page.
+            content (str): The content of the scraped page.
+        """
         timestamp = datetime.now(timezone.utc).isoformat()
         size = len(content)
         md5_hash = self.generate_md5_hash(content)
@@ -51,12 +77,31 @@ class PostgresDB(IDatabase, BaseDB):
             print(f"Record with MD5 hash {md5_hash} already exists.")
 
     def is_md5_unique(self, md5_hash):
+        """
+        Check if the MD5 hash is unique in the database.
+
+        Args:
+            md5_hash (str): The MD5 hash to check.
+
+        Returns:
+            bool: True if the MD5 hash is unique, False otherwise.
+        """
         with self.connection:
             with self.connection.cursor() as cursor:
                 cursor.execute("SELECT 1 FROM scraps WHERE md5_hash = %s", (md5_hash,))
                 return cursor.fetchone() is None
 
     def get_all_scraps(self, page: int, per_page: int):
+        """
+        Retrieve all scraps from the database with pagination.
+
+        Args:
+            page (int): Page number.
+            per_page (int): Number of items per page.
+
+        Returns:
+            list: List of scraps.
+        """
         offset = (page - 1) * per_page
         with self.connection:
             with self.connection.cursor() as cursor:
@@ -64,6 +109,17 @@ class PostgresDB(IDatabase, BaseDB):
                 return cursor.fetchall()
 
     def get_scrap_by_url(self, url, page: int, per_page: int):
+        """
+        Retrieve scraps by URL from the database with pagination.
+
+        Args:
+            url (str): The URL to filter by.
+            page (int): Page number.
+            per_page (int): Number of items per page.
+
+        Returns:
+            list: List of scraps matching the URL.
+        """
         offset = (page - 1) * per_page
         with self.connection:
             with self.connection.cursor() as cursor:
@@ -71,6 +127,17 @@ class PostgresDB(IDatabase, BaseDB):
                 return cursor.fetchall()
 
     def search_scrap_by_url(self, url, page: int, per_page: int):
+        """
+        Search scraps by URL pattern from the database with pagination.
+
+        Args:
+            url (str): The URL pattern to search for.
+            page (int): Page number.
+            per_page (int): Number of items per page.
+
+        Returns:
+            list: List of scraps matching the URL pattern.
+        """
         offset = (page - 1) * per_page
         like_url = f"%{url}%"
         with self.connection:

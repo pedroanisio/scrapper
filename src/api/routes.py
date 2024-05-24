@@ -1,4 +1,3 @@
-# src/api/routes.py
 from fastapi import APIRouter, Depends, HTTPException, Query
 from src.services.browser import Browser
 from src.services.navigation import Navigator
@@ -11,6 +10,15 @@ from typing import Optional
 router = APIRouter()
 
 def get_db():
+    """
+    Dependency function to get the appropriate database instance based on configuration.
+
+    Returns:
+        IDatabase: An instance of a database.
+
+    Raises:
+        HTTPException: If the database type is unknown.
+    """
     db_type = settings.database_type
     if db_type == "sqlite":
         return DatabaseFactory.create_database(db_type, db_name=settings.sqlite_db)
@@ -28,6 +36,19 @@ def get_db():
 
 @router.post("/scrape", response_model=ScrapeResponse)
 def scrape(request: ScrapeRequest, db=Depends(get_db)):
+    """
+    Endpoint to scrape content from a given URL and store it in the database.
+
+    Args:
+        request (ScrapeRequest): The scrape request containing the URL.
+        db (IDatabase): The database instance (injected).
+
+    Returns:
+        ScrapeResponse: The scrape response containing the URL and content.
+
+    Raises:
+        HTTPException: If scraping the content fails.
+    """
     browser = Browser()
     driver = browser.get_driver()
     navigator = Navigator(driver, str(request.url))
@@ -50,6 +71,18 @@ def search(
     per_page: int = Query(10, gt=0),
     db=Depends(get_db)
 ):
+    """
+    Endpoint to search scraps in the database by URL pattern with pagination.
+
+    Args:
+        url (Optional[str]): The URL pattern to search for (optional).
+        page (int): Page number for pagination.
+        per_page (int): Number of items per page for pagination.
+        db (IDatabase): The database instance (injected).
+
+    Returns:
+        SearchResponse: The search response containing the list of scraps and total count.
+    """
     if url:
         scraps = db.search_scrap_by_url(url, page, per_page)
         total = len(scraps)

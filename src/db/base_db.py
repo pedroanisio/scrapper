@@ -1,7 +1,14 @@
-# scraper_db/base_db.py
 import hashlib
 
 class BaseDB:
+    """
+    Base class for database operations that provides common functionality.
+
+    Methods:
+        generate_md5_hash(content): Generate the MD5 hash of the content.
+        is_md5_unique(md5_hash): Check if the MD5 hash is unique in the database.
+    """
+
     def generate_md5_hash(self, content):
         """
         Generate the MD5 hash of the content.
@@ -23,5 +30,8 @@ class BaseDB:
 
         Returns:
             bool: True if the MD5 hash is unique, False otherwise.
+
+        Raises:
+            NotImplementedError: This method should be overridden by subclasses.
         """
         raise NotImplementedError("This method should be overridden by subclasses")

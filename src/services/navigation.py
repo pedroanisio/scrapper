@@ -1,4 +1,3 @@
-# src/services/navigation.py
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.common.by import By
@@ -7,7 +6,7 @@ import time
 
 class Navigator:
     """
-    Navigator class to handle web navigation with retry functionality.
+    Class to handle web navigation with retry functionality.
 
     Attributes:
         driver (WebDriver): Selenium WebDriver instance.

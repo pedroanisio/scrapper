@@ -1,10 +1,9 @@
-# src/services/content_extractor.py
 from selenium.webdriver.common.by import By
 import traceback
 
 class ContentExtractor:
     """
-    ContentExtractor class to handle content extraction from web pages.
+    Class to handle content extraction from web pages using Selenium WebDriver.
 
     Attributes:
         driver (WebDriver): Selenium WebDriver instance.
