@@ -48,6 +48,13 @@ class PostgresDB(IDatabase, BaseDB):
                         UNIQUE(url, md5_hash)
                     )
                 """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS extracted_texts (
+                        id SERIAL PRIMARY KEY,
+                        scrap_id INTEGER NOT NULL REFERENCES scraps(id) ON DELETE CASCADE,
+                        text_content TEXT NOT NULL
+                    )
+                """)
                 self.connection.commit()
 
     def store_scrap(self, url, content):
@@ -57,6 +64,9 @@ class PostgresDB(IDatabase, BaseDB):
         Args:
             url (str): The URL of the scraped page.
             content (str): The content of the scraped page.
+
+        Returns:
+            int: The ID of the stored content.
         """
         timestamp = datetime.now(timezone.utc).isoformat()
         size = len(content)
@@ -68,13 +78,48 @@ class PostgresDB(IDatabase, BaseDB):
                     try:
                         cursor.execute("""
                             INSERT INTO scraps (url, content, timestamp, size, md5_hash)
-                            VALUES (%s, %s, %s, %s, %s)
+                            VALUES (%s, %s, %s, %s, %s) RETURNING id
                         """, (url, content, timestamp, size, md5_hash))
                         self.connection.commit()
+                        return cursor.fetchone()[0]
                     except psycopg2.IntegrityError:
                         print(f"Record with URL {url} already exists.")
+                        return None
         else:
             print(f"Record with MD5 hash {md5_hash} already exists.")
+            return None
+
+    def store_extracted_text(self, content_id, text_content):
+        """
+        Store the extracted text content in the database.
+
+        Args:
+            content_id (int): The ID of the stored content.
+            text_content (str): The extracted text content.
+        """
+        with self.connection:
+            with self.connection.cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO extracted_texts (scrap_id, text_content)
+                    VALUES (%s, %s)
+                """, (content_id, text_content))
+                self.connection.commit()
+
+    def get_html_content(self, content_id):
+        """
+        Retrieve HTML content from the database based on content ID.
+
+        Args:
+            content_id (int): The ID of the stored content.
+
+        Returns:
+            str: The HTML content.
+        """
+        with self.connection:
+            with self.connection.cursor() as cursor:
+                cursor.execute("SELECT content FROM scraps WHERE id = %s", (content_id,))
+                result = cursor.fetchone()
+                return result[0] if result else None
 
     def is_md5_unique(self, md5_hash):
         """

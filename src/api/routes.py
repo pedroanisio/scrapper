@@ -6,6 +6,8 @@ from src.db.factory import DatabaseFactory
 from src.api.schemas import ScrapeRequest, ScrapeResponse, SearchRequest, SearchResponse
 from src.config import settings
 from typing import Optional
+import asyncio
+from src.services.rabbitmq import RabbitMQ
 
 router = APIRouter()
 
@@ -49,6 +51,7 @@ def scrape(request: ScrapeRequest, db=Depends(get_db)):
     Raises:
         HTTPException: If scraping the content fails.
     """
+async def scrape(request: ScrapeRequest, db=Depends(get_db)):
     browser = Browser()
     driver = browser.get_driver()
     navigator = Navigator(driver, str(request.url))
@@ -58,7 +61,15 @@ def scrape(request: ScrapeRequest, db=Depends(get_db)):
         if navigator.navigate():
             content = content_extractor.get_content()
             if content:
-                db.store_scrap(str(request.url), content)  # Convert URL to string
+                db.store_scrap(str(request.url), content)
+                
+                # Send message to RabbitMQ
+                loop = asyncio.get_event_loop()
+                rabbitmq = RabbitMQ(loop)
+                await rabbitmq.connect()
+                await rabbitmq.publish_message("scrape_queue", str(request.url))
+                await rabbitmq.close()
+
                 return ScrapeResponse(url=request.url, content=content)
         raise HTTPException(status_code=400, detail="Failed to scrape content")
     finally:
