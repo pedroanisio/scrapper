@@ -1,5 +1,8 @@
 import aio_pika
 import asyncio
+import logging
+
+logger = logging.getLogger(__name__)
 
 class RabbitMQ:
     """
@@ -9,7 +12,7 @@ class RabbitMQ:
         connection (Connection): RabbitMQ connection.
         channel (Channel): RabbitMQ channel.
     """
-    def __init__(self, loop, url="amqp://guest:guest@localhost/"):
+    def __init__(self, loop, url="amqp://guest:guest@rabbitmq/"):
         """
         Initialize the RabbitMQ class.
 
@@ -22,12 +25,26 @@ class RabbitMQ:
         self.connection = None
         self.channel = None
 
-    async def connect(self):
+    async def connect(self, retries=5, delay=5):
         """
-        Connect to RabbitMQ.
+        Connect to RabbitMQ with retry logic.
+
+        Args:
+            retries (int): Number of retries.
+            delay (int): Delay between retries in seconds.
         """
-        self.connection = await aio_pika.connect_robust(self.url, loop=self.loop)
-        self.channel = await self.connection.channel()
+        for attempt in range(retries):
+            try:
+                self.connection = await aio_pika.connect_robust(self.url, loop=self.loop)
+                self.channel = await self.connection.channel()
+                logger.info("Connected to RabbitMQ")
+                return
+            except aio_pika.exceptions.AMQPConnectionError as e:
+                logger.error(f"Attempt {attempt + 1}/{retries} failed: {e}")
+                if attempt < retries - 1:
+                    await asyncio.sleep(delay)
+                else:
+                    raise
 
     async def publish_message(self, queue_name, message):
         """

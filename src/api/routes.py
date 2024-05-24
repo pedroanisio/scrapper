@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+import logging
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from src.services.browser import Browser
 from src.services.navigation import Navigator
 from src.services.content_extractor import ContentExtractor
@@ -9,6 +10,11 @@ from typing import Optional
 import asyncio
 from src.services.rabbitmq import RabbitMQ
 
+# Set up logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# Create the FastAPI router
 router = APIRouter()
 
 def get_db():
@@ -37,7 +43,7 @@ def get_db():
         raise HTTPException(status_code=500, detail="Unknown database type")
 
 @router.post("/scrape", response_model=ScrapeResponse)
-def scrape(request: ScrapeRequest, db=Depends(get_db)):
+async def scrape(request: ScrapeRequest, db=Depends(get_db)):
     """
     Endpoint to scrape content from a given URL and store it in the database.
 
@@ -51,7 +57,6 @@ def scrape(request: ScrapeRequest, db=Depends(get_db)):
     Raises:
         HTTPException: If scraping the content fails.
     """
-async def scrape(request: ScrapeRequest, db=Depends(get_db)):
     browser = Browser()
     driver = browser.get_driver()
     navigator = Navigator(driver, str(request.url))
@@ -61,17 +66,30 @@ async def scrape(request: ScrapeRequest, db=Depends(get_db)):
         if navigator.navigate():
             content = content_extractor.get_content()
             if content:
-                db.store_scrap(str(request.url), content)
-                
-                # Send message to RabbitMQ
-                loop = asyncio.get_event_loop()
-                rabbitmq = RabbitMQ(loop)
-                await rabbitmq.connect()
-                await rabbitmq.publish_message("scrape_queue", str(request.url))
-                await rabbitmq.close()
+                content_id = db.store_scrap(str(request.url), content)
+                if content_id:
+                    try:
+                        # Send message to RabbitMQ
+                        loop = asyncio.get_event_loop()
+                        rabbitmq = RabbitMQ(loop)
+                        await rabbitmq.connect()
+                        await rabbitmq.publish_message("scrape_queue", str(content_id))
+                        await rabbitmq.close()
 
-                return ScrapeResponse(url=request.url, content=content)
-        raise HTTPException(status_code=400, detail="Failed to scrape content")
+                        logger.info(f"Scraping successful for URL: {request.url}, content ID: {content_id}")
+                        return ScrapeResponse(url=request.url, content=content)
+                    except Exception as e:
+                        logger.error(f"Failed to send message to RabbitMQ: {e}")
+                        raise HTTPException(status_code=500, detail="Failed to send message to RabbitMQ")
+                else:
+                    logger.info(f"Record with URL {request.url} already exists.")
+                    raise HTTPException(status_code=status.HTTP_208_ALREADY_REPORTED, detail="Content already exists")
+            else:
+                logger.error("Failed to extract content from the webpage")
+                raise HTTPException(status_code=400, detail="Failed to extract content from the webpage")
+        else:
+            logger.error("Failed to navigate to the URL")
+            raise HTTPException(status_code=400, detail="Failed to navigate to the URL")
     finally:
         browser.close_browser()
 
@@ -94,14 +112,18 @@ def search(
     Returns:
         SearchResponse: The search response containing the list of scraps and total count.
     """
-    if url:
-        scraps = db.search_scrap_by_url(url, page, per_page)
-        total = len(scraps)
-    else:
-        scraps = db.get_all_scraps(page, per_page)
-        total = len(scraps)
-        
-    return SearchResponse(
-        scraps=[ScrapeResponse(url=scrap[1], content=scrap[2]) for scrap in scraps],
-        total=total
-    )
+    try:
+        if url:
+            scraps = db.search_scrap_by_url(url, page, per_page)
+            total = len(scraps)
+        else:
+            scraps = db.get_all_scraps(page, per_page)
+            total = len(scraps)
+
+        return SearchResponse(
+            scraps=[ScrapeResponse(url=scrap[1], content=scrap[2]) for scrap in scraps],
+            total=total
+        )
+    except Exception as e:
+        logger.error(f"Error searching scraps: {e}")
+        raise HTTPException(status_code=500, detail="Error searching scraps")
