@@ -4,7 +4,7 @@ from src.services.browser import Browser
 from src.services.navigation import Navigator
 from src.services.content_extractor import ContentExtractor
 from src.db.factory import DatabaseFactory
-from src.api.schemas import ScrapeRequest, ScrapeResponse, SearchRequest, SearchResponse
+from src.api.schemas import ScrapeRequest, ScrapeResponse, SearchRequest, SearchResponse, TextContentResponse
 from src.config import settings
 from typing import Optional
 import asyncio
@@ -127,3 +127,49 @@ def search(
     except Exception as e:
         logger.error(f"Error searching scraps: {e}")
         raise HTTPException(status_code=500, detail="Error searching scraps")
+
+@router.get("/text-content", response_model=TextContentResponse)
+def get_text_content(
+    url: Optional[str] = Query(None),
+    content_id: Optional[int] = Query(None),
+    db=Depends(get_db)
+):
+    """
+    Endpoint to retrieve processed text content by URL or content ID.
+
+    Args:
+        url (Optional[str]): The URL to search for (optional).
+        content_id (Optional[int]): The content ID to search for (optional).
+        db (IDatabase): The database instance (injected).
+
+    Returns:
+        TextContentResponse: The text content response containing the URL and text content.
+
+    Raises:
+        HTTPException: If content retrieval fails.
+    """
+    logger.debug(f"Received request to get text content with URL: {url} and content ID: {content_id}")
+    if not url and not content_id:
+        raise HTTPException(status_code=400, detail="Either url or content_id must be provided")
+
+    try:
+        if url:
+            logger.debug(f"Searching text content by URL: {url}")
+            text_content = db.get_text_content_by_url(url)
+            if text_content:
+                return TextContentResponse(url=url, text_content=text_content)
+            else:
+                raise HTTPException(status_code=404, detail="Text content not found for the provided URL")
+
+        if content_id:
+            logger.debug(f"Searching text content by content ID: {content_id}")
+            text_content = db.get_extracted_text(content_id)
+            if text_content:
+                content = db.get_html_content(content_id)
+                return TextContentResponse(url=content[1], text_content=text_content)  # Ensure URL is returned
+            else:
+                raise HTTPException(status_code=404, detail="Text content not found for the provided content ID")
+
+    except Exception as e:
+        logger.error(f"Error retrieving text content: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Error retrieving text content")

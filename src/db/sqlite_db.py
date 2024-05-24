@@ -2,6 +2,11 @@ import sqlite3
 from datetime import datetime, timezone
 from .database import IDatabase
 from .base_db import BaseDB
+import logging
+
+# Set up logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 class SQLiteDB(IDatabase, BaseDB):
     """
@@ -156,3 +161,44 @@ class SQLiteDB(IDatabase, BaseDB):
         with self.connection:
             cursor = self.connection.execute("SELECT * FROM scraps WHERE url LIKE ? LIMIT ? OFFSET ?", (like_url, per_page, offset))
             return cursor.fetchall()
+
+    def get_extracted_text(self, content_id):
+        with self.connection:
+            cursor = self.connection.execute("SELECT text_content FROM extracted_texts WHERE scrap_id = ?", (content_id,))
+            result = cursor.fetchone()
+            return result[0] if result else None
+
+    def list_all_content(self):
+        with self.connection:
+            cursor = self.connection.execute("SELECT id, url, content FROM scraps")
+            return cursor.fetchall()
+
+    def get_all_extracted_texts(self):
+        with self.connection:
+            cursor = self.connection.execute("""
+                SELECT et.scrap_id, s.url, et.text_content
+                FROM extracted_texts et
+                JOIN scraps s ON et.scrap_id = s.id
+            """)
+            return cursor.fetchall()
+
+    def get_text_content_by_url(self, url):
+        logger.debug(f"Fetching text content by URL: {url}")
+        with self.connection:
+            cursor = self.connection.execute("""
+                SELECT et.text_content
+                FROM scraps s
+                JOIN extracted_texts et ON s.id = et.scrap_id
+                WHERE s.url = ?
+            """, (url,))
+            result = cursor.fetchone()
+            logger.debug(f"Fetched text content result: {result}")
+            return result[0] if result else None
+
+    def get_extracted_text(self, content_id):
+        logger.debug(f"Fetching extracted text by content ID: {content_id}")
+        with self.connection:
+            cursor = self.connection.execute("SELECT text_content FROM extracted_texts WHERE scrap_id = ?", (content_id,))
+            result = cursor.fetchone()
+            logger.debug(f"Fetched extracted text result: {result}")
+            return result[0] if result else None

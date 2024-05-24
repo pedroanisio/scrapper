@@ -95,3 +95,15 @@ class ScraperDB:
             list: List of scraps matching the URL pattern.
         """
         return self.database.search_scrap_by_url(url, page, per_page)
+
+    def get_extracted_text(self, content_id):
+        """
+        Retrieve extracted text content from the database based on content ID.
+
+        Args:
+            content_id (int): The ID of the stored content.
+
+        Returns:
+            str: The extracted text content.
+        """
+        return self.database.get_extracted_text(content_id)

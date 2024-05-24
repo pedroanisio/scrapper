@@ -93,3 +93,29 @@ class IDatabase(ABC):
             list: List of scraps matching the URL pattern.
         """
         pass
+
+    @abstractmethod
+    def get_text_content_by_url(self, url):
+        """
+        Retrieve text content from the database based on URL.
+
+        Args:
+            url (str): The URL to search for.
+
+        Returns:
+            str: The extracted text content.
+        """
+        pass
+
+    @abstractmethod
+    def get_extracted_text(self, content_id):
+        """
+        Retrieve extracted text content from the database based on content ID.
+
+        Args:
+            content_id (int): The ID of the stored content.
+
+        Returns:
+            str: The extracted text content.
+        """
+        pass

@@ -44,3 +44,17 @@ class SearchResponse(BaseModel):
     """
     scraps: List[ScrapeResponse]
     total: int
+
+from pydantic import BaseModel, HttpUrl
+from typing import Optional
+
+class TextContentResponse(BaseModel):
+    """
+    Schema for a text content response.
+
+    Attributes:
+        url (HttpUrl): The URL that was scraped.
+        text_content (str): The extracted text content.
+    """
+    url: HttpUrl
+    text_content: str
