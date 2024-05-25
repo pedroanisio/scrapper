@@ -1,12 +1,14 @@
 import asyncio
 import logging
 from aio_pika import connect_robust, IncomingMessage
+from aio_pika.exceptions import AMQPConnectionError
 from bs4 import BeautifulSoup
 from src.db.factory import DatabaseFactory
 from src.config import settings
+from time import sleep
 
 # Set up logging
-logging.basicConfig(level=logging.DEBUG)  # Changed to DEBUG level
+logging.basicConfig(level=logging.DEBUG)  # Set to DEBUG level
 logger = logging.getLogger(__name__)
 
 async def process_message(message: IncomingMessage):
@@ -85,9 +87,22 @@ async def main():
     """
     Main function to run the RabbitMQ worker.
     """
+    connection = None
+    retries = 5
+    while not connection and retries > 0:
+        try:
+            logger.debug("Connecting to RabbitMQ")
+            connection = await connect_robust("amqp://guest:guest@rabbitmq/")
+        except AMQPConnectionError as e:
+            retries -= 1
+            logger.warning(f"Connection to RabbitMQ failed, retrying... ({retries} retries left)")
+            sleep(5)
+    
+    if not connection:
+        logger.error("Could not connect to RabbitMQ, exiting.")
+        return
+    
     try:
-        logger.debug("Connecting to RabbitMQ")
-        connection = await connect_robust("amqp://guest:guest@rabbitmq/")
         channel = await connection.channel()
         queue = await channel.declare_queue("scrape_queue", durable=True)
         logger.debug("Connected to RabbitMQ and declared queue")

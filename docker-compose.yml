@@ -19,6 +19,22 @@ services:
     volumes:
       - .:/app
 
+  scraper_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: scraper_worker
+    command: ["python", "src/workers/scrape_worker.py"]
+    depends_on:
+      - rabbitmq
+      - db
+    environment:
+      POSTGRES_DB: scraped_data
+      POSTGRES_USER: web_scraper_api
+      POSTGRES_PASSWORD: aYCbTjrq9SvcLy
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432      
+
   db:
     image: postgres:16
     container_name: postgres_db
@@ -32,6 +48,8 @@ services:
   rabbitmq:
     image: rabbitmq:3-management
     container_name: rabbitmq
+
+
 
 volumes:
   postgres_data:
