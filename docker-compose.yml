@@ -9,6 +9,7 @@ services:
       - "5006:5006"
     depends_on:
       - db
+      - rabbitmq
     environment:
       POSTGRES_DB: scraped_data
       POSTGRES_USER: web_scraper_api
@@ -27,6 +28,10 @@ services:
       POSTGRES_PASSWORD: aYCbTjrq9SvcLy
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
 
 volumes:
   postgres_data:

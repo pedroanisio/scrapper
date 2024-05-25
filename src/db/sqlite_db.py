@@ -2,6 +2,11 @@ import sqlite3
 from datetime import datetime, timezone
 from .database import IDatabase
 from .base_db import BaseDB
+import logging
+
+# Set up logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 class SQLiteDB(IDatabase, BaseDB):
     """
@@ -39,6 +44,13 @@ class SQLiteDB(IDatabase, BaseDB):
                     UNIQUE(url, md5_hash)
                 )
             """)
+            self.connection.execute("""
+                CREATE TABLE IF NOT EXISTS extracted_texts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scrap_id INTEGER NOT NULL REFERENCES scraps(id) ON DELETE CASCADE,
+                    text_content TEXT NOT NULL
+                )
+            """)
 
     def store_scrap(self, url, content):
         """
@@ -47,6 +59,9 @@ class SQLiteDB(IDatabase, BaseDB):
         Args:
             url (str): The URL of the scraped page.
             content (str): The content of the scraped page.
+
+        Returns:
+            int: The ID of the stored content.
         """
         timestamp = datetime.now(timezone.utc).isoformat()
         size = len(content)
@@ -55,28 +70,46 @@ class SQLiteDB(IDatabase, BaseDB):
         if self.is_md5_unique(md5_hash):
             with self.connection:
                 try:
-                    self.connection.execute("""
+                    cursor = self.connection.execute("""
                         INSERT INTO scraps (url, content, timestamp, size, md5_hash)
-                        VALUES (?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?) RETURNING id
                     """, (url, content, timestamp, size, md5_hash))
+                    return cursor.lastrowid
                 except sqlite3.IntegrityError:
                     print(f"Record with URL {url} already exists.")
+                    return None
         else:
             print(f"Record with MD5 hash {md5_hash} already exists.")
+            return None
 
-    def is_md5_unique(self, md5_hash):
+    def store_extracted_text(self, content_id, text_content):
         """
-        Check if the MD5 hash is unique in the database.
+        Store the extracted text content in the database.
 
         Args:
-            md5_hash (str): The MD5 hash to check.
-
-        Returns:
-            bool: True if the MD5 hash is unique, False otherwise.
+            content_id (int): The ID of the stored content.
+            text_content (str): The extracted text content.
         """
         with self.connection:
-            cursor = self.connection.execute("SELECT 1 FROM scraps WHERE md5_hash = ?", (md5_hash,))
-            return cursor.fetchone() is None
+            self.connection.execute("""
+                INSERT INTO extracted_texts (scrap_id, text_content)
+                VALUES (?, ?)
+            """, (content_id, text_content))
+
+    def get_html_content(self, content_id):
+        """
+        Retrieve HTML content from the database based on content ID.
+
+        Args:
+            content_id (int): The ID of the stored content.
+
+        Returns:
+            str: The HTML content.
+        """
+        with self.connection:
+            cursor = self.connection.execute("SELECT content FROM scraps WHERE id = ?", (content_id,))
+            result = cursor.fetchone()
+            return result[0] if result else None
 
     def get_all_scraps(self, page: int, per_page: int):
         """
@@ -128,3 +161,44 @@ class SQLiteDB(IDatabase, BaseDB):
         with self.connection:
             cursor = self.connection.execute("SELECT * FROM scraps WHERE url LIKE ? LIMIT ? OFFSET ?", (like_url, per_page, offset))
             return cursor.fetchall()
+
+    def get_extracted_text(self, content_id):
+        with self.connection:
+            cursor = self.connection.execute("SELECT text_content FROM extracted_texts WHERE scrap_id = ?", (content_id,))
+            result = cursor.fetchone()
+            return result[0] if result else None
+
+    def list_all_content(self):
+        with self.connection:
+            cursor = self.connection.execute("SELECT id, url, content FROM scraps")
+            return cursor.fetchall()
+
+    def get_all_extracted_texts(self):
+        with self.connection:
+            cursor = self.connection.execute("""
+                SELECT et.scrap_id, s.url, et.text_content
+                FROM extracted_texts et
+                JOIN scraps s ON et.scrap_id = s.id
+            """)
+            return cursor.fetchall()
+
+    def get_text_content_by_url(self, url):
+        logger.debug(f"Fetching text content by URL: {url}")
+        with self.connection:
+            cursor = self.connection.execute("""
+                SELECT et.text_content
+                FROM scraps s
+                JOIN extracted_texts et ON s.id = et.scrap_id
+                WHERE s.url = ?
+            """, (url,))
+            result = cursor.fetchone()
+            logger.debug(f"Fetched text content result: {result}")
+            return result[0] if result else None
+
+    def get_extracted_text(self, content_id):
+        logger.debug(f"Fetching extracted text by content ID: {content_id}")
+        with self.connection:
+            cursor = self.connection.execute("SELECT text_content FROM extracted_texts WHERE scrap_id = ?", (content_id,))
+            result = cursor.fetchone()
+            logger.debug(f"Fetched extracted text result: {result}")
+            return result[0] if result else None
