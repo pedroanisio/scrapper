@@ -1,0 +1,26 @@
+# Estadão article page -> clean document
+extract "estadao.article" {
+  base "https://www.estadao.com.br/"
+
+  field url       = $("meta[property='og:url']")   | attr("content") | required
+  field title     = $("h1")                        | text | collapse | required
+  field standfirst= $("meta[name='description']")  | attr("content") | collapse
+  field section   = $("meta[property='og:url']")   | attr("content") | match("estadao\\.com\\.br/([a-z-]+)/")
+  field lead_image= $("meta[property='og:image']") | attr("content")
+  field paywall   = $("meta[property='article:content_tier']") | attr("content") | default("free")
+
+  block byline = $("div.authors-noticia-content div.names a") {
+    field name    = @self | text | collapse
+    field profile = @self | attr("href") | absolute
+  }
+  field published = $("div.authors-noticia-content time") | text | collapse | required
+
+  field body = $("div.news-body p")
+             | reject("p.ads-placeholder-label, p.loading-text, p.description, p.li-title, p.headlines, p[class*=LinkList]")
+             | text | collapse | nonempty | all | join("\n\n") | required
+
+  block related = $("a:has(p.li-title)") {
+    field text = @self | $("p.li-title") | text | collapse
+    field url  = @self | attr("href") | absolute
+  }
+}

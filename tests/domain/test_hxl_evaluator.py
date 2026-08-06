@@ -1,0 +1,204 @@
+"""HXL evaluator: operator semantics, blocks, keep-guards, diagnostics."""
+
+from typing import Any
+
+import pytest
+from bs4 import BeautifulSoup
+
+from src.domain.extraction.hxl import Evaluator, HxlError, compile_rule, extract, report
+
+HTML = """
+<html><body>
+  <h1>  Main   Title </h1>
+  <div id="meta" data-url="/relative/path" data-num="Price: 1,234!">x</div>
+  <ul id="items">
+    <li class="item"><span class="name"> Alpha </span><a href="/a">A</a></li>
+    <li class="item"><span class="name">Beta</span></li>
+    <li class="item ad"><span class="name">   </span></li>
+  </ul>
+  <div class="wrap"><p class="inner">deep</p></div>
+  <b class="dup">x</b><b class="dup">x</b>
+</body></html>
+"""
+
+
+def run(body: str, html: str = HTML, base: str = "") -> tuple[dict[str, Any] | None, Any]:
+    base_decl = f'base "{base}"' if base else ""
+    return extract(f'extract "t" {{ {base_decl} {body} }}', html)
+
+
+def value(body: str, **kwargs: str) -> Any:
+    data, _ = run(body, **kwargs)
+    assert data is not None
+    return next(iter(data.values()))
+
+
+class TestScalarOps:
+    def test_text_and_collapse(self) -> None:
+        assert value('field v = $("h1") | text | collapse') == "Main Title"
+
+    def test_trim_preserves_inner_whitespace(self) -> None:
+        assert value('field v = $("h1") | text | trim') == "Main   Title"
+
+    def test_html_returns_inner_markup(self) -> None:
+        assert '<p class="inner">deep</p>' in value('field v = $("div.wrap") | html')
+
+    def test_attr(self) -> None:
+        assert value('field v = $("#meta") | attr("data-url")') == "/relative/path"
+
+    def test_attr_missing_yields_none(self) -> None:
+        assert value('field v = $("#meta") | attr("nope")') is None
+
+    def test_absolute_joins_against_base(self) -> None:
+        got = value(
+            'field v = $("#meta") | attr("data-url") | absolute',
+            base="https://example.com/section/",
+        )
+        assert got == "https://example.com/relative/path"
+
+    def test_lower_and_upper(self) -> None:
+        assert value('field v = $("h1") | text | collapse | lower') == "main title"
+        assert value('field v = $("h1") | text | collapse | upper') == "MAIN TITLE"
+
+    def test_replace(self) -> None:
+        assert value('field v = $("h1") | text | collapse | replace("Main", "Any")') == "Any Title"
+
+    def test_match_with_group(self) -> None:
+        got = value('field v = $("#meta") | attr("data-num") | match("Price: ([\\\\d,]+)")')
+        assert got == "1,234"
+
+    def test_match_without_group(self) -> None:
+        assert value('field v = $("#meta") | attr("data-num") | match("\\\\d+")') == "1"
+
+    def test_match_miss_yields_none(self) -> None:
+        assert value('field v = $("h1") | text | match("\\\\d{9}")') is None
+
+    def test_default_rescues_empty_selection(self) -> None:
+        assert value('field v = $("#nope") | text | default("fallback")') == "fallback"
+
+    def test_default_rescues_empty_selection_in_many_mode(self) -> None:
+        assert value('field v = $("#nope") | text | all | default("d")') == ["d"]
+
+    def test_default_does_not_rescue_none_from_attr(self) -> None:
+        # attr() misses produce None values that are filtered before default sees them.
+        assert value('field v = $("#meta") | attr("nope") | default("d")') is None
+
+    def test_split_produces_list_value(self) -> None:
+        assert value('field v = $("h1") | text | collapse | split(" ")') == ["Main", "Title"]
+
+    def test_int_strips_non_digits(self) -> None:
+        assert value('field v = $("#meta") | attr("data-num") | int') == 1234
+
+    def test_int_without_digits_yields_none(self) -> None:
+        assert value('field v = $("h1") | text | int') is None
+
+    def test_unimplemented_scalar_op_raises(self) -> None:
+        ev = Evaluator(compile_rule('extract "t" { field a = @self | text }'),
+                       BeautifulSoup("<p>x</p>", "lxml"))
+        with pytest.raises(HxlError, match="unimplemented operator"):
+            ev.scalar_op("frobnicate", [], "x")
+
+
+class TestSelectionOps:
+    def test_all_nonempty_join(self) -> None:
+        got = value('field v = $("span.name") | text | collapse | nonempty | all | join(", ")')
+        assert got == "Alpha, Beta"
+
+    def test_first(self) -> None:
+        assert value('field v = $("li.item") | first | text | collapse') == "Alpha A"
+
+    def test_unique(self) -> None:
+        assert value('field v = $("b.dup") | text | all | unique') == ["x"]
+
+    def test_select_sugar_scopes_into_context(self) -> None:
+        assert value('field v = $("ul#items") | $("span.name") | first | text | trim') == "Alpha"
+
+    def test_named_select(self) -> None:
+        got = value('field v = $("ul#items") | select("span.name") | first | text | trim')
+        assert got == "Alpha"
+
+    def test_reject_excludes_structural_matches(self) -> None:
+        got = value(
+            'field v = $("li.item") | reject("li.ad") | text | collapse | all | join("|")'
+        )
+        assert got == "Alpha A|Beta"
+
+    def test_has_keeps_only_matching_containers(self) -> None:
+        assert value('field v = $("li.item") | has("a") | text | collapse') == "Alpha A"
+
+    def test_nonempty_filters_blank_tags(self) -> None:
+        got = value('field v = $("li.item") | nonempty | text | collapse | all')
+        assert got == ["Alpha A", "Beta"]
+
+    def test_closest_walks_ancestors(self) -> None:
+        assert value('field v = $("p.inner") | closest("div.wrap") | text') == "deep"
+
+    def test_closest_without_match_yields_none(self) -> None:
+        assert value('field v = $("p.inner") | closest("nav") | text') is None
+
+    def test_parent(self) -> None:
+        assert value('field v = $("span.name") | first | parent | text | collapse') == "Alpha A"
+
+
+class TestSourcesAndBlocks:
+    def test_block_yields_record_per_anchor(self) -> None:
+        data, _ = run(
+            'block items = $("li.item") { field name = $("span.name") | text | collapse '
+            "field own = @self | text | collapse }"
+        )
+        assert data is not None
+        assert [r["name"] for r in data["items"]] == ["Alpha", "Beta", ""]
+        assert data["items"][0]["own"] == "Alpha A"
+
+    def test_parent_axis_source(self) -> None:
+        data, _ = run('block b = $("span.name") { field cls = ^parent | attr("class") }')
+        assert data is not None
+        assert data["b"][0]["cls"] == ["item"]
+
+    def test_unknown_axis_yields_nothing(self) -> None:
+        assert value('field v = ^sibling | text') is None
+
+    def test_select_on_non_tag_context_yields_nothing(self) -> None:
+        data, _ = run('block b = $("h1") | text { field inner = $("span") | text }')
+        assert data is not None
+        assert data["b"] == [{"inner": None}]
+
+    def test_keep_exists_drops_and_counts(self) -> None:
+        data, diag = run(
+            'block items = $("li.item") { field name = $("span.name") | text | collapse '
+            "keep name exists }"
+        )
+        assert data is not None
+        assert [r["name"] for r in data["items"]] == ["Alpha", "Beta"]
+        assert diag.dropped == 1
+
+    def test_keep_matches_filters_by_regex(self) -> None:
+        data, _ = run(
+            'block items = $("li.item") { field name = $("span.name") | text | collapse '
+            'keep name matches "^A" }'
+        )
+        assert data is not None
+        assert [r["name"] for r in data["items"]] == ["Alpha"]
+
+    def test_top_level_keep_can_drop_whole_document(self) -> None:
+        data, diag = run('field v = $("h1") | text keep v matches "^Nope"')
+        assert data is None
+        assert diag.dropped == 1
+
+
+class TestDiagnostics:
+    def test_required_missing_is_recorded(self) -> None:
+        data, diag = run('field v = $("#nope") | text | required')
+        assert data is not None and data["v"] is None
+        assert any("required value missing" in e for e in diag.errors)
+
+    def test_coverage_hits_and_report_flags(self) -> None:
+        _, diag = run(
+            'field good = $("h1") | text field dead = $("#nope") | text | required'
+        )
+        out = report(diag)
+        assert "[  OK] t.good" in out
+        assert "[DEAD] t.dead" in out
+        assert "records dropped by keep-guards: 0" in out
+        assert "required-field errors: 1" in out
+        assert "! t.dead: required value missing" in out

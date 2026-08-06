@@ -1,0 +1,25 @@
+# Estadão homepage -> story index
+extract "estadao.home" {
+  base "https://www.estadao.com.br/"
+
+  field site      = $("head > title") | text | collapse | required
+  field lang      = $("html") | attr("lang")
+  field published = $("meta[property='article:modified_time']") | attr("content") | optional
+
+  block stories = $("h2.headline") {
+    field headline = @self | text | collapse | required
+    field url      = @self | closest("a") | attr("href") | absolute | required
+    field kicker   = @self | parent | parent | $(".chapeu span, .chapeu a") | text | collapse
+    field summary  = @self | parent | $("p.subheadline") | text | collapse
+    field image    = @self | parent | parent | $("img") | attr("src") | absolute
+    field section  = @self | closest("a") | attr("href") | match("estadao\\.com\\.br/([a-z-]+)/")
+
+    block related = @self | parent | parent | $("ul.bullets li.bullet a") {
+      field text = @self | attr("title") | collapse
+      field url  = @self | attr("href") | absolute
+    }
+
+    keep headline matches ".{12,}"
+    keep url exists
+  }
+}
