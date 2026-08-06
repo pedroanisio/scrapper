@@ -146,6 +146,296 @@
         "title": "CaptureState",
         "type": "string"
       },
+      "CrawlAcceptedResponse": {
+        "description": "A crawl accepted for asynchronous execution.\n\nThe seed is queued as an ordinary capture; poll ``GET /crawls/{crawl_id}``\nand ``GET /crawls/{crawl_id}/captures`` for progress.",
+        "properties": {
+          "crawl": {
+            "$ref": "#/components/schemas/CrawlResponse"
+          },
+          "seed_capture_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Seed Capture Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "crawl",
+          "seed_capture_id"
+        ],
+        "title": "CrawlAcceptedResponse",
+        "type": "object"
+      },
+      "CrawlCaptureListResponse": {
+        "description": "A page of a crawl's admitted URLs.",
+        "properties": {
+          "captures": {
+            "items": {
+              "$ref": "#/components/schemas/CrawlCaptureResponse"
+            },
+            "title": "Captures",
+            "type": "array"
+          },
+          "page": {
+            "exclusiveMinimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "per_page": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 200.0,
+            "title": "Per Page",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "captures",
+          "total",
+          "page",
+          "per_page"
+        ],
+        "title": "CrawlCaptureListResponse",
+        "type": "object"
+      },
+      "CrawlCaptureResponse": {
+        "description": "One admitted crawl URL and the capture that renders it.",
+        "properties": {
+          "capture_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Id"
+          },
+          "capture_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture State"
+          },
+          "depth": {
+            "minimum": 0.0,
+            "title": "Depth",
+            "type": "integer"
+          },
+          "parent_capture_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Capture Id"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "depth"
+        ],
+        "title": "CrawlCaptureResponse",
+        "type": "object"
+      },
+      "CrawlCreateRequest": {
+        "description": "Start a depth-bounded crawl from a seed URL.\n\n``max_depth`` is the number of link-following hops from the seed (0 captures\nonly the seed). Scope defaults to the seed's registrable domain \u2014 a\nsame-site crawl \u2014 when ``scope_kind``/``scope_value`` are omitted. Depth and\npage ceilings are enforced against configuration in the route.",
+        "properties": {
+          "max_depth": {
+            "minimum": 0.0,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "max_pages": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pages"
+          },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "domain",
+                  "pattern"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Kind"
+          },
+          "scope_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Value"
+          },
+          "seed_url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Seed Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seed_url",
+          "max_depth"
+        ],
+        "title": "CrawlCreateRequest",
+        "type": "object"
+      },
+      "CrawlDetailResponse": {
+        "description": "A crawl plus derived progress across its admitted URLs.",
+        "properties": {
+          "crawl": {
+            "$ref": "#/components/schemas/CrawlResponse"
+          },
+          "state_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "State Counts",
+            "type": "object"
+          },
+          "urls_total": {
+            "minimum": 0.0,
+            "title": "Urls Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "crawl",
+          "urls_total",
+          "state_counts"
+        ],
+        "title": "CrawlDetailResponse",
+        "type": "object"
+      },
+      "CrawlListResponse": {
+        "description": "Every crawl, newest first.",
+        "properties": {
+          "crawls": {
+            "items": {
+              "$ref": "#/components/schemas/CrawlResponse"
+            },
+            "title": "Crawls",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "crawls",
+          "total"
+        ],
+        "title": "CrawlListResponse",
+        "type": "object"
+      },
+      "CrawlResponse": {
+        "description": "A crawl's configuration and lifecycle state.",
+        "properties": {
+          "crawl_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Crawl Id",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "max_depth": {
+            "minimum": 0.0,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "max_pages": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max Pages",
+            "type": "integer"
+          },
+          "scope_kind": {
+            "enum": [
+              "exact",
+              "domain",
+              "pattern"
+            ],
+            "title": "Scope Kind",
+            "type": "string"
+          },
+          "scope_value": {
+            "title": "Scope Value",
+            "type": "string"
+          },
+          "seed_url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Seed Url",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "crawl_id",
+          "seed_url",
+          "max_depth",
+          "scope_kind",
+          "scope_value",
+          "max_pages",
+          "state",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CrawlResponse",
+        "type": "object"
+      },
       "DryRunResponse": {
         "description": "Outcome of executing an extractor against a stored capture (nothing persisted).",
         "properties": {
@@ -1231,6 +1521,221 @@
         "summary": "Create Interaction Session",
         "tags": [
           "interaction"
+        ]
+      }
+    },
+    "/api/crawls": {
+      "get": {
+        "description": "List every crawl, newest first.",
+        "operationId": "list_crawls_api_crawls_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrawlListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Crawls",
+        "tags": [
+          "crawls"
+        ]
+      },
+      "post": {
+        "description": "Start a crawl: enqueue the seed and let the workers expand it in scope.",
+        "operationId": "create_crawl_api_crawls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrawlCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrawlAcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Crawl",
+        "tags": [
+          "crawls"
+        ]
+      }
+    },
+    "/api/crawls/{crawl_id}": {
+      "delete": {
+        "description": "Cancel a running crawl; already-queued captures still finish rendering.",
+        "operationId": "cancel_crawl_api_crawls__crawl_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "crawl_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Crawl Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrawlResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Crawl",
+        "tags": [
+          "crawls"
+        ]
+      },
+      "get": {
+        "description": "Return one crawl's configuration and derived progress counts.",
+        "operationId": "get_crawl_api_crawls__crawl_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "crawl_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Crawl Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrawlDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Crawl",
+        "tags": [
+          "crawls"
+        ]
+      }
+    },
+    "/api/crawls/{crawl_id}/captures": {
+      "get": {
+        "description": "Return a page of the crawl's admitted URLs, ordered by depth.",
+        "operationId": "list_crawl_captures_api_crawls__crawl_id__captures_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "crawl_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Crawl Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "exclusiveMinimum": 0,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "exclusiveMinimum": 0,
+              "maximum": 200,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrawlCaptureListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Crawl Captures",
+        "tags": [
+          "crawls"
         ]
       }
     },

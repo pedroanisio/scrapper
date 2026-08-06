@@ -16,6 +16,7 @@ All notable changes to Scrapper are recorded here. Versions follow semantic vers
 
 ### Added
 
+- Depth-bounded crawling: `POST /api/crawls` captures a seed URL and follows its in-scope links up to a bounded depth and page count, enqueuing every discovered page as an ordinary capture through the existing queue, per-domain politeness gate, and extraction pipeline. Termination is guaranteed by the depth budget, the page cap, the scope filter, and a per-crawl URL-uniqueness frontier. Scope defaults to the seed's registrable domain (same-site). REST (`GET`/`DELETE /api/crawls…`), four MCP tools (`start_crawl`, `get_crawl`, `list_crawl_captures`, `cancel_crawl`), and an admin crawl list/form/detail expose the same operations. New `CRAWL_MAX_DEPTH_LIMIT`, `CRAWL_DEFAULT_MAX_PAGES`, and `CRAWL_MAX_PAGES_LIMIT` ceilings. See [docs/crawl.md](./docs/crawl.md).
 - An MCP (Model Context Protocol) server, `scrapper-mcp` / `python -m src.mcp_server`, exposing seventeen tools to AI agents over stdio: queue-first capture and polling, bounded human-interaction start/status/resolve/cancel, search and sliced text, extractor inspection, plus recurring-schedule CRUD and run history. Documented in [docs/mcp.md](./docs/mcp.md).
 - An untrusted-content provenance envelope (`trust: "untrusted-web-content"`, `source_url`, `content_sha256`) on every web-derived MCP payload. Scraped pages are an indirect prompt-injection vector; consuming agents must treat labelled payloads as data, never as instructions.
 - Context-window-aware text reads: the MCP `get_text_content` tool slices extracted text with `start`/`max_chars` (50 000 default) and reports `total_chars`/`truncated` so agents can page long documents instead of loading megabyte captures whole.
@@ -32,6 +33,7 @@ All notable changes to Scrapper are recorded here. Versions follow semantic vers
 
 - `challenge_detected` is no longer a terminal workflow outcome. Challenge HTML is still discarded, but the capture now pauses at `awaiting_human`; legacy `challenge` rows migrate when an operator begins a session.
 - MCP tool count increased from thirteen to seventeen with `start_capture_interaction`, `get_interaction_session`, `resolve_capture_interaction`, and `cancel_capture_interaction`. The start result marks its return-once viewer URL as sensitive.
+- MCP tool count increased from seventeen to twenty-one with the crawl tools `start_crawl`, `get_crawl`, `list_crawl_captures`, and `cancel_crawl`.
 
 ### Security
 

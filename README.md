@@ -45,6 +45,10 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - Per-URL recurring capture schedules with standard five-field cron expressions,
   independent run history, and content-addressed reuse — see
   [Scheduler](./docs/scheduler.md).
+- Depth-bounded crawling: capture a seed URL and follow its in-scope links up to
+  a bounded depth and page count, enqueuing every discovered page as an ordinary
+  capture paced by the same per-domain politeness gate — see
+  [Crawling](./docs/crawl.md).
 - Typed Python 3.12 code with Ruff, strict mypy, and a branch-aware 90% coverage gate.
 
 ## Architecture
@@ -177,6 +181,11 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `GET` | `/api/schedules` | List recurring capture schedules |
 | `GET/PATCH/DELETE` | `/api/schedules/{schedule_id}` | Read, update, or delete a schedule |
 | `GET` | `/api/schedules/{schedule_id}/runs` | Read append-only schedule run history |
+| `POST` | `/api/crawls` | Start a depth-bounded crawl from a seed URL (`202 Accepted`) |
+| `GET` | `/api/crawls` | List crawls |
+| `GET` | `/api/crawls/{crawl_id}` | Read crawl config plus derived progress counts |
+| `GET` | `/api/crawls/{crawl_id}/captures` | Read a crawl's admitted URLs, ordered by depth |
+| `DELETE` | `/api/crawls/{crawl_id}` | Cancel a running crawl |
 
 Accepted submission example (`202 Accepted`):
 
@@ -324,6 +333,9 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `MAX_CONCURRENT_PER_DOMAIN` | `1` | Maximum simultaneous captures per registrable domain; zero disables the cap |
 | `CRAWL_LEDGER_PATH` | `crawl-policy.db` | Shared SQLite ledger for cross-process crawl turns and slot leases |
 | `CRAWL_SLOT_LEASE_SECONDS` | `120.0` | Crash-recovery lifetime for a shared per-domain capture slot |
+| `CRAWL_MAX_DEPTH_LIMIT` | `5` | Hard ceiling on a crawl's requested link-following depth |
+| `CRAWL_DEFAULT_MAX_PAGES` | `100` | Default page cap for a crawl when the request omits one |
+| `CRAWL_MAX_PAGES_LIMIT` | `1000` | Hard ceiling on the number of pages a single crawl may capture |
 | `ADMIN_SECRET_KEY` | `change-me` | Flask session signing secret |
 | `BROWSER_HEADLESS` | `true` | Run Chrome without a visible window |
 | `BROWSER_PAGE_LOAD_TIMEOUT` | `20` | Page-load timeout in seconds |
