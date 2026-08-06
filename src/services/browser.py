@@ -6,9 +6,11 @@ from selenium import webdriver
 from selenium.webdriver.remote.webdriver import WebDriver
 
 from src.services.network_policy import UnsafeDestination
+from src.services.user_agent import UserAgentProvider
 
 type DriverFactory = Callable[..., WebDriver]
 type RequestValidator = Callable[[str], object]
+type UserAgentFactory = Callable[[], str]
 
 
 class DevToolsConnection(Protocol):
@@ -31,12 +33,14 @@ class Browser:
         page_load_timeout: int = 20,
         driver_factory: DriverFactory | None = None,
         request_validator: RequestValidator | None = None,
+        user_agent_factory: UserAgentFactory | None = None,
     ) -> None:
         self.headless = headless
         self.page_load_timeout = page_load_timeout
         self.driver: WebDriver | None = None
         self._driver_factory = driver_factory or webdriver.Chrome
         self._request_validator = request_validator
+        self._user_agent_factory = user_agent_factory or UserAgentProvider().build
         self._devtools_connection: DevToolsConnection | None = None
         self.blocked_url: str | None = None
 
@@ -46,6 +50,7 @@ class Browser:
         if self.headless:
             options.add_argument("--headless=new")
         options.add_argument("--window-size=1920,1080")
+        options.add_argument(f"--user-agent={self._user_agent_factory()}")
 
         driver = self._driver_factory(options=options)
         driver.set_page_load_timeout(self.page_load_timeout)

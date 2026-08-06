@@ -55,9 +55,7 @@ def payload(name: str = "estadao", rule: str = RULE) -> dict[str, str]:
 
 
 class TestCreate:
-    def test_create_returns_201_with_definition(
-        self, harness: tuple[ASGIClient, SQLiteDB]
-    ) -> None:
+    def test_create_returns_201_with_definition(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
         client, _ = harness
         response = client.request("POST", "/api/extractors", json=payload())
         assert response.status_code == 201
@@ -118,12 +116,8 @@ class TestReadUpdateDelete:
         client, _ = harness
         client.request("POST", "/api/extractors", json=payload("one"))
         client.request("POST", "/api/extractors", json=payload("two"))
-        assert (
-            client.request("PUT", "/api/extractors/404", json={"name": "x"}).status_code == 404
-        )
-        assert (
-            client.request("PUT", "/api/extractors/2", json={"name": "one"}).status_code == 409
-        )
+        assert client.request("PUT", "/api/extractors/404", json={"name": "x"}).status_code == 404
+        assert client.request("PUT", "/api/extractors/2", json={"name": "one"}).status_code == 409
         assert (
             client.request("PUT", "/api/extractors/1", json={"rule_source": "bad"}).status_code
             == 422
@@ -161,9 +155,7 @@ class TestDryRunAndResults:
         client, database = harness
         client.request("POST", "/api/extractors", json=payload())
         assert (
-            client.request(
-                "POST", "/api/extractors/1/test", params={"content_id": 999}
-            ).status_code
+            client.request("POST", "/api/extractors/1/test", params={"content_id": 999}).status_code
             == 404
         )
         content_id = database.store_scrap("https://estadao.com.br/y", HTML)

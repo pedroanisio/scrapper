@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
   "aio-pika>=9.4,<10",
   "beautifulsoup4>=4.12,<5",
+  "fake-useragent>=2.2,<3",
   "fastapi>=0.115,<1",
   "flask>=3,<4",
   "lxml>=5,<7",

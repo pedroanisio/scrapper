@@ -197,7 +197,7 @@
     }
     dl.meta > div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem 0.95rem; }
     dl.meta dt { font-family: var(--mono); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.14em; color: var(--muted); margin-bottom: 0.35rem; }
-    dl.meta dd { margin: 0; font-size: 0.88rem; word-break: break-all; }
+    dl.meta dd { margin: 0; font-size: 0.88rem; overflow-wrap: anywhere; }
     details summary {
       cursor: pointer; font-family: var(--mono); font-size: 0.8rem; color: var(--muted);
       margin: 1.4rem 0 0.6rem; user-select: none;
@@ -224,6 +224,7 @@
     <a class="brand" href="{{ url_for('dashboard') }}"><span class="tick">⌁</span> scrapper<span class="tick">//</span>admin</a>
     <a class="navlink {{ 'active' if request.endpoint == 'dashboard' }}" href="{{ url_for('dashboard') }}">Dashboard</a>
     <a class="navlink {{ 'active' if request.endpoint in ('scraps', 'scrap_detail') }}" href="{{ url_for('scraps') }}">Scraps</a>
+    <a class="navlink {{ 'active' if request.endpoint in ('extractors_list', 'extractor_new', 'extractor_edit', 'extractor_toggle', 'extractor_delete', 'extractor_test') }}" href="{{ url_for('extractors_list') }}">Extractors</a>
     <a class="navlink {{ 'active' if request.endpoint == 'scrape_new' }}" href="{{ url_for('scrape_new') }}">New scrape</a>
     <span class="nav-hint"><kbd>/</kbd> to search</span>
   </nav>

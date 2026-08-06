@@ -110,7 +110,7 @@ def test_extractor_lifecycle_end_to_end(harness: tuple[ASGIClient, SQLiteDB]) ->
 
     # 6. Reprocessing (requeue semantics) is idempotent per (scrap, extractor).
     assert process_content(scrap_id, database)
-    rows = client.request(
-        "GET", "/api/extractions", params={"content_id": scrap_id}
-    ).json()["results"]
+    rows = client.request("GET", "/api/extractions", params={"content_id": scrap_id}).json()[
+        "results"
+    ]
     assert len(rows) == 1

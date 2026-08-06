@@ -143,9 +143,7 @@ class TestCrudUseCases:
         service.create_extractor(
             name="before", scope_kind="domain", scope_value="e.com", rule_source=RULE
         )
-        updated = service.update_extractor(
-            1, name="after", rule_source=OTHER_RULE, enabled=False
-        )
+        updated = service.update_extractor(1, name="after", rule_source=OTHER_RULE, enabled=False)
         assert updated.name == "after"
         assert updated.rule.program.name == "other"
         assert not updated.enabled
@@ -165,9 +163,7 @@ class TestCrudUseCases:
 
 
 class TestDryRun:
-    def test_dry_run_returns_outcome_without_persisting(
-        self, service: ExtractionService
-    ) -> None:
+    def test_dry_run_returns_outcome_without_persisting(self, service: ExtractionService) -> None:
         service.create_extractor(
             name="e", scope_kind="domain", scope_value="estadao.com.br", rule_source=RULE
         )
@@ -186,6 +182,30 @@ class TestDryRun:
     def test_dry_run_missing_extractor_raises(self, service: ExtractionService) -> None:
         with pytest.raises(ExtractorNotFound):
             service.test_extractor(404, content_id=1)
+
+
+class TestListMatchingExtractors:
+    def test_returns_enabled_extractors_whose_scope_matches_url(
+        self, service: ExtractionService
+    ) -> None:
+        service.create_extractor(
+            name="live-match", scope_kind="domain", scope_value="estadao.com.br", rule_source=RULE
+        )
+        service.create_extractor(
+            name="other-site", scope_kind="domain", scope_value="else.org", rule_source=OTHER_RULE
+        )
+
+        matching = service.list_matching_extractors("https://estadao.com.br/x")
+
+        assert [d.name for d in matching] == ["live-match"]
+
+    def test_disabled_extractors_never_match(self, service: ExtractionService) -> None:
+        service.create_extractor(
+            name="off", scope_kind="domain", scope_value="estadao.com.br", rule_source=RULE
+        )
+        service.update_extractor(1, enabled=False)
+
+        assert service.list_matching_extractors("https://estadao.com.br/x") == []
 
 
 class TestRunForCapture:

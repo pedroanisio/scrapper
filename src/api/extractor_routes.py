@@ -95,18 +95,14 @@ async def list_extractors(service: ServiceDependency) -> ExtractorListResponse:
     return ExtractorListResponse(extractors=extractors, total=len(extractors))
 
 
-@router.get(
-    "/extractors/{extractor_id}", response_model=ExtractorResponse, tags=["extractors"]
-)
+@router.get("/extractors/{extractor_id}", response_model=ExtractorResponse, tags=["extractors"])
 async def get_extractor(extractor_id: int, service: ServiceDependency) -> ExtractorResponse:
     """Fetch one extractor by id."""
     definition = await run_translated(service.get_extractor, extractor_id)
     return ExtractorResponse.from_definition(definition)
 
 
-@router.put(
-    "/extractors/{extractor_id}", response_model=ExtractorResponse, tags=["extractors"]
-)
+@router.put("/extractors/{extractor_id}", response_model=ExtractorResponse, tags=["extractors"])
 async def update_extractor(
     extractor_id: int, request: ExtractorUpdateRequest, service: ServiceDependency
 ) -> ExtractorResponse:
@@ -133,9 +129,7 @@ async def delete_extractor(extractor_id: int, service: ServiceDependency) -> Non
     await run_translated(service.delete_extractor, extractor_id)
 
 
-@router.post(
-    "/extractors/{extractor_id}/test", response_model=DryRunResponse, tags=["extractors"]
-)
+@router.post("/extractors/{extractor_id}/test", response_model=DryRunResponse, tags=["extractors"])
 async def test_extractor(
     extractor_id: int,
     service: ServiceDependency,

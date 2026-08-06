@@ -6,6 +6,7 @@ regex. HXL extractors are the first consumer; future scoped configuration
 types (capture settings, network policies, rate limits) reuse the same
 value object and resolution policy instead of reinventing matching.
 """
+
 from __future__ import annotations
 
 import re

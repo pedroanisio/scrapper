@@ -66,6 +66,42 @@
 </div>
 {% endif %}
 
+{% if extractor_rows %}
+<h2>Extractor data</h2>
+<table>
+  <thead>
+    <tr><th>Extractor</th><th>Status</th><th>Errors</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for row in extractor_rows %}
+    <tr>
+      <td><a href="{{ url_for('extractor_edit', extractor_id=row.extractor.id) }}">{{ row.extractor.name }}</a></td>
+      <td>
+        {% if row.result and row.result.records is not none %}<span class="badge yes">extracted</span>
+        {% elif row.result %}<span class="badge no">failed</span>
+        {% else %}<span class="badge">no result yet</span>{% endif %}
+      </td>
+      <td class="mono">{{ row.result.errors | length if row.result else '—' }}</td>
+      <td>
+        {% if row.result %}
+        <div class="actions">
+          <form class="inline" method="get"
+                action="{{ url_for('download_extraction', scrap_id=scrap.id, extractor_id=row.extractor.id) }}">
+            <button type="submit">Download JSON</button>
+          </form>
+          <button type="button"
+                  data-copy-url="{{ url_for('download_extraction', scrap_id=scrap.id, extractor_id=row.extractor.id) }}">Copy JSON</button>
+        </div>
+        {% else %}
+        <span class="muted">re-queue extraction to produce it</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
 <details>
   <summary>▸ Raw HTML{% if scrap.content_truncated %} — first {{ scrap.content_preview | length | compact }} chars shown, download for the full document{% endif %}</summary>
   <pre>{{ scrap.content_preview }}</pre>

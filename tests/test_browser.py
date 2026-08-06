@@ -26,6 +26,29 @@ def test_browser_builds_driver_lazily_with_modern_headless_options() -> None:
     driver.set_page_load_timeout.assert_called_once_with(12)
 
 
+def test_browser_applies_injected_user_agent() -> None:
+    driver_factory = MagicMock(return_value=MagicMock())
+    factory = MagicMock(return_value="Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0")
+
+    Browser(driver_factory=driver_factory, user_agent_factory=factory).setup()
+
+    options = driver_factory.call_args.kwargs["options"]
+    assert "--user-agent=Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0" in options.arguments
+    factory.assert_called_once_with()
+
+
+def test_browser_builds_realistic_user_agent_by_default() -> None:
+    driver_factory = MagicMock(return_value=MagicMock())
+
+    Browser(driver_factory=driver_factory).setup()
+
+    options = driver_factory.call_args.kwargs["options"]
+    user_agent_args = [arg for arg in options.arguments if arg.startswith("--user-agent=")]
+    assert len(user_agent_args) == 1
+    assert "Chrome/" in user_agent_args[0]
+    assert "Headless" not in user_agent_args[0]
+
+
 def test_browser_omits_headless_option_when_visible_mode_is_requested() -> None:
     driver = MagicMock()
     driver_factory = MagicMock(return_value=driver)

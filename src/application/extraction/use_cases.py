@@ -166,3 +166,7 @@ class ExtractionService:
 
     def list_results_for_capture(self, content_id: int) -> list[ExtractionResult]:
         return self.results.list_for_scrap(content_id)
+
+    def list_matching_extractors(self, url: str) -> list[ExtractorDefinition]:
+        """Return every enabled extractor whose scope matches the URL."""
+        return self.matcher.select(url, self.extractors.list_enabled())

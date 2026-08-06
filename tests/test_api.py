@@ -232,7 +232,7 @@ def test_scrape_commits_without_contacting_the_broker(api: tuple) -> None:
 @pytest.mark.parametrize(
     ("outcome", "status_code", "error_code"),
     [
-        (CaptureOutcome.CHALLENGE_DETECTED, 409, "challenge_detected"),
+        (CaptureOutcome.CHALLENGE_DETECTED, 502, "challenge_detected"),
         (CaptureOutcome.DEADLINE_EXCEEDED, 504, "capture_deadline_exceeded"),
         (CaptureOutcome.BLOCKED_BY_POLICY, 400, "unsafe_redirect"),
         (CaptureOutcome.NAVIGATION_FAILED, 502, "navigation_failed"),
@@ -327,10 +327,7 @@ def test_openapi_documents_typed_capture_success_and_failure_outcomes(api: tuple
         assert scrape["responses"][status_code]["content"]["application/json"]["schema"]
 
     conflict_schema = scrape["responses"]["409"]["content"]["application/json"]["schema"]
-    conflict_refs = {
-        member["$ref"].rsplit("/", maxsplit=1)[-1] for member in conflict_schema["anyOf"]
-    }
-    assert conflict_refs == {"CaptureErrorResponse", "MessageErrorResponse"}
+    assert conflict_schema["$ref"].endswith("/MessageErrorResponse")
     capture_status = schema["paths"]["/api/captures/{capture_id}"]["get"]
     assert capture_status["responses"]["200"]["content"]["application/json"]["schema"]
 

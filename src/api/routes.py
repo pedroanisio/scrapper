@@ -56,9 +56,11 @@ def validate_public_url(url: str) -> None:
         raise ScrapeError(str(exc)) from exc
 
 
+# 409 is reserved for duplicate content; upstream refusals (including anti-bot
+# challenges) map to 502 so clients can dispatch on status code alone.
 _CAPTURE_FAILURE_STATUS = {
     CaptureOutcome.BLOCKED_BY_POLICY: status.HTTP_400_BAD_REQUEST,
-    CaptureOutcome.CHALLENGE_DETECTED: status.HTTP_409_CONFLICT,
+    CaptureOutcome.CHALLENGE_DETECTED: status.HTTP_502_BAD_GATEWAY,
     CaptureOutcome.DEADLINE_EXCEEDED: status.HTTP_504_GATEWAY_TIMEOUT,
     CaptureOutcome.NAVIGATION_FAILED: status.HTTP_502_BAD_GATEWAY,
     CaptureOutcome.CAPTURE_FAILED: status.HTTP_502_BAD_GATEWAY,
@@ -73,7 +75,7 @@ _CAPTURE_FAILURE_STATUS = {
     tags=["captures"],
     responses={
         status.HTTP_400_BAD_REQUEST: {"model": CaptureErrorResponse},
-        status.HTTP_409_CONFLICT: {"model": CaptureErrorResponse | MessageErrorResponse},
+        status.HTTP_409_CONFLICT: {"model": MessageErrorResponse},
         status.HTTP_502_BAD_GATEWAY: {"model": CaptureErrorResponse},
         status.HTTP_504_GATEWAY_TIMEOUT: {"model": CaptureErrorResponse},
     },

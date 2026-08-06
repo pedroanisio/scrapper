@@ -44,6 +44,9 @@ not compile is rejected with line-level errors and never reaches storage.
   extraction, message acknowledgement, or other extractors.
 - Re-queueing a capture re-runs its extractors; results upsert
   idempotently per pair.
+- A scrap detail page lists every currently matching enabled extractor.
+  Stored results can be copied or downloaded as JSON; a missing result is
+  shown as pending and must be produced through durable requeue.
 - Editing a rule updates it in place; each stored result carries the
   SHA-256 `rule_hash` of the rule text that produced it, so provenance
   survives edits.
@@ -156,7 +159,8 @@ text on SQLite; rows cascade away with their capture or extractor).
 ## Limitations
 
 - No bulk backfill: creating an extractor does not process historical
-  captures; requeue captures to re-run them.
+  captures. The scrap detail page shows the missing result; requeue the
+  capture to run the current matching set.
 - HXL is deliberately not Turing-complete; there is no arbitrary code
   execution in rules.
 - The API and admin surfaces are unauthenticated (matching the project's

@@ -148,6 +148,15 @@ def test_scrape_form_submits_to_api(client: FlaskClient, monkeypatch: pytest.Mon
     assert b"A URL is required." in empty.data
 
 
+def test_metadata_cards_wrap_prose_at_word_boundaries(client: FlaskClient) -> None:
+    """dl.meta dd holds prose on /scrape; break-all shattered words mid-word."""
+    page = client.get("/scrape")
+
+    assert page.status_code == 200
+    assert b"word-break: break-all" not in page.data
+    assert b"overflow-wrap: anywhere" in page.data
+
+
 def _fake_response(status: int, payload: dict[str, Any]) -> Any:
     class FakeResponse:
         def __init__(self) -> None:
@@ -204,8 +213,8 @@ def test_submit_scrape_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     def raise_challenge(*args: object, **kwargs: object) -> None:
         raise urllib.error.HTTPError(
             "https://example.com",
-            409,
-            "Conflict",
+            502,
+            "Bad Gateway",
             {},  # type: ignore[arg-type]
             io.BytesIO(
                 json.dumps(
@@ -222,7 +231,7 @@ def test_submit_scrape_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(admin_module.urllib.request, "urlopen", raise_challenge)
     assert admin_module.submit_scrape("https://example.com") == (
-        409,
+        502,
         "An anti-bot challenge blocked capture. [challenge_detected]",
     )
 
@@ -296,3 +305,110 @@ def test_template_filters_humanize_values() -> None:
     assert admin_module._format_size(3_456_789) == "3.5M"
     assert admin_module._format_size(2_500_000_000) == "2.5G"
     assert admin_module._format_size("nope") == "nope"
+
+
+HXL_RULE = 'extract "article" { field title = $("h1") | text | collapse | required }'
+
+
+@pytest.fixture
+def extractor_scrap(tmp_path: Path, app: Flask) -> tuple[int, int]:
+    """Returns (extractor_id, scrap_id) with a live extractor matching the scrap URL."""
+    from src.db.factory import DatabaseFactory
+    from src.domain.extraction.model import ExtractorDefinition, HxlRule, ScopeKind, UrlScope
+
+    database = SQLiteDB(tmp_path / "admin.db")
+    extractors, _ = DatabaseFactory.extractor_repositories(database)
+    extractor_id = extractors.add(
+        ExtractorDefinition.create(
+            name="estadao-article",
+            scope=UrlScope(ScopeKind.DOMAIN, "estadao.com.br"),
+            rule=HxlRule(HXL_RULE),
+        )
+    )
+    scrap_id = database.store_scrap("https://estadao.com.br/x", "<h1>A Title</h1>")
+    assert scrap_id is not None
+    database.close()
+    return extractor_id, scrap_id
+
+
+def _store_result(tmp_path: Path, scrap_id: int, extractor_id: int) -> None:
+    from src.db.factory import DatabaseFactory
+    from src.domain.extraction.model import ExtractionResult
+
+    database = SQLiteDB(tmp_path / "admin.db")
+    _, results = DatabaseFactory.extractor_repositories(database)
+    results.upsert(
+        ExtractionResult(
+            scrap_id=scrap_id,
+            extractor_id=extractor_id,
+            rule_hash="abc123",
+            records={"title": "A Title"},
+            errors=[],
+            dropped=0,
+        )
+    )
+    database.close()
+
+
+def test_scrap_detail_offers_extractor_data_when_live_extractor_has_result(
+    client: FlaskClient, tmp_path: Path, extractor_scrap: tuple[int, int]
+) -> None:
+    extractor_id, scrap_id = extractor_scrap
+    _store_result(tmp_path, scrap_id, extractor_id)
+
+    response = client.get(f"/scraps/{scrap_id}")
+
+    assert response.status_code == 200
+    assert b"Extractor data" in response.data
+    assert b"estadao-article" in response.data
+    assert f"/scraps/{scrap_id}/extractions/{extractor_id}/download".encode() in response.data
+
+
+def test_scrap_detail_marks_matching_extractor_without_result_as_pending(
+    client: FlaskClient, extractor_scrap: tuple[int, int]
+) -> None:
+    extractor_id, scrap_id = extractor_scrap
+
+    response = client.get(f"/scraps/{scrap_id}")
+
+    assert b"Extractor data" in response.data
+    assert b"estadao-article" in response.data
+    assert b"no result yet" in response.data
+    assert f"/scraps/{scrap_id}/extractions/{extractor_id}/download".encode() not in response.data
+
+
+def test_scrap_detail_hides_extractor_section_without_live_match(
+    client: FlaskClient, seeded_ids: tuple[int, int]
+) -> None:
+    first, _ = seeded_ids
+
+    response = client.get(f"/scraps/{first}")
+
+    assert b"Extractor data" not in response.data
+
+
+def test_download_extraction_result_returns_json_attachment(
+    client: FlaskClient, tmp_path: Path, extractor_scrap: tuple[int, int]
+) -> None:
+    extractor_id, scrap_id = extractor_scrap
+    _store_result(tmp_path, scrap_id, extractor_id)
+
+    response = client.get(f"/scraps/{scrap_id}/extractions/{extractor_id}/download")
+
+    assert response.status_code == 200
+    assert response.mimetype == "application/json"
+    disposition = response.headers["Content-Disposition"]
+    assert f"scrap-{scrap_id}-extractor-{extractor_id}.json" in disposition
+    payload = json.loads(response.data)
+    assert payload["records"] == {"title": "A Title"}
+    assert payload["extractor_name"] == "estadao-article"
+    assert payload["scrap_id"] == scrap_id
+
+
+def test_download_extraction_result_missing_returns_404(
+    client: FlaskClient, extractor_scrap: tuple[int, int]
+) -> None:
+    extractor_id, scrap_id = extractor_scrap
+
+    assert client.get(f"/scraps/{scrap_id}/extractions/{extractor_id}/download").status_code == 404
+    assert client.get(f"/scraps/999/extractions/{extractor_id}/download").status_code == 404

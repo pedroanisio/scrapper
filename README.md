@@ -51,7 +51,7 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 | PostgreSQL / SQLite | Stores capture jobs, transitions, HTML, outbox events, and extracted text | `5432` / local file |
 | RabbitMQ | Delivers already-committed extraction events to workers | `5672` |
 
-For each submission, the API persists `queued`, advances to `navigating`, and calls the private capture service. That service has no database or RabbitMQ credentials. A Chrome DevTools guard pauses each HTTP(S) request until its destination resolves only to public addresses. After navigation, the classifier emits one terminal observation. Rejected captures become `challenge` or `failed` without storing HTML.
+For each submission, the API persists `queued`, advances to `navigating`, and calls the private capture service. That service has no database or RabbitMQ credentials. Browser startup rotates through a sampled pool of distinct Chrome-on-Linux user-agents from `fake-useragent`, rejects values that advertise headless mode, and falls back to a fixed compatible value if the pool cannot be built. Pool size is a ceiling, not a guarantee; shortfall is logged without failing capture. This normalizes the authorized lab fixture; it does not solve a challenge. A Chrome DevTools guard pauses each HTTP(S) request until its destination resolves only to public addresses. After navigation, the classifier emits one terminal observation. Rejected captures become `challenge` or `failed` without storing HTML.
 
 For an accepted page, one database transaction stores the HTML, advances the job to `captured`, and inserts a versioned extraction event in `outbox_events`. The outbox worker publishes that event and marks it delivered only after broker acceptance. The extraction worker then advances `captured → extracting → ready`; a processing error ends at `failed`. Manual requeue uses the same state-plus-outbox transaction and never publishes directly from the admin request.
 
@@ -65,7 +65,7 @@ See [Architecture](./docs/architecture.md) for the full boundary, state, failure
 | --- | ---: | --- | --- |
 | `captured` | `201` | Yes | A rendered document passed policy and challenge classification. |
 | `blocked_by_policy` | `400` | No | The initial, subresource, redirect, or final destination was not public HTTP(S). |
-| `challenge_detected` | `409` | No | A supported full-page anti-bot challenge signature was detected. |
+| `challenge_detected` | `502` | No | A supported full-page anti-bot challenge signature was detected. |
 | `navigation_failed` | `502` | No | Navigation was exhausted or the rendered document was empty. |
 | `deadline_exceeded` | `504` | No | The process-group deadline expired and the browser tree was terminated. |
 | `capture_failed` | `502` | No | An unexpected capture or child-process failure occurred. |
@@ -176,7 +176,7 @@ curl -fsS http://localhost:5006/api/captures/17
 }
 ```
 
-Rejected challenge example (`HTTP 409`):
+Rejected challenge example (`HTTP 502`):
 
 ```json
 {
@@ -199,8 +199,8 @@ RabbitMQ availability is no longer part of the HTTP commit boundary. A successfu
 
 ### Client surfaces
 
-- REST/OpenAPI exposes submission plus `GET /api/captures/{capture_id}` with the complete persisted state and typed outcome models.
-- The admin displays exact workflow state, transition history, sanitized errors, and a transactional outbox-backed requeue action.
+- REST/OpenAPI exposes capture submission plus `GET /api/captures/{capture_id}`, scoped extractor CRUD, dry-run coverage, and stored structured results.
+- The admin displays exact workflow state, transition history, sanitized errors, transactional requeue, extractor management/dry-run screens, and matching extractor result status with JSON copy/download actions.
 - The CLI reads already stored content and is unaffected by capture submission changes.
 - No SDK or MCP server is shipped by this repository; there are no additional client implementations to synchronize.
 
@@ -281,7 +281,8 @@ tests/         Unit and in-process integration tests
 ## Troubleshooting
 
 - Chrome fails in a container: rebuild the `capture` target, confirm 2 GB shared memory and the tmpfs mounts, and verify `docker/chromium-seccomp.json` is applied. Do not switch to `seccomp=unconfined` or add `--no-sandbox`.
-- Capture returns `400` or `409`: inspect the typed outcome; do not retry a policy block or challenge loop unchanged.
+- Capture returns `400`: inspect the typed outcome and do not retry a policy block unchanged.
+- Capture returns `502` with `challenge_detected`: stop the unchanged retry loop and assess an authorized alternative.
 - Capture returns `502` with `capture_service_unavailable`: inspect the private `capture` service health and logs; the public web image intentionally contains no browser.
 - Capture returns another `502`: navigation or browser capture failed; inspect `error_code` before retrying.
 - Capture returns `504`: raise `BROWSER_CAPTURE_TIMEOUT` only after confirming the target is authorized and normally needs more time.

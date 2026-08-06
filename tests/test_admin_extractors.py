@@ -66,6 +66,13 @@ def form(name: str = "new-extractor", rule: str = RULE, **overrides: str) -> dic
 
 
 class TestListPage:
+    def test_global_navigation_links_to_extractors(self, client: FlaskClient) -> None:
+        response = client.get("/")
+
+        assert response.status_code == 200
+        assert b'href="/extractors"' in response.data
+        assert b">Extractors</a>" in response.data
+
     def test_lists_definitions_with_scope_and_state(
         self, client: FlaskClient, seeded: tuple[int, int]
     ) -> None:
@@ -92,18 +99,14 @@ class TestCreate:
         assert response.status_code == 200
         assert b"new-extractor" in response.data
 
-    def test_invalid_rule_rerenders_with_line_error_and_values(
-        self, client: FlaskClient
-    ) -> None:
+    def test_invalid_rule_rerenders_with_line_error_and_values(self, client: FlaskClient) -> None:
         response = client.post("/extractors/new", data=form(rule=BAD_RULE))
         assert response.status_code == 200
         assert b"line 1" in response.data
         assert b"frobnicate" in response.data  # entered rule preserved in the form
 
     def test_invalid_scope_value_rerenders_with_error(self, client: FlaskClient) -> None:
-        response = client.post(
-            "/extractors/new", data=form(scope_kind="pattern", scope_value="[")
-        )
+        response = client.post("/extractors/new", data=form(scope_kind="pattern", scope_value="["))
         assert response.status_code == 200
         assert b"invalid regex" in response.data
 

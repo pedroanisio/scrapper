@@ -15,8 +15,6 @@ class ExtractorMatcher:
 
     _selector: ScopedSelector[ExtractorDefinition] = ScopedSelector()
 
-    def select(
-        self, url: str, definitions: list[ExtractorDefinition]
-    ) -> list[ExtractorDefinition]:
+    def select(self, url: str, definitions: list[ExtractorDefinition]) -> list[ExtractorDefinition]:
         """Return every enabled definition whose scope matches the URL."""
         return self._selector.select(url, definitions)

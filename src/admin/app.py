@@ -61,6 +61,7 @@ def _form_error(exc: Exception) -> str:
         return f"extractor name already in use: {exc}"
     return str(exc)
 
+
 CONTENT_PREVIEW_CHARS = 50_000
 
 
@@ -208,12 +209,21 @@ def create_app() -> Flask:
         scrap["content_preview"] = scrap["content"][:CONTENT_PREVIEW_CHARS]
         scrap["content_truncated"] = len(scrap["content"]) > CONTENT_PREVIEW_CHARS
         capture = db.get_capture_for_scrap(scrap_id)
+        service = get_extraction_service()
+        results = {
+            result.extractor_id: result for result in service.list_results_for_capture(scrap_id)
+        }
+        extractor_rows = [
+            {"extractor": definition, "result": results.get(definition.id or 0)}
+            for definition in service.list_matching_extractors(scrap["url"])
+        ]
         return render_template(
             "scrap_detail.html",
             scrap=scrap,
             text=db.get_extracted_text(scrap_id),
             capture=capture,
             transitions=db.get_capture_transitions(capture.id) if capture else [],
+            extractor_rows=extractor_rows,
         )
 
     @app.get("/scraps/<int:scrap_id>/download/html")
@@ -236,6 +246,37 @@ def create_app() -> Flask:
             text,
             mimetype="text/plain",
             headers={"Content-Disposition": f"attachment; filename=scrap-{scrap_id}.txt"},
+        )
+
+    @app.get("/scraps/<int:scrap_id>/extractions/<int:extractor_id>/download")
+    def download_extraction(scrap_id: int, extractor_id: int) -> FlaskResponse:
+        service = get_extraction_service()
+        stored = service.list_results_for_capture(scrap_id)
+        result = next((r for r in stored if r.extractor_id == extractor_id), None)
+        if result is None:
+            abort(404)
+        try:
+            extractor_name = service.get_extractor(extractor_id).name
+        except ExtractorNotFound:
+            extractor_name = None
+        payload = {
+            "scrap_id": result.scrap_id,
+            "extractor_id": result.extractor_id,
+            "extractor_name": extractor_name,
+            "rule_hash": result.rule_hash,
+            "created_at": str(result.created_at) if result.created_at else None,
+            "records": result.records,
+            "errors": result.errors,
+            "dropped": result.dropped,
+        }
+        return FlaskResponse(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            mimetype="application/json",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename=scrap-{scrap_id}-extractor-{extractor_id}.json"
+                )
+            },
         )
 
     @app.post("/scraps/<int:scrap_id>/delete")
@@ -273,9 +314,7 @@ def create_app() -> Flask:
     @app.route("/extractors/new", methods=["GET", "POST"])
     def extractor_new() -> str | Response:
         if request.method == "GET":
-            return render_template(
-                "extractor_form.html", definition=None, values={}, error=None
-            )
+            return render_template("extractor_form.html", definition=None, values={}, error=None)
         values = _extractor_form_values()
         try:
             definition = get_extraction_service().create_extractor(
