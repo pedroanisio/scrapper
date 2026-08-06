@@ -1,0 +1,111 @@
+import io
+import json
+import urllib.error
+from typing import Any
+from unittest.mock import MagicMock
+
+from src.services.capture import CaptureConfig, CaptureObservation, CaptureOutcome
+from src.services.capture_client import HttpCaptureGateway, LocalCaptureGateway
+
+
+class FakeResponse:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+
+    def read(self) -> bytes:
+        return json.dumps(self.payload).encode()
+
+    def __enter__(self) -> "FakeResponse":
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        return None
+
+
+def test_local_capture_gateway_preserves_the_hard_process_deadline() -> None:
+    capture = MagicMock(
+        return_value=CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://example.com/",
+            content="<main>ok</main>",
+        )
+    )
+    config = CaptureConfig(page_load_timeout=12, navigation_retries=2, retry_delay=0.1)
+    gateway = LocalCaptureGateway(config, deadline_seconds=37, capture=capture)
+
+    observation = gateway.capture("https://example.com/")
+
+    assert observation.outcome is CaptureOutcome.CAPTURED
+    capture.assert_called_once_with("https://example.com/", config, deadline_seconds=37)
+
+
+def test_http_capture_gateway_posts_url_and_reconstructs_observation() -> None:
+    opener = MagicMock(
+        return_value=FakeResponse(
+            {
+                "outcome": "captured",
+                "requested_url": "https://example.com/",
+                "final_url": "https://www.example.com/",
+                "title": "Example",
+                "elapsed_seconds": 0.5,
+                "content_sha256": "a" * 64,
+                "content": "<main>ok</main>",
+                "error_code": None,
+                "message": None,
+            }
+        )
+    )
+    gateway = HttpCaptureGateway("http://capture:5010", request_timeout=95, opener=opener)
+
+    observation = gateway.capture("https://example.com/")
+
+    request = opener.call_args.args[0]
+    assert request.full_url == "http://capture:5010/capture"
+    assert request.method == "POST"
+    assert json.loads(request.data) == {"url": "https://example.com/"}
+    assert opener.call_args.kwargs["timeout"] == 95
+    assert observation.outcome is CaptureOutcome.CAPTURED
+    assert observation.content == "<main>ok</main>"
+
+
+def test_http_capture_gateway_sanitizes_unreachable_service() -> None:
+    opener = MagicMock(side_effect=urllib.error.URLError("credential=secret"))
+    gateway = HttpCaptureGateway("http://capture:5010", request_timeout=95, opener=opener)
+
+    observation = gateway.capture("https://example.com/")
+
+    assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
+    assert observation.error_code == "capture_service_unavailable"
+    assert observation.message == "The isolated capture service is unavailable."
+    assert "secret" not in repr(observation)
+
+
+def test_http_capture_gateway_rejects_invalid_service_payload() -> None:
+    gateway = HttpCaptureGateway(
+        "http://capture:5010",
+        request_timeout=95,
+        opener=MagicMock(return_value=FakeResponse({"outcome": "not-real"})),
+    )
+
+    observation = gateway.capture("https://example.com/")
+
+    assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
+    assert observation.error_code == "invalid_capture_response"
+
+
+def test_http_capture_gateway_sanitizes_http_errors() -> None:
+    error = urllib.error.HTTPError(
+        "http://capture:5010/capture",
+        500,
+        "credential=secret",
+        {},  # type: ignore[arg-type]
+        io.BytesIO(b'{"detail":"secret"}'),
+    )
+    gateway = HttpCaptureGateway(
+        "http://capture:5010", request_timeout=95, opener=MagicMock(side_effect=error)
+    )
+
+    observation = gateway.capture("https://example.com/")
+
+    assert observation.error_code == "capture_service_unavailable"
+    assert "secret" not in repr(observation)

@@ -1,0 +1,1300 @@
+{
+  "components": {
+    "schemas": {
+      "CaptureErrorResponse": {
+        "description": "FastAPI error envelope for a rejected capture outcome.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/CaptureMetadataResponse"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "CaptureErrorResponse",
+        "type": "object"
+      },
+      "CaptureMetadataResponse": {
+        "description": "Sanitized evidence describing one terminal capture attempt.",
+        "properties": {
+          "capture_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Capture Id",
+            "type": "integer"
+          },
+          "content_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Id"
+          },
+          "content_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Sha256"
+          },
+          "elapsed_seconds": {
+            "minimum": 0.0,
+            "title": "Elapsed Seconds",
+            "type": "number"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "final_url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "maxLength": 2083,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Url"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CaptureOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Requested Url",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaptureState"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capture_id",
+          "state",
+          "requested_url",
+          "elapsed_seconds"
+        ],
+        "title": "CaptureMetadataResponse",
+        "type": "object"
+      },
+      "CaptureOutcome": {
+        "description": "Terminal classification for one bounded capture attempt.",
+        "enum": [
+          "captured",
+          "challenge_detected",
+          "blocked_by_policy",
+          "navigation_failed",
+          "deadline_exceeded",
+          "capture_failed"
+        ],
+        "title": "CaptureOutcome",
+        "type": "string"
+      },
+      "CaptureState": {
+        "description": "Persisted stages of one capture and extraction workflow.",
+        "enum": [
+          "queued",
+          "navigating",
+          "captured",
+          "challenge",
+          "extracting",
+          "ready",
+          "failed"
+        ],
+        "title": "CaptureState",
+        "type": "string"
+      },
+      "DryRunResponse": {
+        "description": "Outcome of executing an extractor against a stored capture (nothing persisted).",
+        "properties": {
+          "coverage_report": {
+            "title": "Coverage Report",
+            "type": "string"
+          },
+          "dropped": {
+            "minimum": 0.0,
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "records": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Records"
+          },
+          "rule_hash": {
+            "title": "Rule Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "records",
+          "errors",
+          "dropped",
+          "rule_hash",
+          "coverage_report"
+        ],
+        "title": "DryRunResponse",
+        "type": "object"
+      },
+      "ExtractionResultListResponse": {
+        "description": "All extraction results stored for one capture.",
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractionResultResponse"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "ExtractionResultListResponse",
+        "type": "object"
+      },
+      "ExtractionResultResponse": {
+        "description": "A persisted extraction result for a (capture, extractor) pair.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "dropped": {
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "extractor_id": {
+            "title": "Extractor Id",
+            "type": "integer"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "records": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Records"
+          },
+          "rule_hash": {
+            "title": "Rule Hash",
+            "type": "string"
+          },
+          "scrap_id": {
+            "title": "Scrap Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "scrap_id",
+          "extractor_id",
+          "rule_hash",
+          "records",
+          "errors",
+          "dropped",
+          "created_at"
+        ],
+        "title": "ExtractionResultResponse",
+        "type": "object"
+      },
+      "ExtractorCreateRequest": {
+        "description": "Define a new HXL extractor bound to a URL scope.",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "rule_source": {
+            "description": "HXL rule; must compile",
+            "minLength": 1,
+            "title": "Rule Source",
+            "type": "string"
+          },
+          "scope_kind": {
+            "enum": [
+              "exact",
+              "domain",
+              "pattern"
+            ],
+            "title": "Scope Kind",
+            "type": "string"
+          },
+          "scope_value": {
+            "minLength": 1,
+            "title": "Scope Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "scope_kind",
+          "scope_value",
+          "rule_source"
+        ],
+        "title": "ExtractorCreateRequest",
+        "type": "object"
+      },
+      "ExtractorListResponse": {
+        "description": "All stored extractors.",
+        "properties": {
+          "extractors": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractorResponse"
+            },
+            "title": "Extractors",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "extractors",
+          "total"
+        ],
+        "title": "ExtractorListResponse",
+        "type": "object"
+      },
+      "ExtractorResponse": {
+        "description": "A stored extractor definition.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rule_source": {
+            "title": "Rule Source",
+            "type": "string"
+          },
+          "scope_kind": {
+            "enum": [
+              "exact",
+              "domain",
+              "pattern"
+            ],
+            "title": "Scope Kind",
+            "type": "string"
+          },
+          "scope_value": {
+            "title": "Scope Value",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scope_kind",
+          "scope_value",
+          "rule_source",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ExtractorResponse",
+        "type": "object"
+      },
+      "ExtractorUpdateRequest": {
+        "description": "In-place partial update; only supplied fields change.",
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rule_source": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Source"
+          },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "domain",
+                  "pattern"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Kind"
+          },
+          "scope_value": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Value"
+          }
+        },
+        "title": "ExtractorUpdateRequest",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "description": "Service liveness response.",
+        "properties": {
+          "status": {
+            "const": "ok",
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "MessageErrorResponse": {
+        "description": "FastAPI error envelope for a non-capture service error.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "MessageErrorResponse",
+        "type": "object"
+      },
+      "ScrapeRequest": {
+        "description": "Request to capture the rendered HTML for a URL.",
+        "properties": {
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "ScrapeRequest",
+        "type": "object"
+      },
+      "ScrapeResponse": {
+        "description": "A newly persisted capture with its browser observation.",
+        "properties": {
+          "capture": {
+            "$ref": "#/components/schemas/CaptureMetadataResponse"
+          },
+          "capture_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Capture Id",
+            "type": "integer"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "content_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Content Id",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaptureState"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_id",
+          "url",
+          "content",
+          "capture_id",
+          "state",
+          "capture"
+        ],
+        "title": "ScrapeResponse",
+        "type": "object"
+      },
+      "SearchResponse": {
+        "description": "A page of captures and the total matching result count.",
+        "properties": {
+          "page": {
+            "exclusiveMinimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "per_page": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "Per Page",
+            "type": "integer"
+          },
+          "scraps": {
+            "items": {
+              "$ref": "#/components/schemas/StoredScrapeResponse"
+            },
+            "title": "Scraps",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scraps",
+          "total",
+          "page",
+          "per_page"
+        ],
+        "title": "SearchResponse",
+        "type": "object"
+      },
+      "StoredScrapeResponse": {
+        "description": "A persisted web capture.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "content_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Content Id",
+            "type": "integer"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_id",
+          "url",
+          "content"
+        ],
+        "title": "StoredScrapeResponse",
+        "type": "object"
+      },
+      "TextContentResponse": {
+        "description": "Text extracted asynchronously from a stored capture.",
+        "properties": {
+          "text_content": {
+            "title": "Text Content",
+            "type": "string"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "text_content"
+        ],
+        "title": "TextContentResponse",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Capture rendered pages and extract searchable text asynchronously.",
+    "title": "Scrapper API",
+    "version": "2.2.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/captures/{capture_id}": {
+      "get": {
+        "description": "Return the current persisted workflow state and sanitized evidence.",
+        "operationId": "get_capture_status_api_captures__capture_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Capture Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureMetadataResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Capture Status",
+        "tags": [
+          "captures"
+        ]
+      }
+    },
+    "/api/extractions": {
+      "get": {
+        "description": "List stored extraction results for a capture.",
+        "operationId": "list_extraction_results_api_extractions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Content Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractionResultListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Extraction Results",
+        "tags": [
+          "extractors"
+        ]
+      }
+    },
+    "/api/extractors": {
+      "get": {
+        "description": "List every stored extractor.",
+        "operationId": "list_extractors_api_extractors_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractorListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Extractors",
+        "tags": [
+          "extractors"
+        ]
+      },
+      "post": {
+        "description": "Create an extractor; the HXL rule is compile-validated before anything persists.",
+        "operationId": "create_extractor_api_extractors_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractorCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractorResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Extractor",
+        "tags": [
+          "extractors"
+        ]
+      }
+    },
+    "/api/extractors/{extractor_id}": {
+      "delete": {
+        "description": "Delete an extractor; its stored results cascade away with it.",
+        "operationId": "delete_extractor_api_extractors__extractor_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "extractor_id",
+            "required": true,
+            "schema": {
+              "title": "Extractor Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Extractor",
+        "tags": [
+          "extractors"
+        ]
+      },
+      "get": {
+        "description": "Fetch one extractor by id.",
+        "operationId": "get_extractor_api_extractors__extractor_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "extractor_id",
+            "required": true,
+            "schema": {
+              "title": "Extractor Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractorResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Extractor",
+        "tags": [
+          "extractors"
+        ]
+      },
+      "put": {
+        "description": "Partially update an extractor in place; rule/scope changes re-validate.",
+        "operationId": "update_extractor_api_extractors__extractor_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "extractor_id",
+            "required": true,
+            "schema": {
+              "title": "Extractor Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractorUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractorResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Extractor",
+        "tags": [
+          "extractors"
+        ]
+      }
+    },
+    "/api/extractors/{extractor_id}/test": {
+      "post": {
+        "description": "Dry run: execute the extractor against a stored capture without persisting.",
+        "operationId": "test_extractor_api_extractors__extractor_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "extractor_id",
+            "required": true,
+            "schema": {
+              "title": "Extractor Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Content Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DryRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Extractor",
+        "tags": [
+          "extractors"
+        ]
+      }
+    },
+    "/api/scrape": {
+      "post": {
+        "description": "Capture a URL and atomically persist its HTML plus extraction event.",
+        "operationId": "scrape_api_scrape_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrapeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrapeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureErrorResponse"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "summary": "Scrape",
+        "tags": [
+          "captures"
+        ]
+      }
+    },
+    "/api/search": {
+      "get": {
+        "description": "Search stored captures with stable pagination and a full match count.",
+        "operationId": "search_api_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "url",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Url"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "exclusiveMinimum": 0,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search",
+        "tags": [
+          "captures"
+        ]
+      }
+    },
+    "/api/text-content": {
+      "get": {
+        "description": "Retrieve extracted text by original URL or capture identifier.",
+        "operationId": "get_text_content_api_text_content_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "url",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uri",
+                  "maxLength": 2083,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Url"
+            }
+          },
+          {
+            "in": "query",
+            "name": "content_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Content Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextContentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Text Content",
+        "tags": [
+          "captures"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "system"
+        ]
+      }
+    }
+  }
+}

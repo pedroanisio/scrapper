@@ -1,0 +1,134 @@
+"""Capture gateway implementations for local and isolated browser execution."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from typing import Any, Protocol
+
+from src.config import Settings
+from src.services.capture import (
+    CaptureConfig,
+    CaptureObservation,
+    CaptureOutcome,
+    capture_with_deadline,
+)
+
+
+class CaptureGateway(Protocol):
+    """Boundary used by the public API to request one bounded capture."""
+
+    def capture(self, url: str) -> CaptureObservation: ...
+
+
+type CaptureFunction = Callable[..., CaptureObservation]
+type UrlOpener = Callable[..., Any]
+
+
+class LocalCaptureGateway:
+    """Run the existing child-process capture boundary in the current service."""
+
+    def __init__(
+        self,
+        config: CaptureConfig,
+        *,
+        deadline_seconds: float,
+        capture: CaptureFunction = capture_with_deadline,
+    ) -> None:
+        self.config = config
+        self.deadline_seconds = deadline_seconds
+        self._capture = capture
+
+    def capture(self, url: str) -> CaptureObservation:
+        return self._capture(url, self.config, deadline_seconds=self.deadline_seconds)
+
+
+class HttpCaptureGateway:
+    """Call the credential-free capture service over its private network endpoint."""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        request_timeout: float,
+        opener: UrlOpener = urllib.request.urlopen,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.request_timeout = request_timeout
+        self._opener = opener
+
+    @staticmethod
+    def _failure(url: str, *, invalid_response: bool = False) -> CaptureObservation:
+        return CaptureObservation(
+            outcome=CaptureOutcome.CAPTURE_FAILED,
+            requested_url=url,
+            error_code=(
+                "invalid_capture_response" if invalid_response else "capture_service_unavailable"
+            ),
+            message=(
+                "The isolated capture service returned an invalid response."
+                if invalid_response
+                else "The isolated capture service is unavailable."
+            ),
+        )
+
+    def capture(self, url: str) -> CaptureObservation:
+        request = urllib.request.Request(
+            f"{self.base_url}/capture",
+            data=json.dumps({"url": url}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with self._opener(request, timeout=self.request_timeout) as response:
+                payload = json.loads(response.read().decode())
+        except (OSError, urllib.error.URLError):
+            return self._failure(url)
+        try:
+            if not isinstance(payload, dict):
+                raise TypeError
+            return CaptureObservation(
+                outcome=CaptureOutcome(str(payload["outcome"])),
+                requested_url=str(payload["requested_url"]),
+                final_url=(
+                    str(payload["final_url"]) if payload.get("final_url") is not None else None
+                ),
+                title=str(payload.get("title", "")),
+                elapsed_seconds=float(payload.get("elapsed_seconds", 0)),
+                content_sha256=(
+                    str(payload["content_sha256"])
+                    if payload.get("content_sha256") is not None
+                    else None
+                ),
+                content=(str(payload["content"]) if payload.get("content") is not None else None),
+                error_code=(
+                    str(payload["error_code"]) if payload.get("error_code") is not None else None
+                ),
+                message=(str(payload["message"]) if payload.get("message") is not None else None),
+            )
+        except (KeyError, TypeError, ValueError):
+            return self._failure(url, invalid_response=True)
+
+
+def capture_config(settings: Settings) -> CaptureConfig:
+    """Build the pickle-safe browser config from application settings."""
+    return CaptureConfig(
+        headless=settings.browser_headless,
+        page_load_timeout=settings.browser_page_load_timeout,
+        navigation_retries=settings.navigation_retries,
+        retry_delay=settings.navigation_retry_delay,
+    )
+
+
+def build_capture_gateway(settings: Settings) -> CaptureGateway:
+    """Select isolated HTTP capture when configured, otherwise local execution."""
+    if settings.capture_service_url is not None:
+        return HttpCaptureGateway(
+            str(settings.capture_service_url),
+            request_timeout=settings.capture_service_request_timeout,
+        )
+    return LocalCaptureGateway(
+        capture_config(settings), deadline_seconds=settings.browser_capture_timeout
+    )

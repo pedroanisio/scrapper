@@ -1,0 +1,528 @@
+import hashlib
+import multiprocessing
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.services.capture import (
+    CaptureConfig,
+    CaptureObservation,
+    CaptureOutcome,
+    _capture_child,
+    _terminate_process_tree,
+    capture_page,
+    capture_with_deadline,
+    classify_rendered_page,
+)
+from src.services.network_policy import PublicNetworkPolicy
+
+
+def _successful_worker(url: str, _config: CaptureConfig) -> CaptureObservation:
+    return CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url=url,
+        final_url=url,
+        title="Example",
+        elapsed_seconds=0.01,
+        content_sha256=hashlib.sha256(b"<main>ok</main>").hexdigest(),
+        content="<main>ok</main>",
+    )
+
+
+def _slow_worker(url: str, _config: CaptureConfig) -> CaptureObservation:
+    time.sleep(5)
+    return CaptureObservation(outcome=CaptureOutcome.CAPTURED, requested_url=url)
+
+
+def _failing_worker(_url: str, _config: CaptureConfig) -> CaptureObservation:
+    raise RuntimeError("worker exploded with sensitive detail")
+
+
+def _process_tree_worker(directory: str, _config: CaptureConfig) -> CaptureObservation:
+    marker = Path(directory) / "grandchild-survived"
+    ready = Path(directory) / "grandchild-started"
+    subprocess.Popen(  # noqa: S603 - fixed interpreter and test-only script
+        [
+            sys.executable,
+            "-c",
+            (
+                "import pathlib,time; "
+                "time.sleep(0.8); "
+                f"pathlib.Path({str(marker)!r}).write_text('alive')"
+            ),
+        ]
+    )
+    ready.write_text("ready")
+    time.sleep(5)
+    return CaptureObservation(outcome=CaptureOutcome.CAPTURED, requested_url=directory)
+
+
+def _public_policy() -> PublicNetworkPolicy:
+    return PublicNetworkPolicy(
+        resolver=lambda *_args, **_kwargs: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+
+
+def _browser_factory(
+    driver: MagicMock,
+    *,
+    blocked_url: str | None = None,
+    blocked_on_exit: str | None = None,
+) -> Callable[..., object]:
+    class FakeBrowser:
+        def __init__(self, **_kwargs: object) -> None:
+            self.blocked_url = blocked_url
+
+        def __enter__(self) -> MagicMock:
+            return driver
+
+        def __exit__(self, *_error: object) -> None:
+            if blocked_on_exit is not None:
+                self.blocked_url = blocked_on_exit
+            return None
+
+    return FakeBrowser
+
+
+def test_classify_rendered_page_retains_success_provenance_and_content() -> None:
+    html = "<main>Rendered article</main>"
+
+    observation = classify_rendered_page(
+        requested_url="https://example.com/article",
+        final_url="https://www.example.com/article",
+        title="Article",
+        content=html,
+        elapsed_seconds=1.25,
+    )
+
+    assert observation == CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url="https://example.com/article",
+        final_url="https://www.example.com/article",
+        title="Article",
+        elapsed_seconds=1.25,
+        content_sha256=hashlib.sha256(html.encode()).hexdigest(),
+        content=html,
+    )
+
+
+def test_classify_rendered_page_detects_challenge_without_retaining_body() -> None:
+    html = '<script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script>'
+
+    observation = classify_rendered_page(
+        requested_url="https://example.com/article",
+        final_url="https://example.com/article",
+        title="Just a moment...",
+        content=html,
+        elapsed_seconds=0.4,
+    )
+
+    assert observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
+    assert observation.content is None
+    assert observation.content_sha256 == hashlib.sha256(html.encode()).hexdigest()
+    assert observation.error_code == "challenge_detected"
+
+
+def test_classify_rendered_page_does_not_reject_benign_human_verification_text() -> None:
+    html = "<main>An editor must verify human-submitted research before publication.</main>"
+
+    observation = classify_rendered_page(
+        requested_url="https://example.com/policy",
+        final_url="https://example.com/policy",
+        title="Editorial policy",
+        content=html,
+        elapsed_seconds=0.2,
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURED
+    assert observation.content == html
+
+
+def test_classify_rendered_page_detects_full_page_hcaptcha_gate() -> None:
+    html = '<main>Verify you are human<div class="h-captcha"></div></main>'
+
+    observation = classify_rendered_page(
+        requested_url="https://example.com/article",
+        final_url="https://example.com/article",
+        title="Security verification",
+        content=html,
+        elapsed_seconds=0.2,
+    )
+
+    assert observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
+    assert observation.content is None
+
+
+def test_capture_page_stops_challenge_before_it_can_be_persisted() -> None:
+    driver = MagicMock()
+    driver.execute_script.return_value = "complete"
+    driver.find_elements.return_value = []
+    driver.current_url = "https://example.com/article"
+    driver.title = "Just a moment..."
+    driver.page_source = (
+        "<html><body>Verify you are human<script>window._cf_chl_opt={}</script></body></html>"
+    )
+
+    observation = capture_page(
+        "https://example.com/article",
+        CaptureConfig(page_load_timeout=2, navigation_retries=3, retry_delay=0),
+        browser_factory=_browser_factory(driver),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
+    assert observation.content is None
+    driver.get.assert_called_once_with("https://example.com/article")
+
+
+def test_capture_page_reports_request_guard_block_without_retrying() -> None:
+    driver = MagicMock()
+    driver.get.side_effect = RuntimeError("blocked by guard")
+    blocked = "http://127.0.0.1/admin"
+
+    observation = capture_page(
+        "https://example.com/redirect",
+        CaptureConfig(page_load_timeout=2, navigation_retries=3, retry_delay=0),
+        browser_factory=_browser_factory(driver, blocked_url=blocked),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.BLOCKED_BY_POLICY
+    assert observation.final_url == blocked
+    assert observation.error_code == "unsafe_redirect"
+    driver.get.assert_called_once()
+
+
+def test_capture_page_rejects_unsafe_initial_url_before_browser_start() -> None:
+    browser_factory = MagicMock()
+    private_policy = PublicNetworkPolicy(
+        resolver=lambda *_args, **_kwargs: [(2, 1, 6, "", ("127.0.0.1", 0))]
+    )
+
+    observation = capture_page(
+        "http://localhost/internal",
+        CaptureConfig(),
+        browser_factory=browser_factory,
+        policy=private_policy,
+    )
+
+    assert observation.outcome is CaptureOutcome.BLOCKED_BY_POLICY
+    assert observation.error_code == "unsafe_destination"
+    browser_factory.assert_not_called()
+
+
+def test_capture_page_rejects_unsafe_final_url_even_if_request_guard_missed_it() -> None:
+    driver = MagicMock()
+    driver.execute_script.return_value = "complete"
+    driver.find_elements.return_value = []
+    driver.current_url = "http://127.0.0.1/admin"
+
+    calls = 0
+
+    def policy_resolver(*_args: object, **_kwargs: object) -> list[tuple]:
+        nonlocal calls
+        calls += 1
+        address = "93.184.216.34" if calls == 1 else "127.0.0.1"
+        return [(2, 1, 6, "", (address, 0))]
+
+    observation = capture_page(
+        "https://example.com/redirect",
+        CaptureConfig(page_load_timeout=2, navigation_retries=1, retry_delay=0),
+        browser_factory=_browser_factory(driver),
+        policy=PublicNetworkPolicy(resolver=policy_resolver),
+    )
+
+    assert observation.outcome is CaptureOutcome.BLOCKED_BY_POLICY
+    assert observation.final_url == "http://127.0.0.1/admin"
+    assert observation.error_code == "unsafe_redirect"
+    assert driver.page_source.call_count == 0
+
+
+def test_capture_page_rejects_request_block_observed_during_browser_teardown() -> None:
+    driver = MagicMock()
+    driver.execute_script.return_value = "complete"
+    driver.find_elements.return_value = []
+    driver.current_url = "https://example.com/article"
+    driver.title = "Article"
+    driver.page_source = "<main>Rendered article</main>"
+    blocked = "http://169.254.169.254/latest/meta-data"
+
+    observation = capture_page(
+        "https://example.com/article",
+        CaptureConfig(page_load_timeout=2, navigation_retries=1, retry_delay=0),
+        browser_factory=_browser_factory(driver, blocked_on_exit=blocked),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.BLOCKED_BY_POLICY
+    assert observation.final_url == blocked
+    assert observation.content is None
+
+
+def test_capture_page_reports_exhausted_navigation_without_extracting() -> None:
+    driver = MagicMock()
+    driver.execute_script.return_value = "loading"
+
+    observation = capture_page(
+        "https://example.com/unavailable",
+        CaptureConfig(page_load_timeout=1, navigation_retries=1, retry_delay=0),
+        browser_factory=_browser_factory(driver),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.NAVIGATION_FAILED
+    assert observation.error_code == "navigation_failed"
+    assert driver.page_source.call_count == 0
+
+
+def test_capture_page_reports_empty_rendered_document() -> None:
+    driver = MagicMock()
+    driver.execute_script.return_value = "complete"
+    driver.find_elements.return_value = []
+    driver.current_url = "https://example.com/empty"
+    driver.page_source = ""
+
+    observation = capture_page(
+        "https://example.com/empty",
+        CaptureConfig(page_load_timeout=1, navigation_retries=1, retry_delay=0),
+        browser_factory=_browser_factory(driver),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.NAVIGATION_FAILED
+    assert observation.error_code == "empty_rendered_page"
+
+
+def test_capture_page_sanitizes_unexpected_browser_failure() -> None:
+    driver = MagicMock()
+    driver.get.side_effect = RuntimeError("credential=do-not-return")
+
+    observation = capture_page(
+        "https://example.com/failure",
+        CaptureConfig(page_load_timeout=1, navigation_retries=1, retry_delay=0),
+        browser_factory=_browser_factory(driver),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
+    assert observation.error_code == "capture_failed"
+    assert observation.message == "Capture process failed: RuntimeError."
+
+
+def test_capture_with_deadline_returns_successful_child_observation() -> None:
+    observation = capture_with_deadline(
+        "https://example.com/",
+        CaptureConfig(),
+        deadline_seconds=2,
+        worker=_successful_worker,
+        process_context=multiprocessing.get_context("spawn"),
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURED
+    assert observation.content == "<main>ok</main>"
+
+
+def test_capture_with_deadline_sanitizes_worker_failure() -> None:
+    observation = capture_with_deadline(
+        "https://example.com/failure",
+        CaptureConfig(),
+        deadline_seconds=2,
+        worker=_failing_worker,
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
+    assert observation.message == "Capture child failed: RuntimeError."
+    assert "sensitive" not in observation.message
+
+
+def test_capture_with_deadline_terminates_slow_child_and_returns_typed_timeout() -> None:
+    started = time.monotonic()
+
+    observation = capture_with_deadline(
+        "https://example.com/slow",
+        CaptureConfig(),
+        deadline_seconds=0.15,
+        worker=_slow_worker,
+        process_context=multiprocessing.get_context("spawn"),
+    )
+
+    assert time.monotonic() - started < 2
+    assert observation.outcome is CaptureOutcome.DEADLINE_EXCEEDED
+    assert observation.error_code == "capture_deadline_exceeded"
+    assert observation.content is None
+
+
+def test_capture_with_deadline_terminates_descendant_processes(tmp_path: Path) -> None:
+    observation = capture_with_deadline(
+        str(tmp_path),
+        CaptureConfig(),
+        deadline_seconds=0.25,
+        worker=_process_tree_worker,
+        process_context=multiprocessing.get_context("spawn"),
+    )
+
+    assert observation.outcome is CaptureOutcome.DEADLINE_EXCEEDED
+    assert (tmp_path / "grandchild-started").is_file()
+    time.sleep(1)
+    assert not (tmp_path / "grandchild-survived").exists()
+
+
+def test_capture_child_reports_process_group_setup_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = MagicMock()
+    worker = MagicMock()
+
+    def fail_setsid() -> None:
+        raise OSError("operation denied")
+
+    monkeypatch.setattr("src.services.capture.os.setsid", fail_setsid)
+
+    _capture_child(connection, worker, "https://example.com/", CaptureConfig())
+
+    observation = connection.send.call_args.args[0]
+    assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
+    assert observation.message == "Capture child failed: OSError."
+    worker.assert_not_called()
+    connection.close.assert_called_once_with()
+
+
+def test_capture_child_closes_connection_after_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = MagicMock()
+    monkeypatch.setattr("src.services.capture.os.setsid", MagicMock())
+
+    _capture_child(connection, _successful_worker, "https://example.com/", CaptureConfig())
+
+    assert connection.send.call_args.args[0].outcome is CaptureOutcome.CAPTURED
+    connection.close.assert_called_once_with()
+
+
+def test_capture_child_runs_on_platform_without_setsid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = MagicMock()
+    monkeypatch.delattr("src.services.capture.os.setsid")
+
+    _capture_child(connection, _successful_worker, "https://example.com/", CaptureConfig())
+
+    assert connection.send.call_args.args[0].outcome is CaptureOutcome.CAPTURED
+
+
+def test_terminate_process_tree_escalates_to_kill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = MagicMock(pid=4321)
+    process.pid = 4321
+    process.is_alive.return_value = True
+    kill_group = MagicMock()
+    monkeypatch.setattr("src.services.capture.os.killpg", kill_group)
+
+    _terminate_process_tree(process)
+
+    assert kill_group.call_args_list == [
+        ((4321, signal.SIGTERM),),
+        ((4321, signal.SIGKILL),),
+    ]
+    assert process.join.call_count == 2
+
+
+def test_terminate_process_tree_is_safe_before_process_start() -> None:
+    process = MagicMock(pid=None)
+    process.pid = None
+
+    _terminate_process_tree(process)
+
+    process.terminate.assert_not_called()
+    process.join.assert_not_called()
+
+
+def test_terminate_process_tree_falls_back_when_process_group_disappears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = MagicMock(pid=4321)
+    process.pid = 4321
+    process.is_alive.return_value = True
+    kill_group = MagicMock(side_effect=[None, ProcessLookupError])
+    monkeypatch.setattr("src.services.capture.os.killpg", kill_group)
+
+    _terminate_process_tree(process)
+
+    process.kill.assert_called_once_with()
+
+
+def test_capture_with_deadline_reports_child_eof() -> None:
+    receive_connection = MagicMock()
+    receive_connection.poll.return_value = True
+    receive_connection.recv.side_effect = EOFError
+    send_connection = MagicMock()
+    process = MagicMock()
+    process.is_alive.return_value = False
+    context = MagicMock()
+    context.Pipe.return_value = (receive_connection, send_connection)
+    context.Process.return_value = process
+
+    observation = capture_with_deadline(
+        "https://example.com/",
+        CaptureConfig(),
+        deadline_seconds=2,
+        process_context=context,
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
+    assert observation.error_code == "capture_child_exited"
+    receive_connection.close.assert_called_once_with()
+
+
+def test_capture_with_deadline_rejects_invalid_child_observation() -> None:
+    receive_connection = MagicMock()
+    receive_connection.poll.return_value = True
+    receive_connection.recv.return_value = {"content": "not a typed observation"}
+    process = MagicMock()
+    process.is_alive.return_value = False
+    context = MagicMock()
+    context.Pipe.return_value = (receive_connection, MagicMock())
+    context.Process.return_value = process
+
+    observation = capture_with_deadline(
+        "https://example.com/",
+        CaptureConfig(),
+        deadline_seconds=2,
+        process_context=context,
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
+    assert observation.error_code == "capture_child_invalid_observation"
+
+
+def test_capture_with_deadline_terminates_child_that_sends_before_exiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observation = _successful_worker("https://example.com/", CaptureConfig())
+    receive_connection = MagicMock()
+    receive_connection.poll.return_value = True
+    receive_connection.recv.return_value = observation
+    process = MagicMock()
+    process.is_alive.return_value = True
+    context = MagicMock()
+    context.Pipe.return_value = (receive_connection, MagicMock())
+    context.Process.return_value = process
+    terminate = MagicMock()
+    monkeypatch.setattr("src.services.capture._terminate_process_tree", terminate)
+
+    result = capture_with_deadline(
+        "https://example.com/",
+        CaptureConfig(),
+        deadline_seconds=2,
+        process_context=context,
+    )
+
+    assert result is observation
+    terminate.assert_called_once_with(process)
