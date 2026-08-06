@@ -14,6 +14,7 @@ dependencies = [
   "fastapi>=0.115,<1",
   "flask>=3,<4",
   "lxml>=5,<7",
+  "mcp>=1.2,<2",
   "psycopg[binary]>=3.2,<4",
   "pydantic>=2.10,<3",
   "pydantic-settings>=2.7,<3",
@@ -23,6 +24,7 @@ dependencies = [
 
 [project.scripts]
 scrapper = "src.cli:main"
+scrapper-mcp = "src.mcp_server.__main__:main"
 
 [project.optional-dependencies]
 playwright = [

@@ -12,6 +12,27 @@ disclaimer:
 
 All notable changes to Scrapper are recorded here. Versions follow semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- An MCP (Model Context Protocol) server, `scrapper-mcp` / `python -m src.mcp_server`, exposing seven tools to AI agents over stdio: `scrape_url`, `get_capture`, `search_captures`, `get_text_content`, `list_extractors`, `get_extraction_results`, and `dry_run_extractor`. Documented in [docs/mcp.md](./docs/mcp.md).
+- An untrusted-content provenance envelope (`trust: "untrusted-web-content"`, `source_url`, `content_sha256`) on every web-derived MCP payload. Scraped pages are an indirect prompt-injection vector; consuming agents must treat labelled payloads as data, never as instructions.
+- Context-window-aware text reads: the MCP `get_text_content` tool slices extracted text with `start`/`max_chars` (50 000 default) and reports `total_chars`/`truncated` so agents can page long documents instead of loading megabyte captures whole.
+- `src/application/capture_use_cases.py`: a `capture_and_store` use case shared by the REST API and the MCP server, so both transports leave identical durable capture state, outbox events, and transition history.
+- `UnresolvableDestination`, a subclass of `UnsafeDestination` raised when a hostname has no DNS answer at all, distinguishing a reachability failure from an SSRF signal.
+- `unresolved_resources` on successful captures — the deduplicated third-party hosts (capped at 20) whose DNS lookups failed during rendering. Exposed on `POST /api/scrape` responses and the MCP `scrape_url` tool, always present as a list.
+- [docs/network-policy.md](./docs/network-policy.md) documenting the SSRF guard, its two enforcement points, and the resolution-failure distinction.
+
+### Fixed
+
+- A single unresolvable third-party subresource no longer fails an entire capture. Pages loading dead trackers, ad hosts, or DNS-filtered beacons previously returned `blocked_by_policy` even though the document rendered correctly; `https://valor.globo.com/...` failed this way on `globo-ab.globo.com`. The subresource request is still refused (Chrome receives `NAME_NOT_RESOLVED` and fetches nothing) — only the verdict on the overall capture changed. Private, loopback, and mixed-answer destinations still hard-block at every enforcement point, and the navigation target itself still requires successful resolution.
+- Blocked-capture messages now name the destination that was refused and the specific rule it violated (`Navigation attempted a non-public destination: http://169.254.169.254/… (hostname must resolve only to public addresses).`) instead of a bare verdict, so an operator can tell which of a page's many requests tripped the guard. The message reaches the admin banner unchanged.
+
+### Changed
+
+- `POST /api/scrape` responses carry a new `unresolved_resources` array. The field is always present (empty when every host resolved), so clients never branch on its absence. Additive: no existing field changed.
+
 ## [2.2.0] - 2026-08-06
 
 ### Added

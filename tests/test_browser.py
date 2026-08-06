@@ -231,6 +231,89 @@ def test_blocked_destination_records_its_reason_for_operators() -> None:
     assert browser.blocked_reason == "must resolve only to public addresses"
 
 
+def test_paused_request_after_close_is_dropped_instead_of_raising() -> None:
+    """Chrome drains queued RequestPaused events after teardown; the websocket is gone.
+
+    Selenium's connection raises AttributeError ('NoneType' has no attribute 'send')
+    once its socket is torn down. The guard must disarm on close so a late callback
+    never reaches the dead connection.
+    """
+    browser, _driver, connection = _guarded_browser(MagicMock())
+    callback = connection.add_callback.call_args.args[1]
+    browser.close()
+    connection.execute.reset_mock()
+    connection.execute.side_effect = AttributeError("'NoneType' object has no attribute 'send'")
+
+    callback(MagicMock(request=MagicMock(url="https://example.com/late"), request_id="late"))
+
+    connection.execute.assert_not_called()
+
+
+def test_paused_unsafe_request_after_close_neither_raises_nor_records() -> None:
+    """A late event must not mutate capture state that has already been reported."""
+    unsafe = "http://169.254.169.254/latest/meta-data"
+    validator = MagicMock(side_effect=UnsafeDestination(unsafe, "not public"))
+    browser, _driver, connection = _guarded_browser(validator)
+    callback = connection.add_callback.call_args.args[1]
+    browser.close()
+    connection.execute.side_effect = AttributeError("'NoneType' object has no attribute 'send'")
+
+    callback(MagicMock(request=MagicMock(url=unsafe), request_id="late"))
+
+    assert browser.blocked_url is None
+
+
+def test_paused_unresolvable_request_after_close_is_not_recorded() -> None:
+    dead = "https://tracker.example/beacon"
+    validator = MagicMock(side_effect=UnresolvableDestination(dead, "unresolved"))
+    browser, _driver, connection = _guarded_browser(validator)
+    callback = connection.add_callback.call_args.args[1]
+    browser.close()
+    connection.execute.side_effect = AttributeError("'NoneType' object has no attribute 'send'")
+
+    callback(MagicMock(request=MagicMock(url=dead), request_id="late"))
+
+    assert browser.unresolved_urls == ()
+
+
+def test_stale_callback_from_previous_driver_cannot_condemn_the_new_capture() -> None:
+    """setup() after close() installs a new connection; the old callback must stay inert.
+
+    A stale event must not write blocked_url, or a retry would inherit the previous
+    attempt's verdict and fail a capture that never touched a private address.
+    """
+    unsafe = "http://169.254.169.254/latest/meta-data"
+    driver = MagicMock()
+    stale_connection = MagicMock()
+    fresh_connection = MagicMock()
+    driver.start_devtools.side_effect = [(v150, stale_connection), (v150, fresh_connection)]
+    browser = Browser(
+        driver_factory=MagicMock(return_value=driver),
+        request_validator=MagicMock(side_effect=UnsafeDestination(unsafe, "not public")),
+    )
+    browser.setup()
+    stale_callback = stale_connection.add_callback.call_args.args[1]
+    browser.close()
+    browser.setup()
+
+    stale_callback(MagicMock(request=MagicMock(url=unsafe), request_id="s"))
+
+    assert browser.blocked_url is None
+    stale_connection.execute.assert_called_once()  # only the original fetch.enable
+
+
+def test_request_guard_survives_a_transient_continue_failure() -> None:
+    """A live-connection execute failure must not kill the callback thread either."""
+    browser, _driver, connection = _guarded_browser(MagicMock())
+    callback = connection.add_callback.call_args.args[1]
+    connection.execute.side_effect = [RuntimeError("cdp hiccup"), None]
+
+    callback(MagicMock(request=MagicMock(url="https://example.com/a"), request_id="a"))
+    callback(MagicMock(request=MagicMock(url="https://example.com/b"), request_id="b"))
+
+    assert browser.blocked_url is None
+
+
 def test_unresolved_urls_are_deduplicated_and_bounded() -> None:
     dead = "https://tracker.example/beacon"
     validator = MagicMock(

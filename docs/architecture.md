@@ -19,9 +19,13 @@ Scrapper is a lab system for assessing authorized alternatives for rendered-page
 ## Runtime topology
 
 ```text
-client
-  │ HTTP
-  ▼
+client (HTTP)        AI agent (MCP, stdio)
+  │                    │
+  └────────┬───────────┘
+           ▼
+   shared capture use case
+           │
+           ▼
 web API ──────► credential-free capture service ──────► public web destination
   │                         Chromium
   │ one DB transaction
@@ -79,6 +83,8 @@ Browser startup rotates through a pool of distinct desktop Chrome-on-Linux user-
 
 Before navigation, the network policy resolves the requested host and rejects non-HTTP(S), credential-bearing, unresolved, private, loopback, link-local, and mixed public/private destinations. Chrome DevTools pauses every observed HTTP(S) request for the same validation, and the final URL is checked again. A hard parent-process deadline terminates the capture process group, including browser descendants.
 
+The policy distinguishes two failure modes that carry different risk. A destination resolving to a private, loopback, link-local, or mixed answer is an SSRF signal and blocks at every enforcement point. A destination with no DNS answer at all raises `UnresolvableDestination`, a subclass of `UnsafeDestination`: the navigation target still refuses it (the capture cannot proceed), but a *subresource* in that state fails alone rather than condemning the capture. A name that resolves to nothing cannot reach a private network, and third-party pages routinely load dead trackers and DNS-filtered beacons. The refused request still fetches nothing — Chrome receives `NAME_NOT_RESOLVED` — and the host is recorded in `CaptureObservation.unresolved_resources` (deduplicated, capped at 20) for reporting. Blocked captures name the refused destination and the rule it violated so operators can identify which request tripped the guard. See [Network policy](./network-policy.md).
+
 ## Persistence and upgrades
 
 Version 2.2.0 adds five tables without deleting existing rows:
@@ -93,11 +99,13 @@ Adapter initialization backfills one job and initial transition for each legacy 
 
 ## API and client surfaces
 
-REST/OpenAPI is the only programmatic submission surface. `POST /api/scrape` returns `capture_id`, current `state`, stored content metadata, and sanitized capture evidence. `GET /api/captures/{capture_id}` returns the latest persisted state independently of the initiating request. `/api/extractors` exposes definition CRUD, `/api/extractors/{id}/test` performs a non-persisting dry run, and `/api/extractions` reads stored structured results. The reviewed machine-readable contract is committed at `docs/api/openapi.json` and guarded by `make docs-check`.
+REST/OpenAPI and MCP are the two programmatic submission surfaces, and they share one implementation: both call `capture_and_store` in `src/application/capture_use_cases.py`, so a capture initiated over either transport leaves identical durable state, outbox events, and transition history. `POST /api/scrape` returns `capture_id`, current `state`, stored content metadata, and sanitized capture evidence. `GET /api/captures/{capture_id}` returns the latest persisted state independently of the initiating request. `/api/extractors` exposes definition CRUD, `/api/extractors/{id}/test` performs a non-persisting dry run, and `/api/extractions` reads stored structured results. The reviewed machine-readable contract is committed at `docs/api/openapi.json` and guarded by `make docs-check`.
 
 The Flask admin reads the same repositories for state history, durable requeue, extractor management, enable/disable, deletion, and dry-run coverage previews. A scrap detail page also lists enabled extractors that currently match its URL, distinguishes stored from pending results, and exposes stored JSON for copy/download; producing a pending result still uses durable requeue. The admin does not define a separate data contract.
 
-The CLI remains read-only over stored content. No SDK or MCP server is shipped, so there is no SDK or MCP implementation to synchronize for 2.2.0. A future client must consume the saved OpenAPI document and preserve the state and error enums rather than inventing a parallel contract.
+The MCP server (`src/mcp_server/`) serves AI agents over stdio with seven tools covering capture, search, sliced text reads, and extractor inspection. Three contracts distinguish it from REST: it never returns raw HTML (rendered pages routinely exceed a model's context window, so agents receive metadata plus a `content_id`); every web-derived payload carries an untrusted-content provenance envelope, because scraped pages are an indirect prompt-injection vector; and extractor mutation is deliberately absent, since changing extraction rules is an operator action rather than an agent one. See [MCP server](./mcp.md).
+
+The CLI remains read-only over stored content. No language SDK is shipped. A future client must consume the saved OpenAPI document and preserve the state and error enums rather than inventing a parallel contract.
 
 ## Validation boundaries
 

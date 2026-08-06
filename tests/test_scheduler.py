@@ -264,6 +264,31 @@ class TestRefetchAndStore:
         assert result.capture.state is CaptureState.FAILED
         assert result.capture.error_code == "content_unavailable"
 
+    def test_hashes_the_body_when_the_engine_reports_no_digest(self) -> None:
+        # Not every engine fills content_sha256; dedup must still work, so the
+        # digest is computed locally from the body.
+        import hashlib
+
+        body = "<html>a</html>"
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        database = FakeDatabase(existing_bodies={digest: 31})
+        gateway = FakeGateway(
+            CaptureObservation(
+                outcome=CaptureOutcome.CAPTURED,
+                requested_url=URL,
+                final_url=URL,
+                title="Estadao",
+                elapsed_seconds=1.0,
+                content_sha256=None,
+                content=body,
+            )
+        )
+
+        result = refetch_and_store(URL, database=database, gateway=gateway)
+
+        assert result.unchanged is True
+        assert result.content_id == 31
+
 
 class TestRefetchScheduler:
     """The scheduler fires due schedules and always advances them."""

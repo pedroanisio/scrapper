@@ -85,10 +85,10 @@ def _parse_field(raw: str, name: str, low: int, high: int) -> frozenset[int]:
 
         if start < low or end > high:
             raise InvalidCronExpression(f"{name} value out of range [{low}-{high}] in {term!r}")
+        # start <= end and step >= 1 are both enforced above, so this range
+        # always contributes at least one value; `values` cannot end up empty.
         values.update(range(start, end + 1, step))
 
-    if not values:
-        raise InvalidCronExpression(f"No values matched in {name} field: {raw!r}")
     return frozenset(values)
 
 

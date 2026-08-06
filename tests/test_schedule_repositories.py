@@ -11,13 +11,18 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 from src.db.schedule_repositories import (
+    DuplicateSchedule,
     PostgresScheduleRepository,
     SqliteScheduleRepository,
+    attach_capture_content_postgres,
+    build_schedule_repository,
     ensure_schedule_schema,
+    find_content_by_hash_postgres,
 )
 from src.db.sqlite_db import SQLiteDB
 from src.domain.schedule import RefetchSchedule, ScheduleRun, ScheduleRunOutcome
@@ -324,3 +329,206 @@ class TestPostgresScheduleRepository(ScheduleRepositoryContract):
         repository = PostgresScheduleRepository(db)
         repository.create_schema()
         return repository
+
+
+# ---------------------------------------------------------------------------
+# Postgres plumbing (mocked connection, always runs)
+#
+# Mirrors tests/db/test_postgres_extractor_repository.py: prove SQL shape,
+# parameter passing and error translation without needing a live server.
+# ---------------------------------------------------------------------------
+
+
+def make_mocks() -> tuple[MagicMock, MagicMock]:
+    connection = MagicMock()
+    cursor = connection.cursor.return_value.__enter__.return_value
+    return connection, cursor
+
+
+def schedule_row() -> tuple[object, ...]:
+    return (7, URL, "0 */2 * * *", True, at("2026-08-06T10:00:00"), None)
+
+
+def run_row() -> tuple[object, ...]:
+    return (3, 7, 11, 22, "captured", True, at("2026-08-06T10:00:00"), None, None)
+
+
+def test_postgres_add_returns_the_stored_schedule() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchone.side_effect = [(7,), schedule_row()]
+    repo = PostgresScheduleRepository(connection)
+
+    stored = repo.add(
+        RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+    )
+
+    assert stored.id == 7
+    assert str(stored.cron) == "0 */2 * * *"
+    insert_sql = cursor.execute.call_args_list[0].args[0]
+    assert "INSERT INTO refetch_schedules" in insert_sql
+    assert "RETURNING id" in insert_sql
+
+
+def test_postgres_add_translates_a_unique_violation() -> None:
+    import psycopg
+
+    connection, cursor = make_mocks()
+    cursor.execute.side_effect = psycopg.errors.UniqueViolation("dup")
+    repo = PostgresScheduleRepository(connection)
+
+    with pytest.raises(DuplicateSchedule, match="already scheduled"):
+        repo.add(
+            RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+        )
+
+
+def test_postgres_get_returns_none_when_absent() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchone.return_value = None
+    assert PostgresScheduleRepository(connection).get(7) is None
+
+
+def test_postgres_list_due_filters_on_enabled_and_next_run() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchall.return_value = [schedule_row()]
+    repo = PostgresScheduleRepository(connection)
+
+    due = repo.list_due(at("2026-08-06T10:00:00"), limit=5)
+
+    assert [s.id for s in due] == [7]
+    sql = cursor.execute.call_args.args[0]
+    assert "enabled = TRUE" in sql
+    assert "next_run_at <= %s" in sql
+    assert cursor.execute.call_args.args[1][1] == 5
+
+
+def test_postgres_save_requires_an_id() -> None:
+    connection, _ = make_mocks()
+    schedule = RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+    with pytest.raises(ValueError, match="no id"):
+        PostgresScheduleRepository(connection).save(schedule)
+
+
+def test_postgres_delete_reports_whether_a_row_was_removed() -> None:
+    connection, cursor = make_mocks()
+    cursor.rowcount = 1
+    assert PostgresScheduleRepository(connection).delete(7) is True
+    cursor.rowcount = 0
+    assert PostgresScheduleRepository(connection).delete(7) is False
+
+
+def test_postgres_record_run_persists_the_unchanged_flag() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchone.return_value = (3,)
+    repo = PostgresScheduleRepository(connection)
+
+    stored = repo.record_run(
+        ScheduleRun.captured(
+            schedule_id=7,
+            capture_id=11,
+            content_id=22,
+            started_at=at("2026-08-06T10:00:00"),
+            unchanged=True,
+        )
+    )
+
+    assert stored.id == 3
+    assert cursor.execute.call_args.args[1][4] is True
+
+
+def test_postgres_list_runs_maps_rows_newest_first() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchall.return_value = [run_row()]
+    repo = PostgresScheduleRepository(connection)
+
+    runs = repo.list_runs(7, limit=10)
+
+    assert runs[0].unchanged is True
+    assert runs[0].outcome is ScheduleRunOutcome.CAPTURED
+    assert "ORDER BY started_at DESC" in cursor.execute.call_args.args[0]
+
+
+def test_postgres_create_schema_drops_the_legacy_unique_constraint() -> None:
+    connection, cursor = make_mocks()
+    PostgresScheduleRepository(connection).create_schema()
+
+    statements = " ".join(call.args[0] for call in cursor.execute.call_args_list)
+    assert "CREATE TABLE IF NOT EXISTS refetch_schedules" in statements
+    assert "CREATE TABLE IF NOT EXISTS schedule_runs" in statements
+    assert "DROP CONSTRAINT IF EXISTS capture_jobs_scrap_id_key" in statements
+
+
+def test_postgres_create_schema_tolerates_a_missing_capture_table() -> None:
+    import psycopg
+
+    connection, cursor = make_mocks()
+
+    def fail_on_alter(sql: str, *args: object) -> None:
+        if "ALTER TABLE capture_jobs" in sql:
+            raise psycopg.errors.UndefinedTable("no capture_jobs yet")
+
+    cursor.execute.side_effect = fail_on_alter
+    # Must not raise: capture_jobs is owned by PostgresDB and may not exist yet.
+    PostgresScheduleRepository(connection).create_schema()
+
+
+def test_postgres_find_content_by_hash_scopes_on_url_and_digest() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchone.return_value = (42,)
+
+    assert find_content_by_hash_postgres(connection, URL, "sha-a") == 42
+    assert cursor.execute.call_args.args[1] == (URL, "sha-a")
+
+    cursor.fetchone.return_value = None
+    assert find_content_by_hash_postgres(connection, URL, "sha-b") is None
+
+
+def test_postgres_attach_capture_content_links_and_logs_the_transition() -> None:
+    from src.domain.capture_job import CaptureRecord, CaptureState
+
+    connection, cursor = make_mocks()
+    navigating = CaptureRecord(
+        id=5,
+        requested_url=URL,
+        final_url=None,
+        state=CaptureState.NAVIGATING,
+        outcome=None,
+        title="",
+        elapsed_seconds=0.0,
+        content_sha256=None,
+        error_code=None,
+        message=None,
+        scrap_id=None,
+        created_at=at("2026-08-06T10:00:00"),
+        updated_at=at("2026-08-06T10:00:00"),
+    )
+
+    attach_capture_content_postgres(
+        connection, 5, 42, observation("sha-a"), load=lambda _id: navigating
+    )
+
+    statements = " ".join(call.args[0] for call in cursor.execute.call_args_list)
+    assert "UPDATE capture_jobs" in statements
+    assert "INSERT INTO capture_transitions" in statements
+
+
+def test_postgres_attach_capture_content_rejects_an_unknown_capture() -> None:
+    connection, _ = make_mocks()
+    with pytest.raises(KeyError):
+        attach_capture_content_postgres(
+            connection, 5, 42, observation("sha-a"), load=lambda _id: None
+        )
+
+
+def test_build_schedule_repository_selects_the_postgres_adapter() -> None:
+    adapter = MagicMock()
+    adapter.connection = MagicMock()  # not a sqlite3.Connection
+    assert isinstance(build_schedule_repository(adapter), PostgresScheduleRepository)
+
+
+def test_ensure_schedule_schema_binds_postgres_operations() -> None:
+    adapter = MagicMock()
+    adapter.connection = MagicMock()
+    ensure_schedule_schema(adapter)
+    assert callable(adapter.find_content_by_hash)
+    assert callable(adapter.attach_capture_content)

@@ -37,6 +37,9 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - Admin dashboard, capture browser, deletion, re-queue, scrape submission, and
   extractor management (create/edit/toggle/delete plus dry-run preview with
   per-field coverage) at `/extractors`.
+- An MCP server exposing capture, search, context-window-sliced text, and extractor
+  tools to AI agents, with untrusted-content provenance envelopes on every
+  web-derived payload — see [MCP server](./docs/mcp.md).
 - Typed Python 3.12 code with Ruff, strict mypy, and a branch-aware 90% coverage gate.
 
 ## Architecture
@@ -48,10 +51,11 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 | Outbox worker (`src.workers.outbox_worker`) | Publishes committed extraction events with retry accounting | — |
 | Worker (`src.workers.scrape_worker`) | Converts stored HTML into normalized visible text | — |
 | Flask admin (`src.admin.app`) | Browses exact workflow state/history and durably requeues extraction | `5007` |
+| MCP server (`src.mcp_server`) | Serves capture/search/text/extractor tools to AI agents over stdio | stdio |
 | PostgreSQL / SQLite | Stores capture jobs, transitions, HTML, outbox events, and extracted text | `5432` / local file |
 | RabbitMQ | Delivers already-committed extraction events to workers | `5672` |
 
-For each submission, the API persists `queued`, advances to `navigating`, and calls the private capture service. That service has no database or RabbitMQ credentials. Browser startup rotates through a sampled pool of distinct Chrome-on-Linux user-agents from `fake-useragent`, rejects values that advertise headless mode, and falls back to a fixed compatible value if the pool cannot be built. Pool size is a ceiling, not a guarantee; shortfall is logged without failing capture. This normalizes the authorized lab fixture; it does not solve a challenge. A Chrome DevTools guard pauses each HTTP(S) request until its destination resolves only to public addresses. After navigation, the classifier emits one terminal observation. Rejected captures become `challenge` or `failed` without storing HTML.
+For each submission, the API persists `queued`, advances to `navigating`, and calls the private capture service. That service has no database or RabbitMQ credentials. Browser startup rotates through a sampled pool of distinct Chrome-on-Linux user-agents from `fake-useragent`, rejects values that advertise headless mode, and falls back to a fixed compatible value if the pool cannot be built. Pool size is a ceiling, not a guarantee; shortfall is logged without failing capture. This normalizes the authorized lab fixture; it does not solve a challenge. A Chrome DevTools guard pauses each HTTP(S) request until its destination resolves only to public addresses; a subresource whose hostname has no DNS answer at all fails alone (it cannot reach a private network) and is reported in `unresolved_resources` rather than failing the capture. After navigation, the classifier emits one terminal observation. Rejected captures become `challenge` or `failed` without storing HTML.
 
 For an accepted page, one database transaction stores the HTML, advances the job to `captured`, and inserts a versioned extraction event in `outbox_events`. The outbox worker publishes that event and marks it delivered only after broker acceptance. The extraction worker then advances `captured → extracting → ready`; a processing error ends at `failed`. Manual requeue uses the same state-plus-outbox transaction and never publishes directly from the admin request.
 
@@ -64,7 +68,7 @@ See [Architecture](./docs/architecture.md) for the full boundary, state, failure
 | Outcome | HTTP status | Stored or queued? | Meaning |
 | --- | ---: | --- | --- |
 | `captured` | `201` | Yes | A rendered document passed policy and challenge classification. |
-| `blocked_by_policy` | `400` | No | The initial, subresource, redirect, or final destination was not public HTTP(S). |
+| `blocked_by_policy` | `400` | No | The initial, subresource, redirect, or final destination resolved to a non-public address. A subresource whose hostname does not resolve at all fails on its own and is reported in `unresolved_resources` instead — see [Network policy](./docs/network-policy.md). |
 | `challenge_detected` | `502` | No | A supported full-page anti-bot challenge signature was detected. |
 | `navigation_failed` | `502` | No | Navigation was exhausted or the rendered document was empty. |
 | `deadline_exceeded` | `504` | No | The process-group deadline expired and the browser tree was terminated. |
@@ -106,6 +110,13 @@ make run
 make worker
 make admin
 .venv/bin/python -m src.workers.outbox_worker
+```
+
+The MCP server runs on stdio and is started by an MCP client rather than kept
+running in a terminal:
+
+```bash
+claude mcp add scrapper -- uv run scrapper-mcp
 ```
 
 SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POSTGRES_*` variables to use PostgreSQL.
@@ -200,9 +211,10 @@ RabbitMQ availability is no longer part of the HTTP commit boundary. A successfu
 ### Client surfaces
 
 - REST/OpenAPI exposes capture submission plus `GET /api/captures/{capture_id}`, scoped extractor CRUD, dry-run coverage, and stored structured results.
+- The MCP server (`scrapper-mcp`) exposes capture, search, sliced text, and extractor tools to AI agents over the same `capture_and_store` use case the REST API uses — see [MCP server](./docs/mcp.md).
 - The admin displays exact workflow state, transition history, sanitized errors, transactional requeue, extractor management/dry-run screens, and matching extractor result status with JSON copy/download actions.
 - The CLI reads already stored content and is unaffected by capture submission changes.
-- No SDK or MCP server is shipped by this repository; there are no additional client implementations to synchronize.
+- No language SDK is shipped by this repository; REST and MCP are the two supported client surfaces and are kept in step.
 
 See [CHANGELOG.md](./CHANGELOG.md) and the [2.2.0 migration guide](./docs/migrations/2.2.0-durable-capture.md) before upgrading an existing client.
 
@@ -274,8 +286,10 @@ src/admin/     Operational web interface and templates
 src/db/        Persistence protocol and adapters
 src/domain/    Capture state machine and extraction domain models
 src/services/  Browser, navigation, extraction, and queue boundaries
+src/mcp_server/ Model Context Protocol server for AI agents
+src/application/ Use cases shared by the REST, admin, and MCP surfaces
 src/workers/   RabbitMQ text-extraction worker
-docs/          Architecture, OpenAPI snapshot, and migration guidance
+docs/          Architecture, MCP, network policy, OpenAPI snapshot, and migration guidance
 tests/         Unit and in-process integration tests
 ```
 

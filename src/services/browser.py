@@ -44,6 +44,7 @@ class Browser:
         self._request_validator = request_validator
         self._user_agent_factory = user_agent_factory or UserAgentProvider().build
         self._devtools_connection: DevToolsConnection | None = None
+        self._guard_active = False
         self.blocked_url: str | None = None
         self.blocked_reason: str | None = None
         self._unresolved: list[str] = []
