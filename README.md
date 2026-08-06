@@ -31,6 +31,9 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - A transactional outbox that retains extraction work while RabbitMQ is unavailable.
 - An isolated, credential-free Chromium service with a read-only filesystem and constrained runtime.
 - Paginated API search and text lookup by URL or capture ID.
+- Custom HXL extractors scoped to an exact URL, a domain, or a URL pattern that turn
+  matching captures into typed JSON records with per-field coverage diagnostics —
+  see [Extractors](./docs/extractors.md).
 - Admin dashboard, capture browser, deletion, re-queue, and scrape submission.
 - Typed Python 3.12 code with Ruff, strict mypy, and a branch-aware 90% coverage gate.
 
@@ -49,6 +52,8 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 For each submission, the API persists `queued`, advances to `navigating`, and calls the private capture service. That service has no database or RabbitMQ credentials. A Chrome DevTools guard pauses each HTTP(S) request until its destination resolves only to public addresses. After navigation, the classifier emits one terminal observation. Rejected captures become `challenge` or `failed` without storing HTML.
 
 For an accepted page, one database transaction stores the HTML, advances the job to `captured`, and inserts a versioned extraction event in `outbox_events`. The outbox worker publishes that event and marks it delivered only after broker acceptance. The extraction worker then advances `captured → extracting → ready`; a processing error ends at `failed`. Manual requeue uses the same state-plus-outbox transaction and never publishes directly from the admin request.
+
+After visible-text extraction succeeds, the worker also runs every enabled [HXL extractor](./docs/extractors.md) whose scope matches the capture URL and upserts one structured-records row per (capture, extractor) pair. Extractor failures are logged and never block the text pipeline; requeue re-runs extractors idempotently.
 
 See [Architecture](./docs/architecture.md) for the full boundary, state, failure, and deployment model.
 
@@ -112,6 +117,13 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `GET` | `/api/captures/{capture_id}` | Read current persisted state and sanitized capture evidence |
 | `GET` | `/api/search` | Search captures with pagination |
 | `GET` | `/api/text-content` | Retrieve extracted text by `url` or `content_id` |
+| `POST` | `/api/extractors` | Define an HXL extractor for a URL/domain/pattern scope |
+| `GET` | `/api/extractors` | List extractor definitions |
+| `GET` | `/api/extractors/{id}` | Read one extractor definition |
+| `PUT` | `/api/extractors/{id}` | Update an extractor in place (rule re-validated) |
+| `DELETE` | `/api/extractors/{id}` | Delete an extractor and its stored results |
+| `POST` | `/api/extractors/{id}/test` | Dry-run an extractor against a stored capture |
+| `GET` | `/api/extractions` | List structured records stored for a capture (`content_id`) |
 
 Successful capture example:
 

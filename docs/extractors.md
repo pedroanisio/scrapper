@@ -1,0 +1,148 @@
+---
+disclaimer:
+  notice: >-
+    No information within this document should be taken for granted.
+    Any statement or premise not backed by a real logical definition
+    or verifiable reference may be invalid, erroneous, or a hallucination.
+  generated_by: "Claude Fable 5 (claude-fable-5) via Claude Code"
+  date: "2026-08-06"
+---
+
+# Custom Extractors (HXL)
+
+[← back to README](../README.md)
+
+Scrapper can turn captured pages into **typed JSON records** using HXL
+(HTML eXtraction Language) — a declarative, Turing-incomplete rule
+language. An *extractor* binds one HXL rule to a **URL scope**; whenever a
+capture's URL falls inside that scope, the worker runs the rule and stores
+the resulting records next to the capture.
+
+This is built on a general scoping foundation (`src/domain/scoping.py`):
+the same exact-URL / domain / pattern model is intended to carry any
+future per-site configuration, extractors being the first consumer.
+
+## Concepts
+
+| Term | Meaning |
+| --- | --- |
+| Extractor | Named, enabled/disabled definition: `scope` + HXL `rule_source` |
+| Scope kind `exact` | Matches one URL by string equality |
+| Scope kind `domain` | Matches a hostname and all its subdomains (`estadao.com.br` matches `www.estadao.com.br`, not `evilestadao.com.br`) |
+| Scope kind `pattern` | Matches when a regex searches successfully anywhere in the URL |
+| Result | One row per (capture, extractor): JSON records, diagnostics, and the rule's content hash for provenance |
+
+Rules are **compile-validated at write time**: an extractor whose HXL does
+not compile is rejected with line-level errors and never reaches storage.
+
+## Execution model
+
+- Every enabled extractor whose scope matches runs — there is no
+  precedence; results are stored per (capture, extractor) pair.
+- Extractors run in the worker **after** visible-text extraction, and a
+  failing extractor is logged and skipped: it never blocks text
+  extraction, message acknowledgement, or other extractors.
+- Re-queueing a capture re-runs its extractors; results upsert
+  idempotently per pair.
+- Editing a rule updates it in place; each stored result carries the
+  SHA-256 `rule_hash` of the rule text that produced it, so provenance
+  survives edits.
+
+## HXL in one page
+
+```text
+extract "estadao.article" {
+  base "https://www.estadao.com.br/"
+
+  field title  = $("h1") | text | collapse | required
+  field url    = $("meta[property='og:url']") | attr("content")
+  field body   = $("div.news-body p") | reject("p.ads-placeholder-label")
+               | text | collapse | nonempty | all | join("\n\n") | required
+
+  block byline = $("div.authors a") {
+    field name    = @self | text | collapse
+    field profile = @self | attr("href") | absolute
+  }
+
+  keep title matches ".{4,}"
+}
+```
+
+- A `field` is a pipeline: a source (`$("css")`, `@self`, `^parent`)
+  piped through operators.
+- A `block` emits one nested record per matched anchor node.
+- `keep <field> exists|matches "re"` drops records failing the guard.
+- Operators: `text html attr trim collapse absolute lower upper replace
+  match default split join int all first unique required optional
+  closest parent select reject has nonempty`.
+- Evaluation produces per-field **coverage diagnostics** (hits/total,
+  `OK`/`WARN`/`DEAD` flags) returned by the dry-run endpoint.
+
+## API walkthrough
+
+Create an extractor (422 with line-level detail if the rule is invalid,
+409 if the name is taken):
+
+```bash
+curl -X POST http://localhost:5006/api/extractors \
+  -H 'content-type: application/json' \
+  -d '{
+        "name": "estadao-article",
+        "scope_kind": "domain",
+        "scope_value": "estadao.com.br",
+        "rule_source": "extract \"a\" { field title = $(\"h1\") | text | collapse | required }"
+      }'
+```
+
+Dry-run it against an existing capture — returns records **and** the
+coverage report, persisting nothing:
+
+```bash
+curl -X POST 'http://localhost:5006/api/extractors/1/test?content_id=7'
+```
+
+```json
+{
+  "records": {"title": "Example Domain"},
+  "errors": [],
+  "dropped": 0,
+  "rule_hash": "9f2b...",
+  "coverage_report": "field coverage (hits/total):\n  [  OK] a.title ..."
+}
+```
+
+Manage definitions:
+
+```bash
+curl http://localhost:5006/api/extractors            # list
+curl http://localhost:5006/api/extractors/1          # read
+curl -X PUT http://localhost:5006/api/extractors/1 \
+  -H 'content-type: application/json' -d '{"enabled": false}'
+curl -X DELETE http://localhost:5006/api/extractors/1
+```
+
+Read structured records stored by the worker for a capture:
+
+```bash
+curl 'http://localhost:5006/api/extractions?content_id=7'
+```
+
+The full request/response contract is in the generated OpenAPI document
+(`/docs` on a running instance, or [docs/api/openapi.json](./api/openapi.json)).
+
+## Storage
+
+Two tables, created idempotently by the adapters (no migration needed):
+`extractors` (definitions) and `extraction_results` (one row per
+capture-extractor pair; `records`/`errors` are JSONB on PostgreSQL, JSON
+text on SQLite; rows cascade away with their capture or extractor).
+
+## Limitations
+
+- No bulk backfill: creating an extractor does not process historical
+  captures; requeue captures to re-run them.
+- HXL is deliberately not Turing-complete; there is no arbitrary code
+  execution in rules.
+- The API and admin surfaces are unauthenticated (matching the project's
+  existing lab posture) — treat extractor management as trusted-network
+  functionality.
