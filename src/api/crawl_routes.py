@@ -24,7 +24,7 @@ from src.api.crawl_schemas import (
     CrawlResponse,
 )
 from src.api.routes import DatabaseDependency
-from src.application.crawl import start_crawl
+from src.application.crawl import resolve_crawl_request, start_crawl
 from src.config import settings
 from src.db.crawl_repositories import (
     PostgresCrawlRepository,
@@ -33,8 +33,6 @@ from src.db.crawl_repositories import (
     ensure_crawl_schema,
 )
 from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
-from src.domain.scoping import InvalidUrlScope, ScopeKind, UrlScope
-from src.services.crawl_policy import registrable_domain
 
 router = APIRouter()
 
@@ -50,25 +48,6 @@ def get_crawl_repository(database: DatabaseDependency) -> CrawlRepo:
 RepositoryDependency = Annotated[CrawlRepo, Depends(get_crawl_repository)]
 
 
-def _resolve_scope(request: CrawlCreateRequest, seed_url: str) -> UrlScope:
-    """Return the crawl's scope, defaulting to the seed's registrable domain."""
-    if request.scope_kind is not None or request.scope_value is not None:
-        if request.scope_kind is None or request.scope_value is None:
-            raise HTTPException(
-                status_code=422,
-                detail="scope_kind and scope_value must be supplied together",
-            )
-        try:
-            return UrlScope(ScopeKind(request.scope_kind), request.scope_value)
-        except InvalidUrlScope as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    domain = registrable_domain(seed_url)
-    if not domain:
-        raise HTTPException(status_code=422, detail="Cannot derive a scope from the seed URL")
-    return UrlScope(ScopeKind.DOMAIN, domain)
-
-
 @router.post(
     "/crawls",
     response_model=CrawlAcceptedResponse,
@@ -81,20 +60,20 @@ async def create_crawl(
     repository: RepositoryDependency,
 ) -> CrawlAcceptedResponse:
     """Start a crawl: enqueue the seed and let the workers expand it in scope."""
-    if request.max_depth > settings.crawl_max_depth_limit:
-        raise HTTPException(
-            status_code=422,
-            detail=f"max_depth exceeds the configured limit of {settings.crawl_max_depth_limit}",
-        )
-    max_pages = request.max_pages or settings.crawl_default_max_pages
-    if max_pages > settings.crawl_max_pages_limit:
-        raise HTTPException(
-            status_code=422,
-            detail=f"max_pages exceeds the configured limit of {settings.crawl_max_pages_limit}",
-        )
-
     seed_url = str(request.seed_url)
-    scope = _resolve_scope(request, seed_url)
+    try:
+        scope, max_pages = resolve_crawl_request(
+            seed_url=seed_url,
+            max_depth=request.max_depth,
+            scope_kind=request.scope_kind,
+            scope_value=request.scope_value,
+            max_pages=request.max_pages,
+            max_depth_limit=settings.crawl_max_depth_limit,
+            default_max_pages=settings.crawl_default_max_pages,
+            max_pages_limit=settings.crawl_max_pages_limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     crawl, capture = await run_in_threadpool(
         start_crawl,

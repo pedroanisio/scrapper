@@ -26,7 +26,8 @@ from src.db.crawl_repositories import CrawlFrontier
 from src.db.database import IDatabase
 from src.domain.capture_job import CaptureRecord
 from src.domain.crawl_job import CrawlJob
-from src.domain.scoping import UrlScope
+from src.domain.scoping import ScopeKind, UrlScope
+from src.services.crawl_policy import registrable_domain
 from src.services.link_extractor import discover_links, normalize_url
 
 
@@ -57,6 +58,45 @@ class CrawlExpansion:
     def none(cls) -> CrawlExpansion:
         """A page that is not part of any expandable crawl."""
         return cls(crawl_id=None, children_enqueued=0, truncated=False)
+
+
+def resolve_crawl_request(
+    *,
+    seed_url: str,
+    max_depth: int,
+    scope_kind: str | None,
+    scope_value: str | None,
+    max_pages: int | None,
+    max_depth_limit: int,
+    default_max_pages: int,
+    max_pages_limit: int,
+) -> tuple[UrlScope, int]:
+    """Validate depth/page ceilings and resolve scope for a crawl request.
+
+    Shared by the REST and MCP surfaces so both reject and default identically.
+    Raises ``ValueError`` on any invalid input; scope defaults to the seed's
+    registrable domain (a same-site crawl) when none is supplied.
+    """
+    if max_depth > max_depth_limit:
+        raise ValueError(f"max_depth exceeds the configured limit of {max_depth_limit}")
+    pages = max_pages if max_pages is not None else default_max_pages
+    if pages < 1:
+        raise ValueError("max_pages must be >= 1")
+    if pages > max_pages_limit:
+        raise ValueError(f"max_pages exceeds the configured limit of {max_pages_limit}")
+
+    if scope_kind is not None or scope_value is not None:
+        if scope_kind is None or scope_value is None:
+            raise ValueError("scope_kind and scope_value must be supplied together")
+        try:
+            return UrlScope(ScopeKind(scope_kind), scope_value), pages
+        except ValueError as exc:
+            raise ValueError(f"invalid scope: {exc}") from exc
+
+    domain = registrable_domain(seed_url)
+    if not domain:
+        raise ValueError("cannot derive a scope from the seed URL")
+    return UrlScope(ScopeKind.DOMAIN, domain), pages
 
 
 def start_crawl(

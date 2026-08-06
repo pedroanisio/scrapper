@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Crawls · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Depth-bounded crawling</p>
+<h1>Crawls</h1>
+<p class="muted" style="font-size: 0.85rem;">
+  Each crawl captures a seed URL and follows in-scope links up to its depth
+  budget, enqueuing every discovered page as an ordinary capture. The
+  per-domain crawl delay and concurrency lease pace the whole crawl. All times
+  UTC.
+</p>
+
+<div class="toolbar" style="margin: 1rem 0;">
+  <a class="primary" href="{{ url_for('crawl_new') }}" style="text-decoration: none; padding: 0.4rem 0.9rem;">New crawl</a>
+</div>
+
+{% if crawls %}
+<table>
+  <thead>
+    <tr><th>#</th><th>Seed</th><th>Depth</th><th>Scope</th><th>Max pages</th><th>State</th><th>Created</th></tr>
+  </thead>
+  <tbody>
+    {% for c in crawls %}
+    <tr>
+      <td class="id"><a href="{{ url_for('crawl_detail', crawl_id=c.id) }}">{{ c.id }}</a></td>
+      <td class="url"><a href="{{ url_for('crawl_detail', crawl_id=c.id) }}">{{ c.seed_url }}</a></td>
+      <td class="num">{{ c.max_depth }}</td>
+      <td style="font-family: var(--mono); font-size: 0.78rem;">{{ c.scope.kind.value }}:{{ c.scope.value }}</td>
+      <td class="num">{{ c.max_pages }}</td>
+      <td>{{ c.state.value }}</td>
+      <td class="muted">{{ c.created_at | timeago }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">
+  No crawls yet — start one to capture a seed URL and follow its in-scope links.
+</p>
+{% endif %}
+
+<p class="muted" style="font-size: 0.78rem; margin-top: 1.5rem;">
+  Link discovery runs in the extraction worker; children render through the same
+  queue and politeness gate as any capture.
+</p>
+{% endblock %}

@@ -226,6 +226,7 @@
     <a class="navlink {{ 'active' if request.endpoint in ('scraps', 'scrap_detail') }}" href="{{ url_for('scraps') }}">Scraps</a>
     <a class="navlink {{ 'active' if request.endpoint in ('extractors_list', 'extractor_new', 'extractor_edit', 'extractor_toggle', 'extractor_delete', 'extractor_test') }}" href="{{ url_for('extractors_list') }}">Extractors</a>
     <a class="navlink {{ 'active' if request.endpoint in ('schedules_list', 'schedule_new', 'schedule_edit', 'schedule_toggle', 'schedule_delete') }}" href="{{ url_for('schedules_list') }}">Schedules</a>
+    <a class="navlink {{ 'active' if request.endpoint in ('crawls_list', 'crawl_new', 'crawl_detail', 'crawl_cancel') }}" href="{{ url_for('crawls_list') }}">Crawls</a>
     <a class="navlink {{ 'active' if request.endpoint == 'scrape_new' }}" href="{{ url_for('scrape_new') }}">New scrape</a>
     <span class="nav-hint"><kbd>/</kbd> to search</span>
   </nav>
