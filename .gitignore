@@ -9,8 +9,13 @@
 .ruff_cache/
 .venv/
 __pycache__/
+build/
 coverage.xml
+dist/
 htmlcov/
 *.egg-info*
 .claude/settings.json
 .repo/
+doc-hygiene-report.md
+doc-quarantine.sh
+quarantine-manifest.json

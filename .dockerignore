@@ -1,0 +1,15 @@
+.agent-tasks
+.coverage
+.env
+.git
+.github
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.venv
+*.db
+*.egg-info
+__pycache__
+coverage.xml
+htmlcov
+tests

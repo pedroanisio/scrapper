@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Scraps · Scrapper Admin{% endblock %}
+{% block content %}
+<h1>Scraps <span class="muted">({{ total }})</span></h1>
+<form method="get" action="{{ url_for('scraps') }}">
+  <input type="text" name="q" value="{{ query }}" placeholder="Filter by URL substring">
+  <input type="submit" value="Search" class="primary">
+  {% if query %}<a href="{{ url_for('scraps') }}">clear</a>{% endif %}
+</form>
+{% if rows %}
+<table style="margin-top: 1rem;">
+  <thead><tr><th>ID</th><th>URL</th><th>Captured</th><th>Size</th><th>Text</th><th></th></tr></thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td><a href="{{ url_for('scrap_detail', scrap_id=row[0]) }}">{{ row[0] }}</a></td>
+      <td class="url">{{ row[1] }}</td>
+      <td>{{ row[2] }}</td>
+      <td>{{ "{:,}".format(row[3]) }}</td>
+      <td>{% if row[4] %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</td>
+      <td>
+        <form class="inline" method="post" action="{{ url_for('delete_scrap', scrap_id=row[0]) }}"
+              onsubmit="return confirm('Delete scrap {{ row[0] }} and its extracted text?');">
+          <button type="submit" class="danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<div class="pagination">
+  {% if page > 1 %}<a href="{{ url_for('scraps', q=query or None, page=page - 1) }}">&larr; Previous</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="{{ url_for('scraps', q=query or None, page=page + 1) }}">Next &rarr;</a>{% endif %}
+</div>
+{% else %}
+<p class="muted" style="margin-top: 1rem;">No scraps match.</p>
+{% endif %}
+{% endblock %}

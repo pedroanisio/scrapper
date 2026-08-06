@@ -1,0 +1,39 @@
+UV ?= uv
+PYTHON := .venv/bin/python
+RUFF := .venv/bin/ruff
+MYPY := .venv/bin/mypy
+
+.PHONY: help install lint format-check typecheck test check run worker admin compose-up
+
+help: ## Show available commands
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "%-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+install: ## Create .venv and install runtime plus development dependencies
+	$(UV) venv --python 3.12 .venv
+	$(UV) sync --extra dev
+
+lint: ## Run Ruff lint checks
+	$(RUFF) check src tests
+
+format-check: ## Verify Ruff formatting without rewriting files
+	$(RUFF) format --check src tests
+
+typecheck: ## Run strict mypy checks over the application package
+	$(MYPY)
+
+test: ## Run the full suite with the enforced 90 percent coverage floor
+	$(PYTHON) -m pytest
+
+check: lint format-check typecheck test ## Run the same quality gates as CI
+
+run: ## Start the FastAPI service on port 5006
+	$(PYTHON) -m uvicorn src.app:app --host 0.0.0.0 --port 5006 --reload
+
+worker: ## Start the RabbitMQ extraction worker
+	$(PYTHON) -m src.workers.scrape_worker
+
+admin: ## Start the admin interface on port 5007
+	$(PYTHON) -m src.admin.app
+
+compose-up: ## Build and run the complete local stack
+	docker compose up --build

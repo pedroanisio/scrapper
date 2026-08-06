@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Scrapper Admin{% endblock %}</title>
+  <style>
+    :root { --ink: #0f172a; --muted: #64748b; --line: #e2e8f0; --accent: #2563eb; --bg: #f8fafc; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg); }
+    nav { display: flex; align-items: center; gap: 1.25rem; padding: 0.75rem 1.5rem; background: #ffffff; border-bottom: 1px solid var(--line); }
+    nav .brand { font-weight: 700; margin-right: 1rem; }
+    nav a { color: var(--accent); text-decoration: none; }
+    nav a:hover { text-decoration: underline; }
+    main { max-width: 1100px; margin: 1.5rem auto; padding: 0 1.5rem; }
+    h1 { font-size: 1.4rem; }
+    table { width: 100%; border-collapse: collapse; background: #ffffff; border: 1px solid var(--line); }
+    th, td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); text-align: left; font-size: 0.9rem; }
+    th { background: #f1f5f9; }
+    tr:last-child td { border-bottom: none; }
+    td.url { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .flash { padding: 0.6rem 1rem; border-radius: 6px; margin-bottom: 1rem; font-size: 0.9rem; }
+    .flash.success { background: #dcfce7; color: #14532d; }
+    .flash.error { background: #fee2e2; color: #7f1d1d; }
+    .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+    .card { flex: 1 1 180px; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
+    .card .num { font-size: 1.8rem; font-weight: 700; }
+    .card .label { color: var(--muted); font-size: 0.85rem; }
+    .badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; }
+    .badge.yes { background: #dcfce7; color: #14532d; }
+    .badge.no { background: #fee2e2; color: #7f1d1d; }
+    form.inline { display: inline; }
+    button, input[type="submit"] { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 0.35rem 0.8rem; background: #ffffff; font-size: 0.85rem; }
+    button.primary, input[type="submit"].primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+    button.danger { color: #b91c1c; border-color: #fca5a5; }
+    input[type="text"], input[type="url"] { padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; min-width: 280px; font-size: 0.9rem; }
+    pre { background: #ffffff; border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.82rem; }
+    .pagination { display: flex; gap: 0.75rem; align-items: center; margin-top: 1rem; font-size: 0.9rem; }
+    dl.meta { display: grid; grid-template-columns: 10rem 1fr; gap: 0.35rem 1rem; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; padding: 1rem; font-size: 0.9rem; }
+    dl.meta dt { color: var(--muted); }
+    dl.meta dd { margin: 0; word-break: break-all; }
+    .muted { color: var(--muted); }
+    details summary { cursor: pointer; margin: 1rem 0 0.5rem; }
+  </style>
+</head>
+<body>
+  <nav>
+    <span class="brand">Scrapper Admin</span>
+    <a href="{{ url_for('dashboard') }}">Dashboard</a>
+    <a href="{{ url_for('scraps') }}">Scraps</a>
+    <a href="{{ url_for('scrape_new') }}">New scrape</a>
+  </nav>
+  <main>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="flash {{ category }}">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

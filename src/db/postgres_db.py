@@ -1,47 +1,39 @@
-import psycopg2
-from datetime import datetime, timezone
-from .database import IDatabase
+from datetime import UTC, datetime
+from typing import Any
+
+import psycopg
+from psycopg import Connection
+
 from .base_db import BaseDB
-import logging
-# Set up logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+from .database import ContentRow, IDatabase, ScrapRow, ScrapSummaryRow
+
 
 class PostgresDB(IDatabase, BaseDB):
-    """
-    Class to interact with a PostgreSQL database for storing and retrieving scraped data.
+    """PostgreSQL persistence adapter."""
 
-    Attributes:
-        connection (psycopg2.connection): PostgreSQL database connection.
-    """
-
-    def __init__(self, db_name="scraped_data", user="user", password="password", host="localhost", port="5432"):
-        """
-        Initialize the PostgresDB with database connection details.
-
-        Args:
-            db_name (str): Name of the PostgreSQL database.
-            user (str): PostgreSQL user.
-            password (str): PostgreSQL password.
-            host (str): PostgreSQL host.
-            port (str): PostgreSQL port.
-        """
-        self.connection = psycopg2.connect(
+    def __init__(
+        self,
+        db_name: str = "scraped_data",
+        user: str = "user",
+        password: str = "password",
+        host: str = "localhost",
+        port: int = 5432,
+        *,
+        connection: Connection[Any] | None = None,
+    ) -> None:
+        self.connection = connection or psycopg.connect(
             dbname=db_name,
             user=user,
             password=password,
             host=host,
-            port=port
+            port=port,
         )
         self.create_table()
 
-    def create_table(self):
-        """
-        Create the table for storing scraped data if it does not exist.
-        """
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("""
+    def create_table(self) -> None:
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
                     CREATE TABLE IF NOT EXISTS scraps (
                         id SERIAL PRIMARY KEY,
                         url TEXT NOT NULL,
@@ -51,191 +43,164 @@ class PostgresDB(IDatabase, BaseDB):
                         md5_hash TEXT NOT NULL,
                         UNIQUE(url, md5_hash)
                     )
-                """)
-                cursor.execute("""
+                    """
+            )
+            cursor.execute(
+                """
                     CREATE TABLE IF NOT EXISTS extracted_texts (
                         id SERIAL PRIMARY KEY,
-                        scrap_id INTEGER NOT NULL REFERENCES scraps(id) ON DELETE CASCADE,
+                        scrap_id INTEGER NOT NULL UNIQUE
+                            REFERENCES scraps(id) ON DELETE CASCADE,
                         text_content TEXT NOT NULL
                     )
-                """)
-                self.connection.commit()
+                    """
+            )
 
-    def store_scrap(self, url, content):
-        """
-        Store the scraped content in the database.
+    def store_scrap(self, url: str, content: str) -> int | None:
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                    INSERT INTO scraps (url, content, timestamp, size, md5_hash)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (url, md5_hash) DO NOTHING
+                    RETURNING id
+                    """,
+                (
+                    url,
+                    content,
+                    datetime.now(UTC),
+                    len(content),
+                    self.generate_content_hash(content),
+                ),
+            )
+            row = cursor.fetchone()
+        return int(row[0]) if row else None
 
-        Args:
-            url (str): The URL of the scraped page.
-            content (str): The content of the scraped page.
-
-        Returns:
-            int: The ID of the stored content.
-        """
-        timestamp = datetime.now(timezone.utc).isoformat()
-        size = len(content)
-        md5_hash = self.generate_md5_hash(content)
-
-        if self.is_md5_unique(md5_hash):
-            with self.connection:
-                with self.connection.cursor() as cursor:
-                    try:
-                        cursor.execute("""
-                            INSERT INTO scraps (url, content, timestamp, size, md5_hash)
-                            VALUES (%s, %s, %s, %s, %s) RETURNING id
-                        """, (url, content, timestamp, size, md5_hash))
-                        self.connection.commit()
-                        return cursor.fetchone()[0]
-                    except psycopg2.IntegrityError:
-                        print(f"Record with URL {url} already exists.")
-                        return None
-        else:
-            print(f"Record with MD5 hash {md5_hash} already exists.")
-            return None
-
-    def store_extracted_text(self, content_id, text_content):
-        """
-        Store the extracted text content in the database.
-
-        Args:
-            content_id (int): The ID of the stored content.
-            text_content (str): The extracted text content.
-        """
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("""
+    def store_extracted_text(self, content_id: int, text_content: str) -> None:
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
                     INSERT INTO extracted_texts (scrap_id, text_content)
                     VALUES (%s, %s)
-                """, (content_id, text_content))
-                self.connection.commit()
+                    ON CONFLICT (scrap_id)
+                    DO UPDATE SET text_content = excluded.text_content
+                    """,
+                (content_id, text_content),
+            )
 
-    def get_html_content(self, content_id):
-        """
-        Retrieve HTML content from the database based on content ID.
+    def _fetchone(self, query: str, parameters: tuple[object, ...]) -> tuple[Any, ...] | None:
+        with self.connection.cursor() as cursor:
+            cursor.execute(query, parameters)
+            return cursor.fetchone()
 
-        Args:
-            content_id (int): The ID of the stored content.
+    def _fetchall(self, query: str, parameters: tuple[object, ...]) -> list[Any]:
+        with self.connection.cursor() as cursor:
+            cursor.execute(query, parameters)
+            return list(cursor.fetchall())
 
-        Returns:
-            str: The HTML content.
-        """
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("SELECT content FROM scraps WHERE id = %s", (content_id,))
-                result = cursor.fetchone()
-                return result[0] if result else None
+    def get_html_content(self, content_id: int) -> str | None:
+        row = self._fetchone("SELECT content FROM scraps WHERE id = %s", (content_id,))
+        return str(row[0]) if row else None
 
-    def is_md5_unique(self, md5_hash):
-        """
-        Check if the MD5 hash is unique in the database.
+    def get_scrap_url(self, content_id: int) -> str | None:
+        row = self._fetchone("SELECT url FROM scraps WHERE id = %s", (content_id,))
+        return str(row[0]) if row else None
 
-        Args:
-            md5_hash (str): The MD5 hash to check.
+    def get_all_scraps(self, page: int, per_page: int) -> list[ScrapRow]:
+        return self._fetchall(
+            "SELECT * FROM scraps ORDER BY id LIMIT %s OFFSET %s",
+            (per_page, (page - 1) * per_page),
+        )
 
-        Returns:
-            bool: True if the MD5 hash is unique, False otherwise.
-        """
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("SELECT 1 FROM scraps WHERE md5_hash = %s", (md5_hash,))
-                return cursor.fetchone() is None
+    def get_scrap_by_url(self, url: str, page: int, per_page: int) -> list[ScrapRow]:
+        return self._fetchall(
+            "SELECT * FROM scraps WHERE url = %s ORDER BY id LIMIT %s OFFSET %s",
+            (url, per_page, (page - 1) * per_page),
+        )
 
-    def get_all_scraps(self, page: int, per_page: int):
-        """
-        Retrieve all scraps from the database with pagination.
+    def search_scrap_by_url(self, url: str, page: int, per_page: int) -> list[ScrapRow]:
+        return self._fetchall(
+            "SELECT * FROM scraps WHERE url LIKE %s ORDER BY id LIMIT %s OFFSET %s",
+            (f"%{url}%", per_page, (page - 1) * per_page),
+        )
 
-        Args:
-            page (int): Page number.
-            per_page (int): Number of items per page.
+    def count_scraps(self, url_contains: str | None = None) -> int:
+        if url_contains is None:
+            row = self._fetchone("SELECT COUNT(*) FROM scraps", ())
+        else:
+            row = self._fetchone(
+                "SELECT COUNT(*) FROM scraps WHERE url LIKE %s", (f"%{url_contains}%",)
+            )
+        return int(row[0]) if row else 0
 
-        Returns:
-            list: List of scraps.
-        """
+    def count_extracted_texts(self) -> int:
+        row = self._fetchone("SELECT COUNT(*) FROM extracted_texts", ())
+        return int(row[0]) if row else 0
+
+    def get_scrap_by_id(self, content_id: int) -> ScrapRow | None:
+        row = self._fetchone(
+            "SELECT id, url, content, timestamp, size, md5_hash FROM scraps WHERE id = %s",
+            (content_id,),
+        )
+        return (row[0], row[1], row[2], row[3], row[4], row[5]) if row else None
+
+    def delete_scrap(self, content_id: int) -> bool:
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute("DELETE FROM scraps WHERE id = %s", (content_id,))
+            return cursor.rowcount > 0
+
+    def list_scrap_summaries(
+        self, page: int, per_page: int, url_contains: str | None = None
+    ) -> list[ScrapSummaryRow]:
+        query = """
+            SELECT s.id, s.url, s.timestamp, s.size,
+                   EXISTS (SELECT 1 FROM extracted_texts AS et WHERE et.scrap_id = s.id)
+            FROM scraps AS s
+            {where}
+            ORDER BY s.id DESC
+            LIMIT %s OFFSET %s
+            """
         offset = (page - 1) * per_page
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("SELECT * FROM scraps LIMIT %s OFFSET %s", (per_page, offset))
-                return cursor.fetchall()
+        if url_contains is None:
+            return self._fetchall(query.format(where=""), (per_page, offset))
+        return self._fetchall(
+            query.format(where="WHERE s.url LIKE %s"),
+            (f"%{url_contains}%", per_page, offset),
+        )
 
-    def get_scrap_by_url(self, url, page: int, per_page: int):
-        """
-        Retrieve scraps by URL from the database with pagination.
+    def get_text_content_by_url(self, url: str) -> str | None:
+        row = self._fetchone(
+            """
+            SELECT et.text_content
+            FROM scraps AS s
+            JOIN extracted_texts AS et ON s.id = et.scrap_id
+            WHERE s.url = %s
+            ORDER BY s.id DESC
+            LIMIT 1
+            """,
+            (url,),
+        )
+        return str(row[0]) if row else None
 
-        Args:
-            url (str): The URL to filter by.
-            page (int): Page number.
-            per_page (int): Number of items per page.
+    def get_extracted_text(self, content_id: int) -> str | None:
+        row = self._fetchone(
+            "SELECT text_content FROM extracted_texts WHERE scrap_id = %s", (content_id,)
+        )
+        return str(row[0]) if row else None
 
-        Returns:
-            list: List of scraps matching the URL.
-        """
-        offset = (page - 1) * per_page
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("SELECT * FROM scraps WHERE url = %s LIMIT %s OFFSET %s", (url, per_page, offset))
-                return cursor.fetchall()
+    def list_all_content(self) -> list[ContentRow]:
+        return self._fetchall("SELECT id, url, content FROM scraps ORDER BY id", ())
 
-    def search_scrap_by_url(self, url, page: int, per_page: int):
-        """
-        Search scraps by URL pattern from the database with pagination.
+    def get_all_extracted_texts(self) -> list[ContentRow]:
+        return self._fetchall(
+            """
+            SELECT et.scrap_id, s.url, et.text_content
+            FROM extracted_texts AS et
+            JOIN scraps AS s ON et.scrap_id = s.id
+            ORDER BY et.scrap_id
+            """,
+            (),
+        )
 
-        Args:
-            url (str): The URL pattern to search for.
-            page (int): Page number.
-            per_page (int): Number of items per page.
-
-        Returns:
-            list: List of scraps matching the URL pattern.
-        """
-        offset = (page - 1) * per_page
-        like_url = f"%{url}%"
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("SELECT * FROM scraps WHERE url LIKE %s LIMIT %s OFFSET %s", (like_url, per_page, offset))
-                return cursor.fetchall()
-
-    def get_extracted_text(self, content_id):
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("SELECT text_content FROM extracted_texts WHERE scrap_id = %s", (content_id,))
-                result = cursor.fetchone()
-                return result[0] if result else None
-
-    def list_all_content(self):
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("SELECT id, url, content FROM scraps")
-                return cursor.fetchall()
-
-    def get_all_extracted_texts(self):
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("""
-                    SELECT et.scrap_id, s.url, et.text_content
-                    FROM extracted_texts et
-                    JOIN scraps s ON et.scrap_id = s.id
-                """)
-                return cursor.fetchall()
-
-    def get_text_content_by_url(self, url):
-        logger.debug(f"Fetching text content by URL: {url}")
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("""
-                    SELECT et.text_content
-                    FROM scraps s
-                    JOIN extracted_texts et ON s.id = et.scrap_id
-                    WHERE s.url = %s
-                """, (url,))
-                result = cursor.fetchone()
-                logger.debug(f"Fetched text content result: {result}")
-                return result[0] if result else None
-
-    def get_extracted_text(self, content_id):
-        logger.debug(f"Fetching extracted text by content ID: {content_id}")
-        with self.connection:
-            with self.connection.cursor() as cursor:
-                cursor.execute("SELECT text_content FROM extracted_texts WHERE scrap_id = %s", (content_id,))
-                result = cursor.fetchone()
-                logger.debug(f"Fetched extracted text result: {result}")
-                return result[0] if result else None
+    def close(self) -> None:
+        self.connection.close()

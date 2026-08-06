@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}New scrape · Scrapper Admin{% endblock %}
+{% block content %}
+<h1>Trigger a scrape</h1>
+<p class="muted">Submits the URL to the scraper API, which renders the page in headless Chrome, stores the HTML, and queues text extraction. Rendering can take up to a minute.</p>
+<form method="post" action="{{ url_for('scrape_new') }}">
+  <input type="url" name="url" placeholder="https://example.com/page" required>
+  <input type="submit" value="Scrape" class="primary">
+</form>
+{% endblock %}

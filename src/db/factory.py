@@ -1,35 +1,38 @@
-from .sqlite_db import SQLiteDB
+from typing import Any
+
+from src.config import Settings
+
+from .database import IDatabase
 from .postgres_db import PostgresDB
+from .sqlite_db import SQLiteDB
+
 
 class DatabaseFactory:
-    """
-    Factory class to create database instances based on the specified type.
-    """
+    """Create configured database adapters."""
 
     @staticmethod
-    def create_database(db_type: str, **kwargs):
-        """
-        Create a database instance based on the specified type.
+    def from_settings(settings: Settings) -> IDatabase:
+        if settings.database_type == "sqlite":
+            return SQLiteDB(settings.sqlite_path)
+        return PostgresDB(
+            db_name=settings.postgres_db,
+            user=settings.postgres_user,
+            password=settings.postgres_password.get_secret_value(),
+            host=settings.postgres_host,
+            port=settings.postgres_port,
+        )
 
-        Args:
-            db_type (str): Type of the database ('sqlite' or 'postgres').
-            **kwargs: Additional parameters for database initialization.
-
-        Returns:
-            IDatabase: An instance of a database.
-
-        Raises:
-            ValueError: If the database type is unknown.
-        """
+    @staticmethod
+    def create_database(db_type: str, **kwargs: Any) -> IDatabase:
+        """Compatibility factory for callers not yet migrated to settings."""
         if db_type == "sqlite":
             return SQLiteDB(kwargs.get("db_name", "scraped_data.db"))
-        elif db_type == "postgres":
+        if db_type == "postgres":
             return PostgresDB(
                 db_name=kwargs.get("db_name", "scraped_data"),
                 user=kwargs.get("user", "user"),
                 password=kwargs.get("password", "password"),
                 host=kwargs.get("host", "localhost"),
-                port=kwargs.get("port", "5432")
+                port=kwargs.get("port", 5432),
             )
-        else:
-            raise ValueError(f"Unknown database type: {db_type}")
+        raise ValueError(f"Unsupported database type: {db_type}")

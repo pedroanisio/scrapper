@@ -1,122 +1,74 @@
 import asyncio
 import logging
-from aio_pika import connect_robust, IncomingMessage
-from aio_pika.exceptions import AMQPConnectionError
-from bs4 import BeautifulSoup
-from src.db.factory import DatabaseFactory
-from src.config import settings
-from time import sleep
+from collections.abc import Awaitable
 
-# Set up logging
-logging.basicConfig(level=logging.DEBUG)  # Set to DEBUG level
+import aio_pika
+from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
+from bs4 import BeautifulSoup
+
+from src.config import settings
+from src.db.database import IDatabase
+from src.db.factory import DatabaseFactory
+
 logger = logging.getLogger(__name__)
 
-async def process_message(message: IncomingMessage):
-    """
-    Process a message from RabbitMQ.
 
-    Args:
-        message (IncomingMessage): The incoming RabbitMQ message.
-    """
-    async with message.process():
+def extract_text(html: str) -> str:
+    """Extract visible text from HTML with deterministic whitespace normalization."""
+    soup = BeautifulSoup(html, "html.parser")
+    for element in soup(["script", "style", "noscript"]):
+        element.decompose()
+    return "\n".join(" ".join(fragment.split()) for fragment in soup.stripped_strings)
+
+
+def get_database() -> IDatabase:
+    """Build the worker's configured database adapter."""
+    return DatabaseFactory.from_settings(settings)
+
+
+def process_content(content_id: int, database: IDatabase) -> bool:
+    """Extract and store text for a capture; return false when the capture is absent."""
+    content = database.get_html_content(content_id)
+    if content is None:
+        logger.warning("No HTML content found for capture %s", content_id)
+        return False
+    database.store_extracted_text(content_id, extract_text(content))
+    return True
+
+
+async def process_message(message: AbstractIncomingMessage) -> None:
+    """Process one queue delivery and release its database connection."""
+    async with message.process(requeue=True):
         content_id = int(message.body.decode())
-        logger.info(f"Processing content ID: {content_id}")
-
+        database = get_database()
         try:
-            # Fetch content from database
-            db = get_db()
-            content = db.get_html_content(content_id)
-            logger.debug(f"Fetched content for content ID {content_id}: {content[:500]}...")  # Log first 500 chars
+            process_content(content_id, database)
+        finally:
+            database.close()
 
-            if content:
-                # Extract text from HTML
-                logger.debug("Starting HTML parsing with BeautifulSoup")
-                soup = BeautifulSoup(content, "html.parser")
-                logger.debug("Removing script and style elements")
-                for script in soup(["script", "style"]):
-                    script.extract()  # Remove all script and style elements
 
-                text = soup.get_text(separator="\n")
-                lines = (line.strip() for line in text.splitlines())
-                chunks = (phrase.strip() for line in lines for phrase in line.split("  "))
-                text = '\n'.join(chunk for chunk in chunks if chunk)
-                logger.debug(f"Extracted text content: {text[:500]}...")  # Log first 500 chars
-
-                # Store extracted text back to the database
-                db.store_extracted_text(content_id, text)
-                logger.info(f"Extracted text stored for content ID: {content_id}")
-            else:
-                logger.warning(f"No content found for content ID: {content_id}")
-        except Exception as e:
-            logger.error(f"Error processing content ID {content_id}: {e}", exc_info=True)
-
-def get_db():
-    """
-    Get the appropriate database instance based on configuration.
-
-    Returns:
-        IDatabase: An instance of a database.
-
-    Raises:
-        ValueError: If the database type is unknown.
-    """
-    db_type = settings.database_type
-    logger.debug(f"Database type: {db_type}")
-
-    try:
-        if db_type == "sqlite":
-            logger.debug("Creating SQLite database instance")
-            return DatabaseFactory.create_database(db_type, db_name=settings.sqlite_db)
-        elif db_type == "postgres":
-            logger.debug("Creating PostgreSQL database instance")
-            return DatabaseFactory.create_database(
-                db_type,
-                db_name=settings.postgres_db,
-                user=settings.postgres_user,
-                password=settings.postgres_password,
-                host=settings.postgres_host,
-                port=settings.postgres_port
-            )
-        else:
-            raise ValueError(f"Unknown database type: {db_type}")
-    except Exception as e:
-        logger.error(f"Error creating database instance: {e}", exc_info=True)
-        raise
-
-async def main():
-    """
-    Main function to run the RabbitMQ worker.
-    """
-    connection = None
-    retries = 5
-    while not connection and retries > 0:
-        try:
-            logger.debug("Connecting to RabbitMQ")
-            connection = await connect_robust("amqp://guest:guest@rabbitmq/")
-        except AMQPConnectionError as e:
-            retries -= 1
-            logger.warning(f"Connection to RabbitMQ failed, retrying... ({retries} retries left)")
-            sleep(5)
-    
-    if not connection:
-        logger.error("Could not connect to RabbitMQ, exiting.")
-        return
-    
+async def run_worker(
+    connection: AbstractRobustConnection,
+    *,
+    stop: Awaitable[None] | None = None,
+) -> None:
+    """Consume extraction work until the supplied stop signal completes."""
     try:
         channel = await connection.channel()
         queue = await channel.declare_queue("scrape_queue", durable=True)
-        logger.debug("Connected to RabbitMQ and declared queue")
+        await queue.consume(process_message)
+        if stop is None:
+            await asyncio.Future()
+        else:
+            await stop
+    finally:
+        await connection.close()
 
-        await queue.consume(process_message, no_ack=False)
-        logger.info("Worker started. Waiting for messages...")
 
-        try:
-            await asyncio.Future()  # Run forever
-        finally:
-            await connection.close()
-            logger.debug("RabbitMQ connection closed")
-    except Exception as e:
-        logger.error(f"Error in main function: {e}", exc_info=True)
+async def main() -> None:  # pragma: no cover - process entrypoint
+    connection = await aio_pika.connect_robust(settings.rabbitmq_url)
+    await run_worker(connection)
 
-if __name__ == "__main__":
+
+if __name__ == "__main__":  # pragma: no cover - process entrypoint
     asyncio.run(main())

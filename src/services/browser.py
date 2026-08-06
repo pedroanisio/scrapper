@@ -1,62 +1,52 @@
+from collections.abc import Callable
+
 from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
-from webdriver_manager.chrome import ChromeDriverManager
+from selenium.webdriver.remote.webdriver import WebDriver
+
+type DriverFactory = Callable[..., WebDriver]
+
 
 class Browser:
-    """
-    Singleton class for managing a Selenium WebDriver instance.
+    """Own a lazily created Selenium driver for one capture operation."""
 
-    Attributes:
-        headless (bool): Whether the browser should run in headless mode.
-        driver (WebDriver): Selenium WebDriver instance.
-    """
-    _instance = None
+    def __init__(
+        self,
+        *,
+        headless: bool = True,
+        page_load_timeout: int = 20,
+        driver_factory: DriverFactory | None = None,
+    ) -> None:
+        self.headless = headless
+        self.page_load_timeout = page_load_timeout
+        self.driver: WebDriver | None = None
+        self._driver_factory = driver_factory or webdriver.Chrome
 
-    def __new__(cls, *args, **kwargs):
-        if cls._instance is None:
-            cls._instance = super(Browser, cls).__new__(cls)
-        return cls._instance
-
-    def __init__(self, headless=True):
-        if not hasattr(self, 'initialized'):
-            self.headless = headless
-            self.driver = None
-            self.initialized = True
-
-    def setup_browser(self):
-        """
-        Set up the Selenium WebDriver with the specified options.
-        """
+    def setup(self) -> WebDriver:
         options = webdriver.ChromeOptions()
+        options.page_load_strategy = "eager"
         if self.headless:
-            options.add_argument('--headless')
-        options.add_argument('--disable-gpu')
-        options.add_argument('--window-size=1920x1080')
-        options.add_argument('--no-sandbox')
-        options.add_argument('--disable-dev-shm-usage')
-        options.add_argument('--disable-blink-features=AutomationControlled')
-        options.add_argument('--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36')
+            options.add_argument("--headless=new")
+        options.add_argument("--disable-dev-shm-usage")
+        options.add_argument("--no-sandbox")
+        options.add_argument("--window-size=1920,1080")
 
-        service = Service(ChromeDriverManager().install())
-        options.page_load_strategy = 'eager'
-        self.driver = webdriver.Chrome(service=service, options=options)
-        self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+        driver = self._driver_factory(options=options)
+        driver.set_page_load_timeout(self.page_load_timeout)
+        self.driver = driver
+        return driver
 
-    def get_driver(self):
-        """
-        Get the Selenium WebDriver instance, setting it up if necessary.
+    def get_driver(self) -> WebDriver:
+        """Return the existing driver or create it on first use."""
+        return self.driver or self.setup()
 
-        Returns:
-            WebDriver: Selenium WebDriver instance.
-        """
-        if not self.driver:
-            self.setup_browser()
-        return self.driver
-
-    def close_browser(self):
-        """
-        Close the Selenium WebDriver instance.
-        """
-        if self.driver:
+    def close(self) -> None:
+        """Release the driver if it was created."""
+        if self.driver is not None:
             self.driver.quit()
             self.driver = None
+
+    def __enter__(self) -> WebDriver:
+        return self.get_driver()
+
+    def __exit__(self, *_error: object) -> None:
+        self.close()

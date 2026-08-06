@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Scrapper Admin{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+<div class="cards">
+  <div class="card"><div class="num">{{ total }}</div><div class="label">Stored scraps</div></div>
+  <div class="card"><div class="num">{{ extracted }}</div><div class="label">With extracted text</div></div>
+  <div class="card"><div class="num">{{ missing }}</div><div class="label">Awaiting extraction</div></div>
+</div>
+<h2>Most recent scraps</h2>
+{% if recent %}
+<table>
+  <thead><tr><th>ID</th><th>URL</th><th>Captured</th><th>Size</th><th>Text</th></tr></thead>
+  <tbody>
+    {% for row in recent %}
+    <tr>
+      <td><a href="{{ url_for('scrap_detail', scrap_id=row[0]) }}">{{ row[0] }}</a></td>
+      <td class="url">{{ row[1] }}</td>
+      <td>{{ row[2] }}</td>
+      <td>{{ "{:,}".format(row[3]) }}</td>
+      <td>{% if row[4] %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Nothing scraped yet. <a href="{{ url_for('scrape_new') }}">Trigger the first scrape.</a></p>
+{% endif %}
+{% endblock %}

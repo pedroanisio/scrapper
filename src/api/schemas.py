@@ -1,60 +1,40 @@
-from pydantic import BaseModel, HttpUrl
-from typing import List, Optional
+from typing import Literal
+
+from pydantic import BaseModel, Field, HttpUrl
+
 
 class ScrapeRequest(BaseModel):
-    """
-    Schema for a scrape request.
+    """Request to capture the rendered HTML for a URL."""
 
-    Attributes:
-        url (HttpUrl): The URL to scrape.
-    """
     url: HttpUrl
 
-class ScrapeResponse(BaseModel):
-    """
-    Schema for a scrape response.
 
-    Attributes:
-        url (HttpUrl): The URL that was scraped.
-        content (str): The scraped content.
-    """
+class ScrapeResponse(BaseModel):
+    """A persisted web capture."""
+
+    content_id: int = Field(gt=0)
     url: HttpUrl
     content: str
 
-class SearchRequest(BaseModel):
-    """
-    Schema for a search request.
-
-    Attributes:
-        url (Optional[HttpUrl]): The URL to search for (optional).
-        page (int): Page number for pagination.
-        per_page (int): Number of items per page for pagination.
-    """
-    url: Optional[HttpUrl] = None
-    page: int = 1
-    per_page: int = 10
 
 class SearchResponse(BaseModel):
-    """
-    Schema for a search response.
+    """A page of captures and the total matching result count."""
 
-    Attributes:
-        scraps (List[ScrapeResponse]): List of scraps matching the search criteria.
-        total (int): Total number of scraps found.
-    """
-    scraps: List[ScrapeResponse]
-    total: int
+    scraps: list[ScrapeResponse]
+    total: int = Field(ge=0)
+    page: int = Field(gt=0)
+    per_page: int = Field(gt=0, le=100)
 
-from pydantic import BaseModel, HttpUrl
-from typing import Optional
 
 class TextContentResponse(BaseModel):
-    """
-    Schema for a text content response.
+    """Text extracted asynchronously from a stored capture."""
 
-    Attributes:
-        url (HttpUrl): The URL that was scraped.
-        text_content (str): The extracted text content.
-    """
     url: HttpUrl
     text_content: str
+
+
+class HealthResponse(BaseModel):
+    """Service liveness response."""
+
+    status: Literal["ok"] = "ok"
+    version: str

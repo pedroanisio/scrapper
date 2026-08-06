@@ -1,12 +1,25 @@
-# scraper/app.py
 from fastapi import FastAPI
+
 from src.api.routes import router
-from src.config import settings
+from src.api.schemas import HealthResponse
+from src.config import Settings
+from src.config import settings as default_settings
 
-app = FastAPI(title=settings.app_name)
 
-app.include_router(router, prefix="/api")
+def create_app(settings: Settings = default_settings) -> FastAPI:
+    """Build the ASGI application without performing external I/O."""
+    application = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description="Capture rendered pages and extract searchable text asynchronously.",
+    )
+    application.include_router(router, prefix="/api")
 
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=5006)
+    @application.get("/health", response_model=HealthResponse, tags=["system"])
+    async def health() -> HealthResponse:
+        return HealthResponse(version=settings.app_version)
+
+    return application
+
+
+app = create_app()
