@@ -130,6 +130,22 @@ curl 'http://localhost:5006/api/extractions?content_id=7'
 The full request/response contract is in the generated OpenAPI document
 (`/docs` on a running instance, or [docs/api/openapi.json](./api/openapi.json)).
 
+## Admin UI
+
+The Flask admin (default `http://localhost:5007`) manages extractors without
+touching the API directly:
+
+| Page | What it does |
+| --- | --- |
+| `/extractors` | List with scope, enabled state, and per-row actions |
+| `/extractors/new` | Create form; failed compiles re-render with the line-annotated error and your input preserved |
+| `/extractors/<id>/edit` | Edit in place; rule and scope changes re-validate before saving |
+| `/extractors/<id>/toggle` · `/delete` | Enable/disable, or delete with its stored results |
+| `/extractors/<id>/test` | Dry-run against any stored capture: rendered records, the coverage report (`OK`/`WARN`/`DEAD` per field), and required-field errors — nothing persisted |
+
+The dry-run page lists recent captures so you can grab a `content_id` without
+leaving the screen.
+
 ## Storage
 
 Two tables, created idempotently by the adapters (no migration needed):

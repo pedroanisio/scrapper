@@ -34,7 +34,9 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - Custom HXL extractors scoped to an exact URL, a domain, or a URL pattern that turn
   matching captures into typed JSON records with per-field coverage diagnostics —
   see [Extractors](./docs/extractors.md).
-- Admin dashboard, capture browser, deletion, re-queue, and scrape submission.
+- Admin dashboard, capture browser, deletion, re-queue, scrape submission, and
+  extractor management (create/edit/toggle/delete plus dry-run preview with
+  per-field coverage) at `/extractors`.
 - Typed Python 3.12 code with Ruff, strict mypy, and a branch-aware 90% coverage gate.
 
 ## Architecture
