@@ -14,7 +14,9 @@ from src.domain.crawl_job import (
 from src.domain.scoping import ScopeKind, UrlScope
 
 
-def _job(*, max_depth: int = 2, max_pages: int = 100, state: CrawlState = CrawlState.RUNNING) -> CrawlJob:
+def _job(
+    *, max_depth: int = 2, max_pages: int = 100, state: CrawlState = CrawlState.RUNNING
+) -> CrawlJob:
     return CrawlJob(
         id=1,
         seed_url="https://example.com/",

@@ -58,9 +58,7 @@ class InvalidCrawlTransition(ValueError):
 
 # A crawl only ever leaves RUNNING once, into exactly one terminal state.
 _ALLOWED_CRAWL_TRANSITIONS: dict[CrawlState, frozenset[CrawlState]] = {
-    CrawlState.RUNNING: frozenset(
-        {CrawlState.COMPLETED, CrawlState.CANCELLED, CrawlState.FAILED}
-    ),
+    CrawlState.RUNNING: frozenset({CrawlState.COMPLETED, CrawlState.CANCELLED, CrawlState.FAILED}),
     CrawlState.COMPLETED: frozenset(),
     CrawlState.CANCELLED: frozenset(),
     CrawlState.FAILED: frozenset(),
