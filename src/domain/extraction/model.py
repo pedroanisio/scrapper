@@ -2,29 +2,41 @@
 
 Invariants live in constructors: an ExtractorDefinition whose rule does not
 compile or whose scope is malformed cannot exist.
+
+UrlScope/ScopeKind live in the shared src.domain.scoping kernel (any
+per-URL/domain configuration reuses them) and are re-exported here.
 """
+
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
 from functools import cached_property
 from typing import Any
-from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
+from ..scoping import InvalidUrlScope, ScopeKind, UrlScope
 from .hxl import Evaluator, HxlError, Program, compile_rule
+from .hxl import report as coverage_report_for
+
+__all__ = [
+    "DomainError",
+    "DuplicateExtractorName",
+    "ExtractionOutcome",
+    "ExtractionResult",
+    "ExtractorDefinition",
+    "HxlRule",
+    "InvalidHxlRule",
+    "InvalidUrlScope",
+    "ScopeKind",
+    "UrlScope",
+]
 
 
 class DomainError(Exception):
     """Base class for extraction-domain rule violations."""
-
-
-class InvalidUrlScope(DomainError):
-    """The scope value does not satisfy its kind's invariants."""
 
 
 class InvalidHxlRule(DomainError):
@@ -33,58 +45,6 @@ class InvalidHxlRule(DomainError):
 
 class DuplicateExtractorName(DomainError):
     """Another extractor already uses this name."""
-
-
-class ScopeKind(StrEnum):
-    """How a scope value is interpreted when matching capture URLs."""
-
-    EXACT = "exact"
-    DOMAIN = "domain"
-    PATTERN = "pattern"
-
-
-_DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
-
-
-@dataclass(frozen=True)
-class UrlScope:
-    """Where an extractor applies: an exact URL, a domain (with subdomains), or a regex."""
-
-    kind: ScopeKind
-    value: str
-
-    def __post_init__(self) -> None:
-        value = self.value.strip()
-        if not value:
-            raise InvalidUrlScope("scope value must not be blank")
-        if self.kind is ScopeKind.EXACT:
-            if not urlsplit(value).hostname:
-                raise InvalidUrlScope(f"exact scope must be a URL with a hostname: {value!r}")
-        elif self.kind is ScopeKind.DOMAIN:
-            value = value.lower()
-            if not _DOMAIN_RE.match(value):
-                raise InvalidUrlScope(f"domain scope must be a bare hostname: {value!r}")
-        else:
-            try:
-                re.compile(value)
-            except re.error as exc:
-                raise InvalidUrlScope(f"invalid regex for pattern scope: {exc}") from exc
-        object.__setattr__(self, "value", value)
-
-    def matches(self, url: str) -> bool:
-        """Decide whether a capture URL falls inside this scope."""
-        if self.kind is ScopeKind.EXACT:
-            return url == self.value
-        if self.kind is ScopeKind.DOMAIN:
-            try:
-                hostname = urlsplit(url).hostname
-            except ValueError:
-                return False
-            if not hostname:
-                return False
-            hostname = hostname.lower()
-            return hostname == self.value or hostname.endswith("." + self.value)
-        return re.search(self.value, url) is not None
 
 
 @dataclass(frozen=True)
@@ -118,6 +78,7 @@ class ExtractionOutcome:
     errors: list[str]
     dropped: int
     rule_hash: str
+    coverage_report: str
 
 
 @dataclass
@@ -197,4 +158,5 @@ class ExtractorDefinition:
             errors=list(evaluator.diag.errors),
             dropped=evaluator.diag.dropped,
             rule_hash=self.rule.content_hash,
+            coverage_report=coverage_report_for(evaluator.diag),
         )
