@@ -134,7 +134,7 @@ def test_scrape_form_submits_to_api(client: FlaskClient, monkeypatch: pytest.Mon
 
     def fake_submit(url: str) -> tuple[int, str]:
         submitted.append(url)
-        return 200, "Scrape stored and queued for text extraction."
+        return 202, "Capture #3 queued — rendering in the background."
 
     monkeypatch.setattr(admin_module, "submit_scrape", fake_submit)
 
@@ -143,9 +143,43 @@ def test_scrape_form_submits_to_api(client: FlaskClient, monkeypatch: pytest.Mon
     empty = client.post("/scrape", data={"url": "  "}, follow_redirects=True)
 
     assert form_page.status_code == 200
-    assert b"[200]" in response.data
+    assert b"Capture #3 queued" in response.data
     assert submitted == ["https://example.com"]
     assert b"A URL is required." in empty.data
+
+
+def test_queued_scrape_redirects_to_the_scraps_list(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The form cannot report an outcome it no longer waits for."""
+    monkeypatch.setattr(
+        admin_module, "submit_scrape", lambda url: (202, "Capture #3 queued — rendering.")
+    )
+
+    response = client.post("/scrape", data={"url": "https://example.com"})
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/scraps")
+
+
+def test_failed_scrape_submission_stays_on_the_form(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(admin_module, "submit_scrape", lambda url: (502, "Scraper API unreachable"))
+
+    response = client.post("/scrape", data={"url": "https://example.com"})
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/scrape")
+
+
+def test_scrape_page_does_not_promise_a_synchronous_render(client: FlaskClient) -> None:
+    """The old copy told operators to hold the tab open while Chrome rendered."""
+    page = client.get("/scrape")
+
+    assert b"leave this tab open" not in page.data
+    assert b"Rendering\xe2\x80\xa6 hold on" not in page.data
+    assert b"queued instantly" in page.data
 
 
 def test_metadata_cards_wrap_prose_at_word_boundaries(client: FlaskClient) -> None:
@@ -176,11 +210,13 @@ def _fake_response(status: int, payload: dict[str, Any]) -> Any:
 
 def test_submit_scrape_maps_api_responses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        admin_module.urllib.request, "urlopen", lambda *a, **k: _fake_response(201, {})
+        admin_module.urllib.request,
+        "urlopen",
+        lambda *a, **k: _fake_response(202, {"capture_id": 3}),
     )
     assert admin_module.submit_scrape("https://example.com") == (
-        201,
-        "Scrape stored and queued for text extraction.",
+        202,
+        "Capture #3 queued — rendering in the background.",
     )
 
     monkeypatch.setattr(

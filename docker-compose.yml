@@ -59,15 +59,10 @@ services:
   web:
     <<: *app-service
     command: ["python", "-m", "uvicorn", "src.app:app", "--host", "0.0.0.0", "--port", "5006"]
-    environment:
-      <<: *data-environment
-      CAPTURE_SERVICE_URL: http://capture:5010
-      CAPTURE_SERVICE_REQUEST_TIMEOUT: ${CAPTURE_SERVICE_REQUEST_TIMEOUT:-100}
+    environment: *data-environment
     ports:
       - "127.0.0.1:5006:5006"
     depends_on:
-      capture:
-        condition: service_healthy
       db:
         condition: service_healthy
     healthcheck:
@@ -76,6 +71,36 @@ services:
       timeout: 3s
       retries: 5
       start_period: 20s
+
+  capture_worker:
+    <<: *app-service
+    command: ["python", "-m", "src.workers.capture_worker"]
+    environment:
+      <<: *data-environment
+      CAPTURE_SERVICE_URL: http://capture:5010
+      CAPTURE_SERVICE_REQUEST_TIMEOUT: ${CAPTURE_SERVICE_REQUEST_TIMEOUT:-100}
+    depends_on:
+      capture:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  scheduler_worker:
+    <<: *app-service
+    command: ["python", "-m", "src.workers.scheduler_worker"]
+    environment:
+      <<: *data-environment
+      CAPTURE_SERVICE_URL: http://capture:5010
+      CAPTURE_SERVICE_REQUEST_TIMEOUT: ${CAPTURE_SERVICE_REQUEST_TIMEOUT:-100}
+    depends_on:
+      capture:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
   scraper_worker:
     <<: *app-service

@@ -1,19 +1,6 @@
 {
   "components": {
     "schemas": {
-      "CaptureErrorResponse": {
-        "description": "FastAPI error envelope for a rejected capture outcome.",
-        "properties": {
-          "detail": {
-            "$ref": "#/components/schemas/CaptureMetadataResponse"
-          }
-        },
-        "required": [
-          "detail"
-        ],
-        "title": "CaptureErrorResponse",
-        "type": "object"
-      },
       "CaptureMetadataResponse": {
         "description": "Sanitized evidence describing one terminal capture attempt.",
         "properties": {
@@ -112,13 +99,21 @@
             "maxLength": 200,
             "title": "Title",
             "type": "string"
+          },
+          "unresolved_resources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unresolved Resources",
+            "type": "array"
           }
         },
         "required": [
           "capture_id",
           "state",
           "requested_url",
-          "elapsed_seconds"
+          "elapsed_seconds",
+          "unresolved_resources"
         ],
         "title": "CaptureMetadataResponse",
         "type": "object"
@@ -510,20 +505,6 @@
         "title": "HealthResponse",
         "type": "object"
       },
-      "MessageErrorResponse": {
-        "description": "FastAPI error envelope for a non-capture service error.",
-        "properties": {
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          }
-        },
-        "required": [
-          "detail"
-        ],
-        "title": "MessageErrorResponse",
-        "type": "object"
-      },
       "ScheduleCreateRequest": {
         "description": "Schedule one URL for recurring recapture.",
         "properties": {
@@ -769,6 +750,37 @@
         "title": "ScheduleUpdateRequest",
         "type": "object"
       },
+      "ScrapeAcceptedResponse": {
+        "description": "A capture accepted for asynchronous rendering.\n\nNo content is present yet: the capture is queued and the worker renders it\noff the request path. Poll ``GET /captures/{capture_id}`` for the outcome.",
+        "properties": {
+          "capture": {
+            "$ref": "#/components/schemas/CaptureMetadataResponse"
+          },
+          "capture_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Capture Id",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaptureState"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capture_id",
+          "state",
+          "url",
+          "capture"
+        ],
+        "title": "ScrapeAcceptedResponse",
+        "type": "object"
+      },
       "ScrapeRequest": {
         "description": "Request to capture the rendered HTML for a URL.",
         "properties": {
@@ -784,56 +796,6 @@
           "url"
         ],
         "title": "ScrapeRequest",
-        "type": "object"
-      },
-      "ScrapeResponse": {
-        "description": "A newly persisted capture with its browser observation.",
-        "properties": {
-          "capture": {
-            "$ref": "#/components/schemas/CaptureMetadataResponse"
-          },
-          "capture_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Capture Id",
-            "type": "integer"
-          },
-          "content": {
-            "title": "Content",
-            "type": "string"
-          },
-          "content_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Content Id",
-            "type": "integer"
-          },
-          "state": {
-            "$ref": "#/components/schemas/CaptureState"
-          },
-          "unresolved_resources": {
-            "description": "Third-party hosts whose DNS lookup failed during rendering. The page captured successfully; these sub-resources never loaded.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Unresolved Resources",
-            "type": "array"
-          },
-          "url": {
-            "format": "uri",
-            "maxLength": 2083,
-            "minLength": 1,
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "content_id",
-          "url",
-          "content",
-          "capture_id",
-          "state",
-          "capture"
-        ],
-        "title": "ScrapeResponse",
         "type": "object"
       },
       "SearchResponse": {
@@ -1553,7 +1515,7 @@
     },
     "/api/scrape": {
       "post": {
-        "description": "Capture a URL and atomically persist its HTML plus extraction event.",
+        "description": "Queue a capture and return immediately.\n\nRendering takes seconds to minutes, so it runs in the capture worker rather\nthan on this request. The capture row and its dispatch event commit\ntogether; poll ``GET /captures/{capture_id}`` for the terminal outcome.",
         "operationId": "scrape_api_scrape_post",
         "requestBody": {
           "content": {
@@ -1566,35 +1528,15 @@
           "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ScrapeResponse"
+                  "$ref": "#/components/schemas/ScrapeAcceptedResponse"
                 }
               }
             },
             "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CaptureErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessageErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -1605,26 +1547,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CaptureErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Gateway"
-          },
-          "504": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CaptureErrorResponse"
-                }
-              }
-            },
-            "description": "Gateway Timeout"
           }
         },
         "summary": "Scrape",

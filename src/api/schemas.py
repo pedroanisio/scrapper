@@ -20,19 +20,17 @@ class StoredScrapeResponse(BaseModel):
     content: str
 
 
-class ScrapeResponse(StoredScrapeResponse):
-    """A newly persisted capture with its browser observation."""
+class ScrapeAcceptedResponse(BaseModel):
+    """A capture accepted for asynchronous rendering.
+
+    No content is present yet: the capture is queued and the worker renders it
+    off the request path. Poll ``GET /captures/{capture_id}`` for the outcome.
+    """
 
     capture_id: int = Field(gt=0)
     state: CaptureState
+    url: HttpUrl
     capture: "CaptureMetadataResponse"
-    unresolved_resources: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Third-party hosts whose DNS lookup failed during rendering. The page "
-            "captured successfully; these sub-resources never loaded."
-        ),
-    )
 
 
 class CaptureMetadataResponse(BaseModel):
@@ -47,6 +45,7 @@ class CaptureMetadataResponse(BaseModel):
     title: str = Field(default="", max_length=200)
     elapsed_seconds: float = Field(ge=0)
     content_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    unresolved_resources: list[str]
     error_code: str | None = None
     message: str | None = None
 
@@ -62,6 +61,7 @@ class CaptureMetadataResponse(BaseModel):
             title=capture.title,
             elapsed_seconds=capture.elapsed_seconds,
             content_sha256=capture.content_sha256,
+            unresolved_resources=list(capture.unresolved_resources),
             error_code=capture.error_code,
             message=capture.message,
         )

@@ -42,6 +42,7 @@ class FakeDatabase:
             scrap_id=kwargs.get("scrap_id"),  # type: ignore[arg-type]
             created_at=at("2026-08-06T00:00:00"),
             updated_at=at("2026-08-06T00:00:00"),
+            unresolved_resources=kwargs.get("unresolved_resources", ()),  # type: ignore[arg-type]
         )
 
     def create_capture(self, requested_url: str) -> CaptureRecord:
@@ -83,6 +84,7 @@ class FakeDatabase:
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=observation.content_sha256,
             scrap_id=content_id,
+            unresolved_resources=observation.unresolved_resources,
         )
         return self.captures[capture_id]
 
@@ -126,7 +128,13 @@ class FakeScheduleRepository:
         return schedule
 
 
-def captured(url: str, content: str, sha: str) -> CaptureObservation:
+def captured(
+    url: str,
+    content: str,
+    sha: str,
+    *,
+    unresolved_resources: tuple[str, ...] = (),
+) -> CaptureObservation:
     return CaptureObservation(
         outcome=CaptureOutcome.CAPTURED,
         requested_url=url,
@@ -135,6 +143,7 @@ def captured(url: str, content: str, sha: str) -> CaptureObservation:
         elapsed_seconds=1.5,
         content_sha256=sha,
         content=content,
+        unresolved_resources=unresolved_resources,
     )
 
 
@@ -146,7 +155,14 @@ class TestRefetchAndStore:
 
     def test_new_content_stores_a_body_and_enqueues_extraction(self) -> None:
         database = FakeDatabase()
-        gateway = FakeGateway(captured(URL, "<html>a</html>", "sha-a"))
+        gateway = FakeGateway(
+            captured(
+                URL,
+                "<html>a</html>",
+                "sha-a",
+                unresolved_resources=("https://dead.example/tracker.js",),
+            )
+        )
 
         result = refetch_and_store(URL, database=database, gateway=gateway)
 
@@ -155,6 +171,7 @@ class TestRefetchAndStore:
         assert result.content_id == 100
         assert database.enqueued == [100]
         assert database.linked == [(1, 100)]
+        assert result.capture.unresolved_resources == ("https://dead.example/tracker.js",)
 
     def test_unchanged_content_reuses_the_existing_body(self) -> None:
         # The whole point of the design decision: an unchanged refetch is a
@@ -202,6 +219,7 @@ class TestRefetchAndStore:
                 requested_url=URL,
                 error_code="challenge_detected",
                 message="Just a moment",
+                unresolved_resources=("https://dead.example/challenge.js",),
             )
         )
 
@@ -209,6 +227,7 @@ class TestRefetchAndStore:
 
         assert result.capture.state is CaptureState.CHALLENGE
         assert result.content_id is None
+        assert result.capture.unresolved_resources == ("https://dead.example/challenge.js",)
 
     def test_navigation_failure_lands_in_failed_state(self) -> None:
         database = FakeDatabase()

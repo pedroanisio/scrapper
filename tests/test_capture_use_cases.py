@@ -20,7 +20,11 @@ def database(tmp_path: Path) -> SQLiteDB:
     db.close()
 
 
-def _captured(content: str = "<h1>Body</h1>") -> CaptureObservation:
+def _captured(
+    content: str = "<h1>Body</h1>",
+    *,
+    unresolved_resources: tuple[str, ...] = (),
+) -> CaptureObservation:
     import hashlib
 
     return CaptureObservation(
@@ -31,12 +35,15 @@ def _captured(content: str = "<h1>Body</h1>") -> CaptureObservation:
         elapsed_seconds=0.5,
         content_sha256=hashlib.sha256(content.encode()).hexdigest(),
         content=content,
+        unresolved_resources=unresolved_resources,
     )
 
 
 def test_successful_capture_stores_content_and_reaches_ready(database: SQLiteDB) -> None:
     gateway = MagicMock()
-    gateway.capture.return_value = _captured()
+    gateway.capture.return_value = _captured(
+        unresolved_resources=("https://dead.example/tracker.js",)
+    )
 
     result = capture_and_store(URL, database=database, gateway=gateway)
 
@@ -44,6 +51,7 @@ def test_successful_capture_stores_content_and_reaches_ready(database: SQLiteDB)
     assert result.content_id is not None
     assert result.duplicate is False
     assert result.capture.state is CaptureState.CAPTURED
+    assert result.capture.unresolved_resources == ("https://dead.example/tracker.js",)
     assert result.observation.outcome is CaptureOutcome.CAPTURED
     gateway.capture.assert_called_once_with(URL)
     stored = database.get_scrap_by_id(result.content_id)
@@ -61,6 +69,7 @@ def test_challenge_outcome_transitions_to_challenge_state(database: SQLiteDB) ->
         content_sha256="abc",
         error_code="challenge_detected",
         message="An anti-bot challenge blocked capture.",
+        unresolved_resources=("https://dead.example/challenge.js",),
     )
 
     result = capture_and_store(URL, database=database, gateway=gateway)
@@ -69,6 +78,7 @@ def test_challenge_outcome_transitions_to_challenge_state(database: SQLiteDB) ->
     assert result.duplicate is False
     assert result.capture.state is CaptureState.CHALLENGE
     assert result.capture.error_code == "challenge_detected"
+    assert result.capture.unresolved_resources == ("https://dead.example/challenge.js",)
 
 
 def test_navigation_failure_transitions_to_failed_state(database: SQLiteDB) -> None:

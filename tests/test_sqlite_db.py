@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 
 from src.db.sqlite_db import SQLiteDB
-from src.domain.capture_job import CaptureState
+from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
 from src.services.capture import CaptureObservation, CaptureOutcome
 
 
@@ -137,6 +137,7 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
         elapsed_seconds=0.5,
         content_sha256="a" * 64,
         content="<main>Article</main>",
+        unresolved_resources=("https://dead.example/tracker.js",),
     )
 
     stored = sqlite_db.complete_capture(capture.id, observation)
@@ -147,6 +148,7 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
     assert current is not None
     assert current.state is CaptureState.CAPTURED
     assert current.scrap_id == stored.content_id
+    assert current.unresolved_resources == ("https://dead.example/tracker.js",)
     events = sqlite_db.list_pending_outbox_events(limit=10)
     assert [event.id for event in events] == [stored.outbox_event_id]
     assert json.loads(events[0].payload) == {
@@ -155,6 +157,56 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
         "capture_id": capture.id,
         "content_id": stored.content_id,
     }
+
+
+def test_sqlite_enqueue_capture_commits_the_job_and_its_dispatch_event(
+    sqlite_db: SQLiteDB,
+) -> None:
+    capture, event_id = sqlite_db.enqueue_capture("https://example.com/article")
+
+    assert capture.state is CaptureState.QUEUED
+    assert capture.requested_url == "https://example.com/article"
+    events = sqlite_db.list_pending_outbox_events(limit=10)
+    assert [event.id for event in events] == [event_id]
+    assert events[0].topic == CAPTURE_QUEUE_TOPIC
+    assert json.loads(events[0].payload) == {
+        "version": 1,
+        "event_id": event_id,
+        "capture_id": capture.id,
+        "requested_url": "https://example.com/article",
+    }
+
+
+def test_sqlite_enqueue_capture_uses_a_topic_distinct_from_extraction(
+    sqlite_db: SQLiteDB,
+) -> None:
+    """Routing a capture job to the extraction queue would hand the text
+    extractor a job whose HTML does not exist yet."""
+    capture, _event_id = sqlite_db.enqueue_capture("https://example.com/article")
+    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = sqlite_db.complete_capture(
+        capture.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url=capture.requested_url,
+            final_url=capture.requested_url,
+            content_sha256="c" * 64,
+            content="<main>Article</main>",
+        ),
+    )
+    assert stored is not None
+
+    topics = [event.topic for event in sqlite_db.list_pending_outbox_events(limit=10)]
+
+    assert topics == [CAPTURE_QUEUE_TOPIC, "scrape_queue"]
+
+
+def test_sqlite_enqueue_capture_records_the_queued_transition(sqlite_db: SQLiteDB) -> None:
+    capture, _event_id = sqlite_db.enqueue_capture("https://example.com/article")
+
+    transitions = sqlite_db.get_capture_transitions(capture.id)
+
+    assert [transition.to_state for transition in transitions] == [CaptureState.QUEUED]
 
 
 def test_sqlite_outbox_attempts_survive_failure_and_stop_after_publish(sqlite_db: SQLiteDB) -> None:
@@ -370,3 +422,39 @@ def test_sqlite_schema_upgrade_backfills_legacy_scraps_with_truthful_state(tmp_p
         ]
     finally:
         upgraded.close()
+
+
+def test_sqlite_schema_upgrade_adds_unresolved_resources_to_existing_capture_jobs(
+    tmp_path,
+) -> None:
+    path = tmp_path / "pre-evidence.db"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        """
+        CREATE TABLE capture_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            requested_url TEXT NOT NULL,
+            final_url TEXT,
+            state TEXT NOT NULL,
+            outcome TEXT,
+            title TEXT NOT NULL DEFAULT '',
+            elapsed_seconds REAL NOT NULL DEFAULT 0,
+            content_sha256 TEXT,
+            error_code TEXT,
+            message TEXT,
+            scrap_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    upgraded = SQLiteDB(path)
+    capture = upgraded.create_capture("https://example.com/evidence")
+
+    columns = {row[1] for row in upgraded.connection.execute("PRAGMA table_info(capture_jobs)")}
+    assert "unresolved_resources" in columns
+    assert capture.unresolved_resources == ()
+    upgraded.close()

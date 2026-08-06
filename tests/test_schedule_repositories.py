@@ -35,7 +35,12 @@ def at(spec: str) -> datetime:
     return datetime.fromisoformat(spec).replace(tzinfo=UTC)
 
 
-def observation(sha: str, content: str = "<html>a</html>") -> CaptureObservation:
+def observation(
+    sha: str,
+    content: str = "<html>a</html>",
+    *,
+    unresolved_resources: tuple[str, ...] = (),
+) -> CaptureObservation:
     return CaptureObservation(
         outcome=CaptureOutcome.CAPTURED,
         requested_url=URL,
@@ -44,6 +49,7 @@ def observation(sha: str, content: str = "<html>a</html>") -> CaptureObservation
         elapsed_seconds=1.25,
         content_sha256=sha,
         content=content,
+        unresolved_resources=unresolved_resources,
     )
 
 
@@ -296,6 +302,23 @@ class TestSqliteRefetchLinking:
         states = [t.to_state for t in sqlite_database.get_capture_transitions(capture.id)]
         assert states == ["queued", "navigating", "captured"]
 
+    def test_attach_persists_unresolved_resource_evidence(self, sqlite_database: SQLiteDB) -> None:
+        content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
+        assert content_id is not None
+        capture = sqlite_database.create_capture(URL)
+        sqlite_database.transition_capture(capture.id, "navigating")
+
+        linked = sqlite_database.attach_capture_content(
+            capture.id,
+            content_id,
+            observation(
+                "sha-a",
+                unresolved_resources=("https://dead.example/tracker.js",),
+            ),
+        )
+
+        assert linked.unresolved_resources == ("https://dead.example/tracker.js",)
+
     def test_attach_rejects_an_unknown_capture(self, sqlite_database: SQLiteDB) -> None:
         content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
         assert content_id is not None
@@ -377,9 +400,7 @@ def test_postgres_add_translates_a_unique_violation() -> None:
     repo = PostgresScheduleRepository(connection)
 
     with pytest.raises(DuplicateSchedule, match="already scheduled"):
-        repo.add(
-            RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
-        )
+        repo.add(RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00")))
 
 
 def test_postgres_get_returns_none_when_absent() -> None:

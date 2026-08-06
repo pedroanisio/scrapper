@@ -14,13 +14,5 @@
   <input type="url" name="url" placeholder="https://example.com/page" required style="flex: 1; max-width: 560px;">
   <input type="submit" value="Scrape" class="primary" id="scrape-submit">
 </form>
-<p class="muted" style="font-size: 0.8rem;">Rendering happens synchronously and can take up to a minute for heavy pages — leave this tab open.</p>
-
-<script>
-  document.getElementById("scrape-form").addEventListener("submit", () => {
-    const submit = document.getElementById("scrape-submit");
-    submit.value = "Rendering… hold on";
-    submit.disabled = true;
-  });
-</script>
+<p class="muted" style="font-size: 0.8rem;">The capture is queued instantly and rendered in the background — you can close this tab. Watch its state on the scraps list.</p>
 {% endblock %}

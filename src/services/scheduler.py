@@ -53,6 +53,7 @@ class RefetchDatabase(Protocol):  # pragma: no cover - structural typing contrac
         title: str | None = ...,
         elapsed_seconds: float | None = ...,
         content_sha256: str | None = ...,
+        unresolved_resources: tuple[str, ...] | None = ...,
         error_code: str | None = ...,
         message: str | None = ...,
     ) -> CaptureRecord: ...
@@ -112,6 +113,7 @@ def refetch_and_store(
             title=observation.title,
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=observation.content_sha256,
+            unresolved_resources=observation.unresolved_resources,
             error_code=observation.error_code,
             message=observation.message,
         )
@@ -148,6 +150,7 @@ def refetch_and_store(
             title=observation.title,
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=digest,
+            unresolved_resources=observation.unresolved_resources,
             error_code="content_unavailable",
             message="Captured HTML could not be persisted.",
         )

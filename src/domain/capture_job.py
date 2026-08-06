@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -61,6 +62,7 @@ class CaptureRecord:
     scrap_id: int | None
     created_at: datetime | str
     updated_at: datetime | str
+    unresolved_resources: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -95,3 +97,60 @@ class StoredCapture:
 
     content_id: int
     outbox_event_id: int
+
+
+# Capture dispatch and text extraction are distinct stages with distinct
+# consumers, so they must not share a topic: routing a capture job into the
+# extraction queue would hand a not-yet-rendered job to the text extractor.
+CAPTURE_QUEUE_TOPIC = "capture_queue"
+
+
+@dataclass(frozen=True)
+class CaptureJob:
+    """One dispatched capture request parsed from its outbox envelope."""
+
+    event_id: int
+    capture_id: int
+    requested_url: str
+
+
+def capture_job_payload(*, event_id: int, capture_id: int, requested_url: str) -> str:
+    """Serialize a versioned capture-dispatch envelope."""
+    return json.dumps(
+        {
+            "version": 1,
+            "event_id": event_id,
+            "capture_id": capture_id,
+            "requested_url": requested_url,
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+def parse_capture_job(body: bytes) -> CaptureJob:
+    """Parse a capture-dispatch envelope, rejecting anything malformed.
+
+    Raises:
+        ValueError: the payload is not a well-formed v1 capture envelope.
+    """
+    try:
+        payload = json.loads(body.decode())
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Invalid capture dispatch envelope.") from exc
+    if (
+        not isinstance(payload, dict)
+        or payload.get("version") != 1
+        or not isinstance(payload.get("event_id"), int)
+        or not isinstance(payload.get("capture_id"), int)
+        or not isinstance(payload.get("requested_url"), str)
+        or payload["event_id"] <= 0
+        or payload["capture_id"] <= 0
+        or not payload["requested_url"]
+    ):
+        raise ValueError("Invalid capture dispatch envelope.")
+    return CaptureJob(
+        event_id=payload["event_id"],
+        capture_id=payload["capture_id"],
+        requested_url=payload["requested_url"],
+    )

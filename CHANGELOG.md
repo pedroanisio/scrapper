@@ -16,22 +16,26 @@ All notable changes to Scrapper are recorded here. Versions follow semantic vers
 
 ### Added
 
-- An MCP (Model Context Protocol) server, `scrapper-mcp` / `python -m src.mcp_server`, exposing seven tools to AI agents over stdio: `scrape_url`, `get_capture`, `search_captures`, `get_text_content`, `list_extractors`, `get_extraction_results`, and `dry_run_extractor`. Documented in [docs/mcp.md](./docs/mcp.md).
+- An MCP (Model Context Protocol) server, `scrapper-mcp` / `python -m src.mcp_server`, exposing thirteen tools to AI agents over stdio: queue-first capture and polling, search and sliced text, extractor inspection, plus recurring-schedule CRUD and run history. Documented in [docs/mcp.md](./docs/mcp.md).
 - An untrusted-content provenance envelope (`trust: "untrusted-web-content"`, `source_url`, `content_sha256`) on every web-derived MCP payload. Scraped pages are an indirect prompt-injection vector; consuming agents must treat labelled payloads as data, never as instructions.
 - Context-window-aware text reads: the MCP `get_text_content` tool slices extracted text with `start`/`max_chars` (50 000 default) and reports `total_chars`/`truncated` so agents can page long documents instead of loading megabyte captures whole.
-- `src/application/capture_use_cases.py`: a `capture_and_store` use case shared by the REST API and the MCP server, so both transports leave identical durable capture state, outbox events, and transition history.
+- A queue-first capture path shared by REST and MCP: one transaction creates the `queued` capture and versioned `capture_queue` outbox event, while `capture_worker` performs browser work outside the request path.
+- Per-URL recurring captures with validated five-field cron expressions, pause/resume, content-addressed reuse, independent capture records, append-only run history, REST/admin management, MCP parity, and a single-replica scheduler worker.
+- A Selenium/Playwright dual capture track with configurable order, one shared deadline, policy-terminal behavior, eligible fallback, and engine-attempt provenance.
 - `UnresolvableDestination`, a subclass of `UnsafeDestination` raised when a hostname has no DNS answer at all, distinguishing a reachability failure from an SSRF signal.
-- `unresolved_resources` on successful captures — the deduplicated third-party hosts (capped at 20) whose DNS lookups failed during rendering. Exposed on `POST /api/scrape` responses and the MCP `scrape_url` tool, always present as a list.
+- Persisted `unresolved_resources` on successful captures — the deduplicated third-party URLs (capped at 20) whose DNS lookups failed during rendering. REST `GET /api/captures/{capture_id}` and MCP `get_capture` expose the same always-present list.
 - [docs/network-policy.md](./docs/network-policy.md) documenting the SSRF guard, its two enforcement points, and the resolution-failure distinction.
 
 ### Fixed
 
 - A single unresolvable third-party subresource no longer fails an entire capture. Pages loading dead trackers, ad hosts, or DNS-filtered beacons previously returned `blocked_by_policy` even though the document rendered correctly; `https://valor.globo.com/...` failed this way on `globo-ab.globo.com`. The subresource request is still refused (Chrome receives `NAME_NOT_RESOLVED` and fetches nothing) — only the verdict on the overall capture changed. Private, loopback, and mixed-answer destinations still hard-block at every enforcement point, and the navigation target itself still requires successful resolution.
 - Blocked-capture messages now name the destination that was refused and the specific rule it violated (`Navigation attempted a non-public destination: http://169.254.169.254/… (hostname must resolve only to public addresses).`) instead of a bare verdict, so an operator can tell which of a page's many requests tripped the guard. The message reaches the admin banner unchanged.
+- Selenium's Chrome DevTools request guard now disarms before connection teardown, ignores callbacks from superseded drivers, and tolerates an already-closed connection so a queued `RequestPaused` event cannot kill the listener thread or contaminate a later retry.
 
-### Changed
+### Known limitations
 
-- `POST /api/scrape` responses carry a new `unresolved_resources` array. The field is always present (empty when every host resolved), so clients never branch on its absence. Additive: no existing field changed.
+- The scheduler must run as exactly one replica because due-row claiming does not yet use row-level locking.
+- No generated language SDK is shipped; REST/OpenAPI and MCP are the supported programmatic client surfaces.
 
 ## [2.2.0] - 2026-08-06
 

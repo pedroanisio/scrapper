@@ -29,6 +29,7 @@ class FakeDatabase:
         self.closed = False
         self.deleted_ids: list[int] = []
         self.stored: list[tuple[str, str]] = []
+        self.enqueued: list[str] = []
         self.capture: CaptureRecord | None = None
         self.transitions: list[CaptureState] = []
         self.gateway = MagicMock()
@@ -52,6 +53,7 @@ class FakeDatabase:
             scrap_id=None,
             created_at="2026-08-06T12:00:00+00:00",
             updated_at="2026-08-06T12:00:00+00:00",
+            unresolved_resources=(),
         )
         self.transitions = [CaptureState.QUEUED]
         return self.capture
@@ -82,9 +84,14 @@ class FakeDatabase:
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=observation.content_sha256,
             scrap_id=self.store_result,
+            unresolved_resources=observation.unresolved_resources,
         )
         self.transitions.append(CaptureState.CAPTURED)
         return StoredCapture(content_id=self.store_result, outbox_event_id=11)
+
+    def enqueue_capture(self, requested_url: str) -> tuple[CaptureRecord, int]:
+        self.enqueued.append(requested_url)
+        return self.create_capture(requested_url), 11
 
     def get_capture(self, capture_id: int) -> CaptureRecord | None:
         if self.capture is not None and self.capture.id == capture_id:
@@ -174,120 +181,61 @@ def api(
     yield ASGIClient(app), database
 
 
-def test_scrape_persists_content_and_enqueues_extraction(api: tuple) -> None:
+def test_scrape_queues_the_capture_and_returns_immediately(api: tuple) -> None:
     client, database = api
 
     response = client.post("/api/scrape", json={"url": "https://example.com"})
 
-    assert response.status_code == 201
+    assert response.status_code == 202
     assert response.json() == {
-        "content_id": 7,
         "capture_id": 3,
-        "state": "captured",
+        "state": "queued",
         "url": "https://example.com/",
-        "content": "<p>Hello</p>",
-        "unresolved_resources": [],
         "capture": {
-            "outcome": "captured",
             "capture_id": 3,
-            "state": "captured",
-            "content_id": 7,
+            "state": "queued",
             "requested_url": "https://example.com/",
-            "final_url": "https://example.com/",
-            "title": "Example",
-            "elapsed_seconds": 0.25,
-            "content_sha256": hashlib.sha256(b"<p>Hello</p>").hexdigest(),
+            "title": "",
+            "elapsed_seconds": 0.0,
+            "unresolved_resources": [],
         },
     }
-    assert database.transitions == [
-        CaptureState.QUEUED,
-        CaptureState.NAVIGATING,
-        CaptureState.CAPTURED,
-    ]
+    assert database.enqueued == ["https://example.com/"]
+    assert database.transitions == [CaptureState.QUEUED]
 
 
-def test_scrape_duplicate_returns_conflict(api: tuple) -> None:
-    client, database = api
-    database.store_result = None
-
-    response = client.post("/api/scrape", json={"url": "https://example.com"})
-
-    assert response.status_code == 409
-    assert response.json()["detail"] == "Content already exists"
-    assert database.capture is not None
-    assert database.capture.state is CaptureState.FAILED
-    assert database.capture.error_code == "duplicate_content"
-
-
-def test_scrape_commits_without_contacting_the_broker(api: tuple) -> None:
+def test_scrape_never_renders_on_the_request_path(api: tuple) -> None:
+    """The whole point of the change: no browser work inside the HTTP request."""
     client, database = api
 
     response = client.post("/api/scrape", json={"url": "https://example.com"})
 
-    assert response.status_code == 201
-    assert database.deleted_ids == []
-    assert database.capture is not None
-    assert database.capture.state is CaptureState.CAPTURED
-
-
-@pytest.mark.parametrize(
-    ("outcome", "status_code", "error_code"),
-    [
-        (CaptureOutcome.CHALLENGE_DETECTED, 502, "challenge_detected"),
-        (CaptureOutcome.DEADLINE_EXCEEDED, 504, "capture_deadline_exceeded"),
-        (CaptureOutcome.BLOCKED_BY_POLICY, 400, "unsafe_redirect"),
-        (CaptureOutcome.NAVIGATION_FAILED, 502, "navigation_failed"),
-        (CaptureOutcome.CAPTURE_FAILED, 502, "capture_failed"),
-    ],
-)
-def test_scrape_capture_failures_are_typed_and_never_persisted_or_queued(
-    api: tuple,
-    monkeypatch: pytest.MonkeyPatch,
-    outcome: CaptureOutcome,
-    status_code: int,
-    error_code: str,
-) -> None:
-    client, database = api
-    observation = CaptureObservation(
-        outcome=outcome,
-        requested_url="https://example.com/",
-        final_url=(
-            "http://127.0.0.1/admin" if outcome is CaptureOutcome.BLOCKED_BY_POLICY else None
-        ),
-        elapsed_seconds=1.5,
-        error_code=error_code,
-        message="Capture did not produce an accepted page.",
-    )
-    database.gateway.capture.return_value = observation
-    database.gateway.capture.side_effect = None
-
-    response = client.post("/api/scrape", json={"url": "https://example.com"})
-
-    assert response.status_code == status_code
-    assert response.json()["detail"]["outcome"] == outcome
-    assert response.json()["detail"]["error_code"] == error_code
-    assert response.json()["detail"]["capture_id"] == 3
-    expected_state = (
-        CaptureState.CHALLENGE
-        if outcome is CaptureOutcome.CHALLENGE_DETECTED
-        else CaptureState.FAILED
-    )
-    assert response.json()["detail"]["state"] == expected_state
-    assert database.transitions == [CaptureState.QUEUED, CaptureState.NAVIGATING, expected_state]
+    assert response.status_code == 202
+    database.gateway.capture.assert_not_called()
     assert database.stored == []
 
 
 def test_capture_status_exposes_current_state_and_sanitized_evidence(api: tuple) -> None:
-    client, _database = api
+    client, database = api
     created = client.post("/api/scrape", json={"url": "https://example.com"})
+    capture_id = created.json()["capture_id"]
+    database.transition_capture(capture_id, CaptureState.NAVIGATING)
+    database.transition_capture(
+        capture_id,
+        CaptureState.FAILED,
+        outcome=CaptureOutcome.NAVIGATION_FAILED,
+        unresolved_resources=("https://dead.example/tracker.js",),
+        error_code="navigation_failed",
+        message="Navigation failed.",
+    )
 
-    response = client.get(f"/api/captures/{created.json()['capture_id']}")
+    response = client.get(f"/api/captures/{capture_id}")
 
     assert response.status_code == 200
     assert response.json()["capture_id"] == 3
-    assert response.json()["state"] == "captured"
-    assert response.json()["content_id"] == 7
-    assert response.json()["outcome"] == "captured"
+    assert response.json()["state"] == "failed"
+    assert response.json()["requested_url"] == "https://example.com/"
+    assert response.json()["unresolved_resources"] == ["https://dead.example/tracker.js"]
     assert client.get("/api/captures/999").status_code == 404
 
 
@@ -316,30 +264,20 @@ def test_validate_public_url_accepts_public_destination(
     validate_public_url("https://example.com")
 
 
-def test_openapi_documents_typed_capture_success_and_failure_outcomes(api: tuple) -> None:
+def test_openapi_documents_the_accepted_capture_contract(api: tuple) -> None:
     client, _database = api
 
     schema = client.get("/openapi.json").json()
     scrape = schema["paths"]["/api/scrape"]["post"]
 
-    success_schema = scrape["responses"]["201"]["content"]["application/json"]["schema"]
-    assert success_schema["$ref"].endswith("/ScrapeResponse")
-    for status_code in ("400", "502", "504"):
-        assert scrape["responses"][status_code]["content"]["application/json"]["schema"]
-
-    conflict_schema = scrape["responses"]["409"]["content"]["application/json"]["schema"]
-    assert conflict_schema["$ref"].endswith("/MessageErrorResponse")
+    accepted_schema = scrape["responses"]["202"]["content"]["application/json"]["schema"]
+    assert accepted_schema["$ref"].endswith("/ScrapeAcceptedResponse")
+    # Capture outcomes are no longer decided on this request, so the synchronous
+    # failure codes must not be advertised on it.
+    for status_code in ("201", "400", "409", "502", "504"):
+        assert status_code not in scrape["responses"]
     capture_status = schema["paths"]["/api/captures/{capture_id}"]["get"]
     assert capture_status["responses"]["200"]["content"]["application/json"]["schema"]
-
-
-def test_scrape_routes_capture_through_gateway(api: tuple) -> None:
-    client, database = api
-
-    response = client.post("/api/scrape", json={"url": "https://example.com"})
-
-    assert response.status_code == 201
-    database.gateway.capture.assert_called_once_with("https://example.com/")
 
 
 def test_search_reports_full_match_count_not_page_length(api: tuple) -> None:
@@ -396,27 +334,20 @@ def test_database_dependency_closes_adapter(monkeypatch: pytest.MonkeyPatch) -> 
     database.close.assert_called_once_with()
 
 
-def test_scrape_reports_unresolved_subresources(
-    api: tuple, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Dead third-party hosts surface to REST clients without failing the capture."""
-    client, database = api
-    dead = ("https://globo-ab.globo.com/v2/selected-alternatives",)
-    database.gateway.capture.side_effect = lambda url: replace(
-        captured_observation(url), unresolved_resources=dead
-    )
+def test_accepted_response_carries_no_capture_evidence_yet(api: tuple) -> None:
+    """Nothing has been rendered when the request returns, so no evidence exists.
 
-    response = client.post("/api/scrape", json={"url": "https://example.com"})
-
-    assert response.status_code == 201
-    assert response.json()["unresolved_resources"] == list(dead)
-
-
-def test_scrape_reports_an_empty_list_when_all_hosts_resolved(api: tuple) -> None:
-    """The field is always present, so clients never branch on its absence."""
+    ``unresolved_resources`` was only ever reported on the synchronous
+    response. It lives on the transient observation rather than on
+    ``CaptureRecord``, so it is not persisted and cannot be served from
+    ``GET /captures/{id}``. Re-exposing it requires persisting it first.
+    """
     client, _database = api
 
     response = client.post("/api/scrape", json={"url": "https://example.com"})
 
-    assert response.status_code == 201
-    assert response.json()["unresolved_resources"] == []
+    body = response.json()
+    assert response.status_code == 202
+    assert "content" not in body
+    assert "content_id" not in body
+    assert "unresolved_resources" not in body

@@ -1,7 +1,8 @@
+import json
 from unittest.mock import MagicMock, patch
 
 from src.db.postgres_db import PostgresDB
-from src.domain.capture_job import CaptureState
+from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
 from src.services.capture import CaptureObservation, CaptureOutcome
 
 
@@ -40,6 +41,7 @@ def test_postgres_connects_and_creates_schema() -> None:
     assert any("CREATE TABLE IF NOT EXISTS capture_transitions" in sql for sql in statements)
     assert any("CREATE TABLE IF NOT EXISTS outbox_events" in sql for sql in statements)
     assert any("INSERT INTO capture_jobs" in sql and "SELECT" in sql for sql in statements)
+    assert any("ADD COLUMN IF NOT EXISTS unresolved_resources" in sql for sql in statements)
 
 
 def test_postgres_store_scrap_returns_id_or_none() -> None:
@@ -142,7 +144,12 @@ def test_postgres_delete_scrap_reports_row_count() -> None:
     assert database.delete_scrap(999) is False
 
 
-def capture_row(state: CaptureState, *, scrap_id: int | None = None) -> tuple[object, ...]:
+def capture_row(
+    state: CaptureState,
+    *,
+    scrap_id: int | None = None,
+    unresolved_resources: object = (),
+) -> tuple[object, ...]:
     return (
         3,
         "https://example.com/article",
@@ -157,6 +164,7 @@ def capture_row(state: CaptureState, *, scrap_id: int | None = None) -> tuple[ob
         scrap_id,
         "created",
         "updated",
+        unresolved_resources,
     )
 
 
@@ -190,6 +198,7 @@ def test_postgres_atomically_stores_capture_and_outbox_event() -> None:
         elapsed_seconds=0.5,
         content_sha256="a" * 64,
         content="<main>Article</main>",
+        unresolved_resources=("https://dead.example/tracker.js",),
     )
 
     stored = database.complete_capture(3, observation)
@@ -200,10 +209,46 @@ def test_postgres_atomically_stores_capture_and_outbox_event() -> None:
     statements = [call.args[0] for call in cursor.execute.call_args_list]
     assert any("INSERT INTO scraps" in sql for sql in statements)
     assert any("INSERT INTO outbox_events" in sql for sql in statements)
+    capture_update = next(
+        call for call in cursor.execute.call_args_list if "UPDATE capture_jobs" in call.args[0]
+    )
+    assert "unresolved_resources" in capture_update.args[0]
+    assert "dead.example" in capture_update.args[1][6]
     payload_call = next(
         call for call in cursor.execute.call_args_list if "SET payload" in call.args[0]
     )
     assert '"version":1' in payload_call.args[1][0]
+
+
+def test_postgres_enqueue_capture_commits_job_and_dispatch_event_together() -> None:
+    database, connection, cursor = make_database()
+    # INSERT capture_jobs -> id, INSERT outbox_events -> id, then get_capture row.
+    cursor.fetchone.side_effect = [(3,), (11,), capture_row(CaptureState.QUEUED)]
+
+    capture, event_id = database.enqueue_capture("https://example.com/article")
+
+    assert (capture.id, event_id) == (3, 11)
+    assert capture.state is CaptureState.QUEUED
+    assert connection.transaction.call_count == 1
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("INSERT INTO capture_jobs" in sql for sql in statements)
+    assert any("INSERT INTO capture_transitions" in sql for sql in statements)
+    assert any("INSERT INTO outbox_events" in sql for sql in statements)
+    topic_call = next(
+        call
+        for call in cursor.execute.call_args_list
+        if "INSERT INTO outbox_events" in call.args[0]
+    )
+    assert topic_call.args[1][0] == CAPTURE_QUEUE_TOPIC
+    payload_call = next(
+        call for call in cursor.execute.call_args_list if "SET payload" in call.args[0]
+    )
+    assert json.loads(payload_call.args[1][0]) == {
+        "version": 1,
+        "event_id": 11,
+        "capture_id": 3,
+        "requested_url": "https://example.com/article",
+    }
 
 
 def test_postgres_outbox_queries_and_delivery_updates() -> None:

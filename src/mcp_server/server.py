@@ -1,10 +1,9 @@
-"""MCP server exposing scrapper's capture, search, text, and extractor surface.
+"""MCP server exposing capture, search, extraction, and schedule management.
 
 Design constraints, in order:
 
-1. Same workflow as REST — ``scrape_url`` runs the shared
-   :func:`~src.application.capture_use_cases.capture_and_store` use case, so
-   both transports leave identical durable state.
+1. Same queue boundary as REST — ``scrape_url`` atomically commits a queued
+   capture plus dispatch event and returns before browser work begins.
 2. No raw HTML in tool results — page HTML routinely exceeds a model's
    context window; agents get metadata plus a ``content_id`` and pull sliced
    extracted text explicitly.
@@ -14,18 +13,24 @@ Design constraints, in order:
 """
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from src.application.capture_use_cases import capture_and_store
+from src.api.schedule_schemas import (
+    ScheduleCreateRequest,
+    ScheduleResponse,
+    ScheduleRunResponse,
+    ScheduleUpdateRequest,
+)
 from src.application.extraction import DatabaseCaptureReader, ExtractionService
 from src.config import settings
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
+from src.db.schedule_repositories import build_schedule_repository, ensure_schedule_schema
 from src.domain.capture_job import CaptureRecord
-from src.services.capture import CaptureOutcome
-from src.services.capture_client import build_capture_gateway
+from src.domain.schedule import RefetchSchedule
 
 TRUST_LABEL = "untrusted-web-content"
 
@@ -65,6 +70,7 @@ def _capture_payload(capture: CaptureRecord) -> dict[str, Any]:
         "error_code": capture.error_code,
         "message": capture.message,
         "content_id": capture.scrap_id,
+        "unresolved_resources": list(capture.unresolved_resources),
     }
 
 
@@ -80,45 +86,28 @@ def build_server(
     database_provider: DatabaseProvider | None = None,
     gateway_provider: GatewayProvider | None = None,
 ) -> FastMCP:
-    """Assemble the FastMCP server over injectable database and capture ports."""
+    """Assemble the FastMCP server over an injectable database provider."""
     new_database = database_provider or (lambda: DatabaseFactory.from_settings(settings))
-    new_gateway = gateway_provider or (lambda: build_capture_gateway(settings))
+    # Retained for callers that injected the former synchronous capture port.
+    # Queue-first submission deliberately never calls it.
+    _ = gateway_provider
     server = FastMCP("scrapper", instructions=_INSTRUCTIONS)
 
     @server.tool()
     def scrape_url(url: str) -> dict[str, Any]:
-        """Capture a URL with a rendering browser and durably store its HTML.
+        """Queue a durable capture and return before browser work begins.
 
-        Returns capture metadata only — fetch text via get_text_content with
-        the returned content_id. status is 'captured' on success, otherwise a
-        typed failure ('challenge_detected', 'blocked_by_policy',
-        'navigation_failed', 'deadline_exceeded', 'capture_failed',
-        'duplicate_content'). unresolved_resources lists third-party hosts
-        whose DNS lookup failed: the page still captured, but those
-        sub-resources never loaded.
+        Poll get_capture with the returned capture_id. Terminal evidence,
+        including unresolved_resources, appears there after the capture worker
+        has rendered the page.
         """
         database = new_database()
         try:
-            result = capture_and_store(url, database=database, gateway=new_gateway())
+            capture, _event_id = database.enqueue_capture(url)
         finally:
             database.close()
-        if result.duplicate:
-            status = "duplicate_content"
-        elif result.observation.outcome is CaptureOutcome.CAPTURED:
-            status = "captured"
-        else:
-            status = result.observation.outcome.value
-        payload = _capture_payload(result.capture)
-        payload["status"] = status
-        payload["content_id"] = result.content_id
-        # Third-party hosts that failed DNS resolution: the page still
-        # captured, but an agent may want to know parts of it never loaded.
-        payload["unresolved_resources"] = list(result.observation.unresolved_resources)
-        payload["provenance"] = _provenance(
-            source_url=result.capture.final_url or result.capture.requested_url,
-            content_sha256=result.capture.content_sha256,
-            captured_at=result.capture.updated_at,
-        )
+        payload = _capture_payload(capture)
+        payload["status"] = "accepted"
         return payload
 
     @server.tool()
@@ -131,7 +120,14 @@ def build_server(
             database.close()
         if capture is None:
             raise LookupError(f"capture {capture_id} not found")
-        return _capture_payload(capture)
+        payload = _capture_payload(capture)
+        if capture.final_url is not None or capture.outcome is not None:
+            payload["provenance"] = _provenance(
+                source_url=capture.final_url or capture.requested_url,
+                content_sha256=capture.content_sha256,
+                captured_at=capture.updated_at,
+            )
+        return payload
 
     @server.tool()
     def search_captures(
@@ -257,5 +253,104 @@ def build_server(
             "rule_hash": outcome.rule_hash,
             "coverage_report": outcome.coverage_report,
         }
+
+    @server.tool()
+    def create_schedule(url: str, cron: str) -> dict[str, Any]:
+        """Create a recurring URL capture using a standard five-field cron."""
+        request = ScheduleCreateRequest(url=url, cron=cron)
+        database = new_database()
+        try:
+            ensure_schedule_schema(database)
+            repository = build_schedule_repository(database)
+            schedule = RefetchSchedule.create(
+                url=request.url,
+                cron=request.cron,
+                now=datetime.now(UTC),
+            )
+            stored = repository.add(schedule)
+            return ScheduleResponse.from_schedule(stored).model_dump(mode="json")
+        finally:
+            database.close()
+
+    @server.tool()
+    def get_schedule(schedule_id: int) -> dict[str, Any]:
+        """Return one recurring capture schedule."""
+        database = new_database()
+        try:
+            ensure_schedule_schema(database)
+            schedule = build_schedule_repository(database).get(schedule_id)
+            if schedule is None:
+                raise LookupError(f"schedule {schedule_id} not found")
+            return ScheduleResponse.from_schedule(schedule).model_dump(mode="json")
+        finally:
+            database.close()
+
+    @server.tool()
+    def list_schedules() -> dict[str, Any]:
+        """List all recurring capture schedules."""
+        database = new_database()
+        try:
+            ensure_schedule_schema(database)
+            schedules = build_schedule_repository(database).list_all()
+            rows = [
+                ScheduleResponse.from_schedule(schedule).model_dump(mode="json")
+                for schedule in schedules
+            ]
+            return {"schedules": rows, "total": len(rows)}
+        finally:
+            database.close()
+
+    @server.tool()
+    def update_schedule(
+        schedule_id: int,
+        cron: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        """Change a schedule's cadence and/or enabled state."""
+        request = ScheduleUpdateRequest(cron=cron, enabled=enabled)
+        database = new_database()
+        try:
+            ensure_schedule_schema(database)
+            repository = build_schedule_repository(database)
+            schedule = repository.get(schedule_id)
+            if schedule is None:
+                raise LookupError(f"schedule {schedule_id} not found")
+            now = datetime.now(UTC)
+            updated = schedule
+            if request.cron is not None:
+                updated = updated.with_cron(request.cron, now=now)
+            if request.enabled is not None and request.enabled != updated.enabled:
+                updated = updated.enable(now=now) if request.enabled else updated.disable()
+            return ScheduleResponse.from_schedule(repository.save(updated)).model_dump(mode="json")
+        finally:
+            database.close()
+
+    @server.tool()
+    def delete_schedule(schedule_id: int) -> dict[str, Any]:
+        """Delete a recurring capture schedule and its run history."""
+        database = new_database()
+        try:
+            ensure_schedule_schema(database)
+            deleted = build_schedule_repository(database).delete(schedule_id)
+            if not deleted:
+                raise LookupError(f"schedule {schedule_id} not found")
+            return {"deleted": True, "schedule_id": schedule_id}
+        finally:
+            database.close()
+
+    @server.tool()
+    def list_schedule_runs(schedule_id: int, limit: int = 50) -> dict[str, Any]:
+        """List recent capture attempts for one recurring schedule."""
+        database = new_database()
+        try:
+            ensure_schedule_schema(database)
+            repository = build_schedule_repository(database)
+            if repository.get(schedule_id) is None:
+                raise LookupError(f"schedule {schedule_id} not found")
+            runs = repository.list_runs(schedule_id, limit)
+            rows = [ScheduleRunResponse.from_run(run).model_dump(mode="json") for run in runs]
+            return {"runs": rows, "total": len(rows)}
+        finally:
+            database.close()
 
     return server

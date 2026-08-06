@@ -19,9 +19,10 @@ below are idempotent and preserve existing rows.
 
 from __future__ import annotations
 
+import json
 import sqlite3
-from datetime import UTC, datetime
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from src.domain.capture_job import CaptureRecord, CaptureState, validate_transition
@@ -198,16 +199,21 @@ class SqliteScheduleRepository:
                     message TEXT,
                     scrap_id INTEGER REFERENCES scraps(id) ON DELETE SET NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    unresolved_resources TEXT NOT NULL DEFAULT '[]'
                 )
                 """
             )
             self.connection.execute(
                 """
-                INSERT INTO capture_jobs_rebuilt
+                INSERT INTO capture_jobs_rebuilt (
+                    id, requested_url, final_url, state, outcome, title,
+                    elapsed_seconds, content_sha256, error_code, message,
+                    scrap_id, created_at, updated_at, unresolved_resources
+                )
                 SELECT id, requested_url, final_url, state, outcome, title,
                        elapsed_seconds, content_sha256, error_code, message,
-                       scrap_id, created_at, updated_at
+                       scrap_id, created_at, updated_at, unresolved_resources
                 FROM capture_jobs
                 """
             )
@@ -580,8 +586,8 @@ def attach_capture_content_postgres(
             """
             UPDATE capture_jobs
             SET final_url = %s, state = %s, outcome = %s, title = %s, elapsed_seconds = %s,
-                content_sha256 = %s, error_code = NULL, message = NULL, scrap_id = %s,
-                updated_at = %s
+                content_sha256 = %s, unresolved_resources = %s::jsonb,
+                error_code = NULL, message = NULL, scrap_id = %s, updated_at = %s
             WHERE id = %s
             """,
             (
@@ -591,6 +597,7 @@ def attach_capture_content_postgres(
                 observation.title,
                 observation.elapsed_seconds,
                 observation.content_sha256,
+                json.dumps(observation.unresolved_resources),
                 content_id,
                 now,
                 capture_id,
@@ -664,8 +671,8 @@ def attach_capture_content_sqlite(
             """
             UPDATE capture_jobs
             SET final_url = ?, state = ?, outcome = ?, title = ?, elapsed_seconds = ?,
-                content_sha256 = ?, error_code = NULL, message = NULL, scrap_id = ?,
-                updated_at = ?
+                content_sha256 = ?, unresolved_resources = ?, error_code = NULL,
+                message = NULL, scrap_id = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -675,6 +682,7 @@ def attach_capture_content_sqlite(
                 observation.title,
                 observation.elapsed_seconds,
                 observation.content_sha256,
+                json.dumps(observation.unresolved_resources),
                 content_id,
                 now,
                 capture_id,

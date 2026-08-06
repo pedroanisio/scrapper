@@ -5,11 +5,13 @@ from pathlib import Path
 from typing import cast
 
 from src.domain.capture_job import (
+    CAPTURE_QUEUE_TOPIC,
     CaptureRecord,
     CaptureState,
     CaptureTransition,
     OutboxEvent,
     StoredCapture,
+    capture_job_payload,
     validate_transition,
 )
 from src.services.capture import CaptureObservation, CaptureOutcome
@@ -70,10 +72,21 @@ class SQLiteDB(IDatabase, BaseDB):
                     message TEXT,
                     scrap_id INTEGER UNIQUE REFERENCES scraps(id) ON DELETE SET NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    unresolved_resources TEXT NOT NULL DEFAULT '[]'
                 )
                 """
             )
+            capture_columns = {
+                row[1] for row in self.connection.execute("PRAGMA table_info(capture_jobs)")
+            }
+            if "unresolved_resources" not in capture_columns:
+                self.connection.execute(
+                    """
+                    ALTER TABLE capture_jobs
+                    ADD COLUMN unresolved_resources TEXT NOT NULL DEFAULT '[]'
+                    """
+                )
             self.connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS capture_transitions (
@@ -204,6 +217,7 @@ class SQLiteDB(IDatabase, BaseDB):
             scrap_id=int(cast(int, row[10])) if row[10] is not None else None,
             created_at=str(row[11]),
             updated_at=str(row[12]),
+            unresolved_resources=tuple(json.loads(str(row[13]))) if len(row) > 13 else (),
         )
 
     def create_capture(self, requested_url: str) -> CaptureRecord:
@@ -229,6 +243,52 @@ class SQLiteDB(IDatabase, BaseDB):
         capture = self.get_capture(capture_id)
         assert capture is not None
         return capture
+
+    def enqueue_capture(self, requested_url: str) -> tuple[CaptureRecord, int]:
+        """Create a queued capture and its dispatch event in one transaction.
+
+        The capture row and the outbox event commit together so a job is never
+        visible as QUEUED without a matching event to drive it (and vice versa).
+        """
+        now = datetime.now(UTC).isoformat()
+        with self.connection:
+            cursor = self.connection.execute(
+                """
+                INSERT INTO capture_jobs (requested_url, state, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (requested_url, CaptureState.QUEUED, now, now),
+            )
+            assert cursor.lastrowid is not None
+            capture_id = cursor.lastrowid
+            self.connection.execute(
+                """
+                INSERT INTO capture_transitions
+                    (capture_id, from_state, to_state, occurred_at)
+                VALUES (?, NULL, ?, ?)
+                """,
+                (capture_id, CaptureState.QUEUED, now),
+            )
+            outbox = self.connection.execute(
+                "INSERT INTO outbox_events (topic, payload, created_at) VALUES (?, '', ?)",
+                (CAPTURE_QUEUE_TOPIC, now),
+            )
+            assert outbox.lastrowid is not None
+            outbox_event_id = outbox.lastrowid
+            self.connection.execute(
+                "UPDATE outbox_events SET payload = ? WHERE id = ?",
+                (
+                    capture_job_payload(
+                        event_id=outbox_event_id,
+                        capture_id=capture_id,
+                        requested_url=requested_url,
+                    ),
+                    outbox_event_id,
+                ),
+            )
+        capture = self.get_capture(capture_id)
+        assert capture is not None
+        return capture, outbox_event_id
 
     def get_capture(self, capture_id: int) -> CaptureRecord | None:
         row = self.connection.execute(
@@ -273,6 +333,7 @@ class SQLiteDB(IDatabase, BaseDB):
         title: str | None = None,
         elapsed_seconds: float | None = None,
         content_sha256: str | None = None,
+        unresolved_resources: tuple[str, ...] | None = None,
         error_code: str | None = None,
         message: str | None = None,
     ) -> CaptureRecord:
@@ -289,6 +350,7 @@ class SQLiteDB(IDatabase, BaseDB):
                     final_url = COALESCE(?, final_url), title = COALESCE(?, title),
                     elapsed_seconds = COALESCE(?, elapsed_seconds),
                     content_sha256 = COALESCE(?, content_sha256),
+                    unresolved_resources = COALESCE(?, unresolved_resources),
                     error_code = ?, message = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -299,6 +361,7 @@ class SQLiteDB(IDatabase, BaseDB):
                     title,
                     elapsed_seconds,
                     content_sha256,
+                    json.dumps(unresolved_resources) if unresolved_resources is not None else None,
                     error_code,
                     message,
                     now,
@@ -348,8 +411,8 @@ class SQLiteDB(IDatabase, BaseDB):
                 """
                 UPDATE capture_jobs
                 SET final_url = ?, state = ?, outcome = ?, title = ?, elapsed_seconds = ?,
-                    content_sha256 = ?, error_code = NULL, message = NULL, scrap_id = ?,
-                    updated_at = ?
+                    content_sha256 = ?, unresolved_resources = ?, error_code = NULL,
+                    message = NULL, scrap_id = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -359,6 +422,7 @@ class SQLiteDB(IDatabase, BaseDB):
                     observation.title,
                     observation.elapsed_seconds,
                     observation.content_sha256,
+                    json.dumps(observation.unresolved_resources),
                     content_id,
                     now,
                     capture_id,

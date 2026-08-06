@@ -1,3 +1,4 @@
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -300,6 +301,45 @@ def test_stale_callback_from_previous_driver_cannot_condemn_the_new_capture() ->
 
     assert browser.blocked_url is None
     stale_connection.execute.assert_called_once()  # only the original fetch.enable
+
+
+def test_concurrent_callback_drain_during_close_never_raises() -> None:
+    """Regression for the production trace: Thread-N drains paused events while close() runs.
+
+    The real failure surfaced as 'Exception in thread Thread-125 (_callback)' —
+    AttributeError: 'NoneType' object has no attribute 'send' — because the callback
+    outlived the websocket. Any escaping exception kills that thread, after which
+    remaining paused requests are never answered at all.
+    """
+    browser, _driver, connection = _guarded_browser(MagicMock())
+    callback = connection.add_callback.call_args.args[1]
+    failures: list[BaseException] = []
+    started = threading.Event()
+
+    def drain() -> None:
+        started.set()
+        for index in range(200):
+            event = MagicMock(request=MagicMock(url=f"https://example.com/{index}"))
+            event.request_id = index
+            try:
+                callback(event)
+            except BaseException as exc:  # noqa: BLE001 - the thread must never die
+                failures.append(exc)
+                return
+
+    def tear_down() -> None:
+        # Mimic Selenium: once the socket is gone every execute() raises.
+        connection.execute.side_effect = AttributeError("'NoneType' object has no attribute 'send'")
+
+    connection.close.side_effect = tear_down
+    worker = threading.Thread(target=drain)
+    worker.start()
+    started.wait(timeout=5)
+    browser.close()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert failures == []
 
 
 def test_request_guard_survives_a_transient_continue_failure() -> None:

@@ -50,7 +50,6 @@ logger = logging.getLogger(__name__)
 
 EXTRACTOR_FORM_FIELDS = ("name", "scope_kind", "scope_value", "rule_source")
 
-
 SCHEDULE_RUN_HISTORY_LIMIT = 25
 
 # Cadences offered as one-click presets in the schedule form. The field stays a
@@ -111,7 +110,7 @@ def _api_detail(value: object) -> str:
 
 
 def submit_scrape(url: str) -> tuple[int, str]:
-    """Ask the scraper API to fetch a URL; return (status code, human detail)."""
+    """Ask the scraper API to queue a URL; return (status code, human detail)."""
     api_request = urllib.request.Request(
         f"{settings.scraper_api_url}/scrape",
         data=json.dumps({"url": url}).encode(),
@@ -119,11 +118,14 @@ def submit_scrape(url: str) -> tuple[int, str]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(api_request, timeout=180) as response:
+        # Enqueueing only writes two rows; rendering happens in the worker, so a
+        # slow response here means the API is unhealthy, not that a page is heavy.
+        with urllib.request.urlopen(api_request, timeout=15) as response:
             payload = json.loads(response.read().decode() or "{}")
             detail = payload.get("detail", "")
             if 200 <= response.status < 300 and not detail:
-                detail = "Scrape stored and queued for text extraction."
+                capture_id = payload.get("capture_id")
+                detail = f"Capture #{capture_id} queued — rendering in the background."
             return response.status, _api_detail(detail)
     except urllib.error.HTTPError as error:
         try:
@@ -453,7 +455,13 @@ def create_app() -> Flask:
                 flash("A URL is required.", "error")
             else:
                 status, detail = submit_scrape(url)
-                flash(f"[{status}] {detail}", "success" if status < 300 else "error")
+                if status < 300:
+                    flash(detail, "success")
+                    # The capture renders in the worker, so send the operator to
+                    # the list where it will appear rather than back to an empty
+                    # form that cannot report the outcome.
+                    return redirect(url_for("scraps"))
+                flash(f"[{status}] {detail}", "error")
             return redirect(url_for("scrape_new"))
         return render_template("scrape_new.html")
 

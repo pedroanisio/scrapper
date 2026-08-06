@@ -30,10 +30,22 @@ class CaptureAndStoreResult:
 
 
 def capture_and_store(
-    url: str, *, database: IDatabase, gateway: CapturePort
+    url: str,
+    *,
+    database: IDatabase,
+    gateway: CapturePort,
+    capture: CaptureRecord | None = None,
 ) -> CaptureAndStoreResult:
-    """Capture ``url`` and persist it, always leaving a terminal capture state."""
-    capture = database.create_capture(url)
+    """Capture ``url`` and persist it, always leaving a terminal capture state.
+
+    Args:
+        capture: An existing QUEUED record to advance. The asynchronous worker
+            passes the record ``POST /scrape`` already committed, so the job is
+            driven to completion instead of a second record being created for
+            the same request. When omitted, a new capture is created.
+    """
+    if capture is None:
+        capture = database.create_capture(url)
     database.transition_capture(capture.id, CaptureState.NAVIGATING)
     observation = gateway.capture(url)
 
@@ -51,6 +63,7 @@ def capture_and_store(
             title=observation.title,
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=observation.content_sha256,
+            unresolved_resources=observation.unresolved_resources,
             error_code=observation.error_code,
             message=observation.message,
         )
@@ -66,6 +79,7 @@ def capture_and_store(
             title=observation.title,
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=observation.content_sha256,
+            unresolved_resources=observation.unresolved_resources,
             error_code="duplicate_content",
             message="Content already exists.",
         )

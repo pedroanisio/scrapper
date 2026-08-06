@@ -14,8 +14,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from src.application.capture_use_cases import capture_and_store
 from src.db.factory import DatabaseFactory
 from src.db.sqlite_db import SQLiteDB
+from src.domain.capture_job import CAPTURE_QUEUE_TOPIC
 from src.domain.extraction.model import ExtractorDefinition, HxlRule, ScopeKind, UrlScope
 from src.mcp_server.server import TRUST_LABEL, build_server
 from src.services.capture import CaptureObservation, CaptureOutcome
@@ -32,6 +34,12 @@ EXPECTED_TOOLS = {
     "list_extractors",
     "get_extraction_results",
     "dry_run_extractor",
+    "create_schedule",
+    "get_schedule",
+    "list_schedules",
+    "update_schedule",
+    "delete_schedule",
+    "list_schedule_runs",
 }
 
 
@@ -102,65 +110,43 @@ def test_server_registers_the_full_tool_surface(server: Any) -> None:
         assert tool.description, f"tool {tool.name} must carry a description"
 
 
-def test_scrape_url_returns_metadata_and_provenance_but_never_raw_html(
+def test_scrape_url_queues_capture_without_rendering_or_returning_raw_html(
     server: Any, gateway: MagicMock
 ) -> None:
     result = call(server, "scrape_url", {"url": URL})
 
-    assert result["status"] == "captured"
-    assert result["content_id"] is not None
-    assert result["capture_id"] is not None
-    assert result["state"] == "captured"
-    provenance = result["provenance"]
-    assert provenance["trust"] == TRUST_LABEL
-    assert provenance["source_url"] == URL
-    assert provenance["content_sha256"]
-    assert HTML not in str(result)
-    gateway.capture.assert_called_once_with(URL)
-
-
-def test_scrape_url_surfaces_failure_outcomes_as_structured_results(
-    db_path: Path,
-) -> None:
-    gateway = MagicMock()
-    gateway.capture.return_value = CaptureObservation(
-        outcome=CaptureOutcome.CHALLENGE_DETECTED,
-        requested_url=URL,
-        final_url=URL,
-        title="Just a moment",
-        elapsed_seconds=1.0,
-        content_sha256="abc",
-        error_code="challenge_detected",
-        message="An anti-bot challenge blocked capture.",
-    )
-    server = build_server(
-        database_provider=lambda: SQLiteDB(db_path),
-        gateway_provider=lambda: gateway,
-    )
-
-    result = call(server, "scrape_url", {"url": URL})
-
-    assert result["status"] == "challenge_detected"
+    assert result["status"] == "accepted"
     assert result["content_id"] is None
-    assert result["error_code"] == "challenge_detected"
-    assert result["state"] == "challenge"
+    assert result["capture_id"] is not None
+    assert result["state"] == "queued"
+    assert result["unresolved_resources"] == []
+    assert "provenance" not in result
+    assert HTML not in str(result)
+    gateway.capture.assert_not_called()
 
 
-def test_scrape_url_reports_duplicates(server: Any) -> None:
+def test_scrape_url_accepts_repeated_requests_as_independent_jobs(
+    server: Any, db_path: Path, gateway: MagicMock
+) -> None:
     first = call(server, "scrape_url", {"url": URL})
     second = call(server, "scrape_url", {"url": URL})
 
-    assert first["status"] == "captured"
-    assert second["status"] == "duplicate_content"
-    assert second["content_id"] is None
+    assert first["status"] == second["status"] == "accepted"
+    assert first["capture_id"] != second["capture_id"]
+    database = SQLiteDB(db_path)
+    events = database.list_pending_outbox_events(10)
+    database.close()
+    assert [event.topic for event in events] == [CAPTURE_QUEUE_TOPIC, CAPTURE_QUEUE_TOPIC]
+    gateway.capture.assert_not_called()
 
 
 def test_get_capture_returns_state_and_missing_raises(server: Any) -> None:
     created = call(server, "scrape_url", {"url": URL})
 
     found = call(server, "get_capture", {"capture_id": created["capture_id"]})
-    assert found["state"] == "captured"
+    assert found["state"] == "queued"
     assert found["requested_url"] == URL
+    assert found["unresolved_resources"] == []
 
     with pytest.raises(Exception, match="not found"):
         call(server, "get_capture", {"capture_id": 9999})
@@ -279,7 +265,7 @@ def test_get_extraction_results_returns_stored_records(server: Any, db_path: Pat
     assert result["provenance"]["trust"] == TRUST_LABEL
 
 
-def test_scrape_url_reports_unresolved_subresources(db_path: Path) -> None:
+def test_get_capture_reports_persisted_unresolved_subresources(db_path: Path) -> None:
     """Dead third-party hosts are visible to agents but do not fail the capture."""
     dead = ("https://globo-ab.globo.com/v2/selected-alternatives",)
     gateway = MagicMock()
@@ -293,18 +279,61 @@ def test_scrape_url_reports_unresolved_subresources(db_path: Path) -> None:
         content=HTML,
         unresolved_resources=dead,
     )
-    server = build_server(
-        database_provider=lambda: SQLiteDB(db_path),
-        gateway_provider=lambda: gateway,
-    )
+    database = SQLiteDB(db_path)
+    captured = capture_and_store(URL, database=database, gateway=gateway)
+    database.close()
+    server = build_server(database_provider=lambda: SQLiteDB(db_path))
 
-    result = call(server, "scrape_url", {"url": URL})
+    result = call(server, "get_capture", {"capture_id": captured.capture.id})
 
-    assert result["status"] == "captured"
     assert result["unresolved_resources"] == list(dead)
+    assert result["provenance"]["trust"] == TRUST_LABEL
 
 
-def test_scrape_url_omits_unresolved_list_when_everything_resolved(server: Any) -> None:
-    result = call(server, "scrape_url", {"url": URL})
+def test_get_capture_returns_empty_unresolved_list_before_rendering(server: Any) -> None:
+    accepted = call(server, "scrape_url", {"url": URL})
+    result = call(server, "get_capture", {"capture_id": accepted["capture_id"]})
 
     assert result["unresolved_resources"] == []
+
+
+def test_schedule_tools_cover_crud_and_run_history(server: Any) -> None:
+    created = call(
+        server,
+        "create_schedule",
+        {"url": "https://example.com/", "cron": "*/15 * * * *"},
+    )
+
+    assert created["id"] > 0
+    assert created["url"] == "https://example.com/"
+    assert created["cron"] == "*/15 * * * *"
+    assert created["enabled"] is True
+    assert call(server, "get_schedule", {"schedule_id": created["id"]}) == created
+    listed = call(server, "list_schedules", {})
+    assert listed == {"schedules": [created], "total": 1}
+
+    disabled = call(
+        server,
+        "update_schedule",
+        {"schedule_id": created["id"], "enabled": False},
+    )
+    assert disabled["enabled"] is False
+    assert call(server, "list_schedule_runs", {"schedule_id": created["id"]}) == {
+        "runs": [],
+        "total": 0,
+    }
+    assert call(server, "delete_schedule", {"schedule_id": created["id"]}) == {
+        "deleted": True,
+        "schedule_id": created["id"],
+    }
+    with pytest.raises(Exception, match="not found"):
+        call(server, "get_schedule", {"schedule_id": created["id"]})
+
+
+def test_create_schedule_rejects_invalid_cron(server: Any) -> None:
+    with pytest.raises(Exception, match="cron"):
+        call(
+            server,
+            "create_schedule",
+            {"url": "https://example.com/", "cron": "not a cron"},
+        )

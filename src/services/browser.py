@@ -84,8 +84,23 @@ class Browser:
             devtools.fetch.RequestPattern(url_pattern="https://*"),
         ]
         connection.execute(devtools.fetch.enable(patterns=patterns))
+        self._guard_active = True
+
+        def resolve(command: Any) -> None:
+            """Answer a paused request, tolerating a connection torn down mid-flight.
+
+            Chrome keeps delivering queued RequestPaused events while the websocket
+            is closing, and Selenium's connection raises once its socket is gone.
+            A request we can no longer answer is already dead with its browser.
+            """
+            with suppress(Exception):
+                connection.execute(command)
 
         def validate_request(event: Any) -> None:
+            # A disarmed guard, or one belonging to a superseded driver, must not
+            # answer requests or mutate capture state that has already been reported.
+            if not self._guard_active or self._devtools_connection is not connection:
+                return
             request_url = str(event.request.url)
             try:
                 assert self._request_validator is not None
@@ -99,7 +114,7 @@ class Browser:
                     and len(self._unresolved) < MAX_RECORDED_UNRESOLVED
                 ):
                     self._unresolved.append(exc.url)
-                connection.execute(
+                resolve(
                     devtools.fetch.fail_request(
                         event.request_id,
                         devtools.network.ErrorReason.NAME_NOT_RESOLVED,
@@ -109,14 +124,14 @@ class Browser:
                 if self.blocked_url is None:
                     self.blocked_url = exc.url
                     self.blocked_reason = exc.reason
-                connection.execute(
+                resolve(
                     devtools.fetch.fail_request(
                         event.request_id,
                         devtools.network.ErrorReason.BLOCKED_BY_CLIENT,
                     )
                 )
             else:
-                connection.execute(devtools.fetch.continue_request(event.request_id))
+                resolve(devtools.fetch.continue_request(event.request_id))
 
         connection.add_callback(devtools.fetch.RequestPaused, validate_request)
 
@@ -126,6 +141,9 @@ class Browser:
 
     def close(self) -> None:
         """Release the driver if it was created."""
+        # Disarm before tearing anything down: the callback thread is still draining
+        # queued RequestPaused events and must stop answering them first.
+        self._guard_active = False
         close_error: Exception | None = None
         if self._devtools_connection is not None:
             try:

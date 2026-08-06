@@ -40,6 +40,9 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - An MCP server exposing capture, search, context-window-sliced text, and extractor
   tools to AI agents, with untrusted-content provenance envelopes on every
   web-derived payload — see [MCP server](./docs/mcp.md).
+- Per-URL recurring capture schedules with standard five-field cron expressions,
+  independent run history, and content-addressed reuse — see
+  [Scheduler](./docs/scheduler.md).
 - Typed Python 3.12 code with Ruff, strict mypy, and a branch-aware 90% coverage gate.
 
 ## Architecture
@@ -48,14 +51,26 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 | --- | --- | --- |
 | FastAPI (`src.app`) | Owns the public REST contract, capture state, persistence, and outbox transaction | `5006` |
 | Capture service (`src.capture_app`) | Runs bounded Chromium capture without database or broker credentials | internal `5010` |
+| Capture worker (`src.workers.capture_worker`) | Consumes durable capture jobs and calls the isolated browser service | — |
+| Scheduler worker (`src.workers.scheduler_worker`) | Runs one bounded sweep of due recurring captures | — |
 | Outbox worker (`src.workers.outbox_worker`) | Publishes committed extraction events with retry accounting | — |
-| Worker (`src.workers.scrape_worker`) | Converts stored HTML into normalized visible text | — |
+| Extraction worker (`src.workers.scrape_worker`) | Converts stored HTML into normalized visible text | — |
 | Flask admin (`src.admin.app`) | Browses exact workflow state/history and durably requeues extraction | `5007` |
 | MCP server (`src.mcp_server`) | Serves capture/search/text/extractor tools to AI agents over stdio | stdio |
 | PostgreSQL / SQLite | Stores capture jobs, transitions, HTML, outbox events, and extracted text | `5432` / local file |
 | RabbitMQ | Delivers already-committed extraction events to workers | `5672` |
 
-For each submission, the API persists `queued`, advances to `navigating`, and calls the private capture service. That service has no database or RabbitMQ credentials. Browser startup rotates through a sampled pool of distinct Chrome-on-Linux user-agents from `fake-useragent`, rejects values that advertise headless mode, and falls back to a fixed compatible value if the pool cannot be built. Pool size is a ceiling, not a guarantee; shortfall is logged without failing capture. This normalizes the authorized lab fixture; it does not solve a challenge. A Chrome DevTools guard pauses each HTTP(S) request until its destination resolves only to public addresses; a subresource whose hostname has no DNS answer at all fails alone (it cannot reach a private network) and is reported in `unresolved_resources` rather than failing the capture. After navigation, the classifier emits one terminal observation. Rejected captures become `challenge` or `failed` without storing HTML.
+For each REST or MCP submission, one transaction persists `queued` plus a
+`capture_queue` outbox event and returns immediately. The outbox dispatcher
+publishes that event, and `capture_worker` advances the same record to
+`navigating` before calling the private capture service. Scheduled captures run
+in the separate single-replica scheduler worker. The capture service has no
+database or RabbitMQ credentials. Browser startup rotates through a sampled
+pool of Chrome-on-Linux user-agents, rejects headless markers, and falls back to
+a fixed compatible value if necessary. This normalizes the authorized lab
+fixture; it does not solve a challenge. The request guard enforces public-only
+destinations, and unresolvable third-party subresources are refused and stored
+in `unresolved_resources` without condemning an otherwise valid capture.
 
 For an accepted page, one database transaction stores the HTML, advances the job to `captured`, and inserts a versioned extraction event in `outbox_events`. The outbox worker publishes that event and marks it delivered only after broker acceptance. The extraction worker then advances `captured → extracting → ready`; a processing error ends at `failed`. Manual requeue uses the same state-plus-outbox transaction and never publishes directly from the admin request.
 
@@ -65,14 +80,17 @@ See [Architecture](./docs/architecture.md) for the full boundary, state, failure
 
 ### Capture outcomes
 
-| Outcome | HTTP status | Stored or queued? | Meaning |
-| --- | ---: | --- | --- |
-| `captured` | `201` | Yes | A rendered document passed policy and challenge classification. |
-| `blocked_by_policy` | `400` | No | The initial, subresource, redirect, or final destination resolved to a non-public address. A subresource whose hostname does not resolve at all fails on its own and is reported in `unresolved_resources` instead — see [Network policy](./docs/network-policy.md). |
-| `challenge_detected` | `502` | No | A supported full-page anti-bot challenge signature was detected. |
-| `navigation_failed` | `502` | No | Navigation was exhausted or the rendered document was empty. |
-| `deadline_exceeded` | `504` | No | The process-group deadline expired and the browser tree was terminated. |
-| `capture_failed` | `502` | No | An unexpected capture or child-process failure occurred. |
+Submission returns `202 Accepted`; terminal evidence is read from
+`GET /api/captures/{capture_id}` or MCP `get_capture`.
+
+| Outcome | Persisted state | HTML stored? | Meaning |
+| --- | --- | --- | --- |
+| `captured` | `captured`, then `extracting`/`ready` | Yes | A rendered document passed policy and challenge classification. |
+| `blocked_by_policy` | `failed` | No | A navigation, subresource, redirect, or final destination resolved to a non-public address. |
+| `challenge_detected` | `challenge` | No | A supported full-page anti-bot challenge signature was detected. |
+| `navigation_failed` | `failed` | No | Navigation was exhausted or the rendered document was empty. |
+| `deadline_exceeded` | `failed` | No | The process-group deadline expired and the browser tree was terminated. |
+| `capture_failed` | `failed` | No | An unexpected capture or child-process failure occurred. |
 
 ## Quick start with Docker
 
@@ -110,6 +128,8 @@ make run
 make worker
 make admin
 .venv/bin/python -m src.workers.outbox_worker
+.venv/bin/python -m src.workers.capture_worker
+.venv/bin/python -m src.workers.scheduler_worker  # run one replica
 ```
 
 The MCP server runs on stdio and is started by an MCP client rather than kept
@@ -126,7 +146,7 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/health` | Liveness and application version |
-| `POST` | `/api/scrape` | Capture a URL and enqueue text extraction |
+| `POST` | `/api/scrape` | Queue a URL capture (`202 Accepted`) |
 | `GET` | `/api/captures/{capture_id}` | Read current persisted state and sanitized capture evidence |
 | `GET` | `/api/search` | Search captures with pagination |
 | `GET` | `/api/text-content` | Retrieve extracted text by `url` or `content_id` |
@@ -137,8 +157,12 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `DELETE` | `/api/extractors/{id}` | Delete an extractor and its stored results |
 | `POST` | `/api/extractors/{id}/test` | Dry-run an extractor against a stored capture |
 | `GET` | `/api/extractions` | List structured records stored for a capture (`content_id`) |
+| `POST` | `/api/schedules` | Create a recurring URL capture schedule |
+| `GET` | `/api/schedules` | List recurring capture schedules |
+| `GET/PATCH/DELETE` | `/api/schedules/{schedule_id}` | Read, update, or delete a schedule |
+| `GET` | `/api/schedules/{schedule_id}/runs` | Read append-only schedule run history |
 
-Successful capture example:
+Accepted submission example (`202 Accepted`):
 
 ```bash
 curl -X POST http://localhost:5006/api/scrape \
@@ -148,21 +172,16 @@ curl -X POST http://localhost:5006/api/scrape \
 
 ```json
 {
-  "content_id": 7,
   "capture_id": 17,
-  "state": "captured",
+  "state": "queued",
   "url": "https://example.com/",
-  "content": "<!doctype html>...",
   "capture": {
     "capture_id": 17,
-    "state": "captured",
-    "content_id": 7,
-    "outcome": "captured",
+    "state": "queued",
     "requested_url": "https://example.com/",
-    "final_url": "https://example.com/",
-    "title": "Example Domain",
-    "elapsed_seconds": 0.81,
-    "content_sha256": "31cbda82ae6aaca6662eb6555637185cc8c40a4e6ec197f5f1ef73d9d7a20b24"
+    "title": "",
+    "elapsed_seconds": 0.0,
+    "unresolved_resources": []
   }
 }
 ```
@@ -183,35 +202,46 @@ curl -fsS http://localhost:5006/api/captures/17
   "final_url": "https://example.com/",
   "title": "Example Domain",
   "elapsed_seconds": 0.81,
-  "content_sha256": "31cbda82ae6aaca6662eb6555637185cc8c40a4e6ec197f5f1ef73d9d7a20b24"
+  "content_sha256": "31cbda82ae6aaca6662eb6555637185cc8c40a4e6ec197f5f1ef73d9d7a20b24",
+  "unresolved_resources": []
 }
 ```
 
-Rejected challenge example (`HTTP 502`):
+Terminal challenge example returned by the status endpoint:
 
 ```json
 {
-  "detail": {
-    "outcome": "challenge_detected",
-    "requested_url": "https://example.com/",
-    "final_url": "https://example.com/",
-    "title": "Just a moment...",
-    "elapsed_seconds": 1.24,
-    "content_sha256": "31cbda82ae6aaca6662eb6555637185cc8c40a4e6ec197f5f1ef73d9d7a20b24",
-    "error_code": "challenge_detected",
-    "message": "An anti-bot challenge blocked capture."
-  }
+  "capture_id": 18,
+  "state": "challenge",
+  "outcome": "challenge_detected",
+  "requested_url": "https://example.com/",
+  "final_url": "https://example.com/",
+  "title": "Just a moment...",
+  "elapsed_seconds": 1.24,
+  "content_sha256": "31cbda82ae6aaca6662eb6555637185cc8c40a4e6ec197f5f1ef73d9d7a20b24",
+  "unresolved_resources": [],
+  "error_code": "challenge_detected",
+  "message": "An anti-bot challenge blocked capture."
 }
 ```
 
-Timed-out captures use the same error envelope with `outcome` set to `deadline_exceeded`, `error_code` set to `capture_deadline_exceeded`, and status `504`. Runtime OpenAPI is available at `/openapi.json`; the reviewed release snapshot is committed at [`docs/api/openapi.json`](./docs/api/openapi.json).
+Timed-out captures use `state: failed`, `outcome: deadline_exceeded`, and
+`error_code: capture_deadline_exceeded`. Runtime OpenAPI is available at
+`/openapi.json`; the reviewed snapshot is committed at
+[`docs/api/openapi.json`](./docs/api/openapi.json).
 
-RabbitMQ availability is no longer part of the HTTP commit boundary. A successful `201` means the capture, HTML, state transition, and extraction outbox event committed together. If RabbitMQ is down, the outbox worker records a sanitized failed attempt and retries the retained event on a later poll.
+RabbitMQ availability is outside the HTTP commit boundary. `202 Accepted`
+means the queued capture and capture-dispatch event committed together. After
+rendering, accepted HTML, the `captured` transition, and the extraction event
+commit atomically. If RabbitMQ is down, the dispatcher records a sanitized
+failed attempt and retries the retained event on a later poll.
 
 ### Client surfaces
 
 - REST/OpenAPI exposes capture submission plus `GET /api/captures/{capture_id}`, scoped extractor CRUD, dry-run coverage, and stored structured results.
-- The MCP server (`scrapper-mcp`) exposes capture, search, sliced text, and extractor tools to AI agents over the same `capture_and_store` use case the REST API uses — see [MCP server](./docs/mcp.md).
+- The MCP server (`scrapper-mcp`) uses the same queue-first capture transaction
+  as REST and also mirrors schedule CRUD/run history; see
+  [MCP server](./docs/mcp.md).
 - The admin displays exact workflow state, transition history, sanitized errors, transactional requeue, extractor management/dry-run screens, and matching extractor result status with JSON copy/download actions.
 - The CLI reads already stored content and is unaffected by capture submission changes.
 - No language SDK is shipped by this repository; REST and MCP are the two supported client surfaces and are kept in step.
@@ -288,20 +318,21 @@ src/domain/    Capture state machine and extraction domain models
 src/services/  Browser, navigation, extraction, and queue boundaries
 src/mcp_server/ Model Context Protocol server for AI agents
 src/application/ Use cases shared by the REST, admin, and MCP surfaces
-src/workers/   RabbitMQ text-extraction worker
-docs/          Architecture, MCP, network policy, OpenAPI snapshot, and migration guidance
+src/workers/   Capture, scheduler, outbox, and text-extraction workers
+docs/          Architecture, MCP, scheduler, network policy, OpenAPI, and migration guidance
 tests/         Unit and in-process integration tests
 ```
 
 ## Troubleshooting
 
 - Chrome fails in a container: rebuild the `capture` target, confirm 2 GB shared memory and the tmpfs mounts, and verify `docker/chromium-seccomp.json` is applied. Do not switch to `seccomp=unconfined` or add `--no-sandbox`.
-- Capture returns `400`: inspect the typed outcome and do not retry a policy block unchanged.
-- Capture returns `502` with `challenge_detected`: stop the unchanged retry loop and assess an authorized alternative.
-- Capture returns `502` with `capture_service_unavailable`: inspect the private `capture` service health and logs; the public web image intentionally contains no browser.
-- Capture returns another `502`: navigation or browser capture failed; inspect `error_code` before retrying.
-- Capture returns `504`: raise `BROWSER_CAPTURE_TIMEOUT` only after confirming the target is authorized and normally needs more time.
+- Capture remains `queued`: inspect the capture outbox event, `outbox_worker`, RabbitMQ, and `capture_worker` logs.
+- Capture becomes `failed` with `blocked_by_policy`: do not retry the same private/non-public target unchanged.
+- Capture becomes `challenge` with `challenge_detected`: stop the unchanged retry loop and assess an authorized alternative.
+- Capture becomes `failed` with `capture_service_unavailable`: inspect the private `capture` service health and worker logs.
+- Capture becomes `failed` with `deadline_exceeded`: raise `BROWSER_CAPTURE_TIMEOUT` only after confirming the target is authorized and normally needs more time.
 - Extraction remains at `captured`: inspect `outbox_worker` delivery attempts and RabbitMQ health. The committed HTML and event remain in PostgreSQL for retry.
+- Schedules do not fire: confirm exactly one `scheduler_worker` is running and inspect `next_run_at` plus its logs.
 - Extraction remains at `extracting` or ends at `failed`: inspect `scraper_worker`; use the admin requeue action only after resolving the failure.
 - Text lookup returns `404`: the worker may not have processed the capture yet; re-queue it from the admin interface.
 - PostgreSQL connection fails: confirm `DATABASE_TYPE=postgres` and that all `POSTGRES_*` values match the database service.

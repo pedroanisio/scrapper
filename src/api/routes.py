@@ -6,20 +6,16 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import HttpUrl
 
 from src.api.schemas import (
-    CaptureErrorResponse,
     CaptureMetadataResponse,
-    MessageErrorResponse,
+    ScrapeAcceptedResponse,
     ScrapeRequest,
-    ScrapeResponse,
     SearchResponse,
     StoredScrapeResponse,
     TextContentResponse,
 )
-from src.application.capture_use_cases import capture_and_store
 from src.config import settings
 from src.db.database import IDatabase, ScrapRow
 from src.db.factory import DatabaseFactory
-from src.services.capture import CaptureOutcome
 from src.services.capture_client import CaptureGateway, build_capture_gateway
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
 
@@ -56,63 +52,29 @@ def validate_public_url(url: str) -> None:
         raise ScrapeError(str(exc)) from exc
 
 
-# 409 is reserved for duplicate content; upstream refusals (including anti-bot
-# challenges) map to 502 so clients can dispatch on status code alone.
-_CAPTURE_FAILURE_STATUS = {
-    CaptureOutcome.BLOCKED_BY_POLICY: status.HTTP_400_BAD_REQUEST,
-    CaptureOutcome.CHALLENGE_DETECTED: status.HTTP_502_BAD_GATEWAY,
-    CaptureOutcome.DEADLINE_EXCEEDED: status.HTTP_504_GATEWAY_TIMEOUT,
-    CaptureOutcome.NAVIGATION_FAILED: status.HTTP_502_BAD_GATEWAY,
-    CaptureOutcome.CAPTURE_FAILED: status.HTTP_502_BAD_GATEWAY,
-}
-
-
 @router.post(
     "/scrape",
-    response_model=ScrapeResponse,
+    response_model=ScrapeAcceptedResponse,
     response_model_exclude_none=True,
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_202_ACCEPTED,
     tags=["captures"],
-    responses={
-        status.HTTP_400_BAD_REQUEST: {"model": CaptureErrorResponse},
-        status.HTTP_409_CONFLICT: {"model": MessageErrorResponse},
-        status.HTTP_502_BAD_GATEWAY: {"model": CaptureErrorResponse},
-        status.HTTP_504_GATEWAY_TIMEOUT: {"model": CaptureErrorResponse},
-    },
 )
 async def scrape(
     request: ScrapeRequest,
     database: DatabaseDependency,
-    capture_gateway: CaptureGatewayDependency,
-) -> ScrapeResponse:
-    """Capture a URL and atomically persist its HTML plus extraction event."""
-    result = await run_in_threadpool(
-        capture_and_store,
-        str(request.url),
-        database=database,
-        gateway=capture_gateway,
-    )
-    if result.observation.outcome is not CaptureOutcome.CAPTURED:
-        detail = CaptureMetadataResponse.from_record(result.capture).model_dump(
-            mode="json", exclude_none=True
-        )
-        raise HTTPException(
-            status_code=_CAPTURE_FAILURE_STATUS[result.observation.outcome],
-            detail=detail,
-        )
-    if result.duplicate:
-        raise HTTPException(status_code=409, detail="Content already exists")
-    assert result.observation.content is not None
-    assert result.content_id is not None
+) -> ScrapeAcceptedResponse:
+    """Queue a capture and return immediately.
 
-    return ScrapeResponse(
-        content_id=result.content_id,
-        capture_id=result.capture.id,
-        state=result.capture.state,
+    Rendering takes seconds to minutes, so it runs in the capture worker rather
+    than on this request. The capture row and its dispatch event commit
+    together; poll ``GET /captures/{capture_id}`` for the terminal outcome.
+    """
+    capture, _event_id = await run_in_threadpool(database.enqueue_capture, str(request.url))
+    return ScrapeAcceptedResponse(
+        capture_id=capture.id,
+        state=capture.state,
         url=request.url,
-        content=result.observation.content,
-        capture=CaptureMetadataResponse.from_record(result.capture),
-        unresolved_resources=list(result.observation.unresolved_resources),
+        capture=CaptureMetadataResponse.from_record(capture),
     )
 
 

@@ -100,10 +100,22 @@ def test_chromium_seccomp_profile_preserves_default_deny_and_opens_only_namespac
     assert set(chromium_rule["names"]) == {"chroot", "clone", "clone3", "unshare"}
 
 
-def test_web_routes_capture_to_isolated_service_and_outbox_has_worker() -> None:
+def test_async_capture_and_scheduler_workers_are_wired() -> None:
     compose = (ROOT / "docker-compose.yml").read_text()
+    web = compose.split("  web:\n", 1)[1].split("\n  capture_worker:\n", 1)[0]
+    capture_worker = compose.split("  capture_worker:\n", 1)[1].split("\n  scheduler_worker:\n", 1)[
+        0
+    ]
+    scheduler_worker = compose.split("  scheduler_worker:\n", 1)[1].split(
+        "\n  scraper_worker:\n", 1
+    )[0]
 
-    assert "CAPTURE_SERVICE_URL: http://capture:5010" in compose
+    assert "CAPTURE_SERVICE_URL" not in web
+    assert "capture:" not in web
+    assert "src.workers.capture_worker" in capture_worker
+    assert "CAPTURE_SERVICE_URL: http://capture:5010" in capture_worker
+    assert "src.workers.scheduler_worker" in scheduler_worker
+    assert "CAPTURE_SERVICE_URL: http://capture:5010" in scheduler_worker
     assert "outbox_worker:" in compose
     assert "src.workers.outbox_worker" in compose
 
@@ -136,9 +148,24 @@ def test_readme_documents_lab_posture_outcomes_and_client_surfaces() -> None:
         assert f"`{outcome}`" in readme
     assert "[CHANGELOG.md](./CHANGELOG.md)" in readme
     assert "[2.2.0 migration guide](./docs/migrations/2.2.0-durable-capture.md)" in readme
-    assert "No SDK or MCP server is shipped" in readme
+    # An MCP server IS shipped; the README must name it and the surfaces it
+    # keeps in step, and must not resurrect the old "no MCP" claim.
+    assert "No SDK or MCP server is shipped" not in readme
+    assert "No language SDK is shipped" in readme
+    assert "[MCP server](./docs/mcp.md)" in readme
+    assert "scrapper-mcp" in readme
     assert "GET /api/captures/{capture_id}" in readme
     assert "transactional outbox" in readme
+    assert "`202 Accepted`" in readme
+    assert "Capture worker (`src.workers.capture_worker`)" in readme
+    assert "Scheduler worker (`src.workers.scheduler_worker`)" in readme
+    assert "[Scheduler](./docs/scheduler.md)" in readme
+    assert "A successful `201`" not in readme
+    submission_example = readme.split("Accepted submission example", 1)[1].split(
+        "Poll persisted workflow state", 1
+    )[0]
+    assert '"state": "captured"' not in submission_example
+    assert '"state": "queued"' in submission_example
 
 
 def test_generated_config_examples_cover_p1_runtime_controls() -> None:
@@ -157,7 +184,14 @@ def test_saved_openapi_exposes_capture_status_and_2_2_0_contract() -> None:
     assert document["info"]["version"] == EXPECTED_VERSION
     assert "/api/captures/{capture_id}" in document["paths"]
     schema = document["components"]["schemas"]["CaptureMetadataResponse"]
-    assert {"capture_id", "state", "requested_url", "elapsed_seconds"} <= set(schema["required"])
+    assert {
+        "capture_id",
+        "state",
+        "requested_url",
+        "elapsed_seconds",
+        "unresolved_resources",
+    } <= set(schema["required"])
+    assert "/api/schedules" in document["paths"]
 
 
 def test_docs_gate_covers_config_and_saved_openapi() -> None:
@@ -183,7 +217,8 @@ def test_release_records_have_disclaimer_metadata_and_migration_contract() -> No
         "outbox_events",
         "GET /api/captures/{capture_id}",
         "CAPTURE_SERVICE_URL",
-        "No SDK or MCP server is shipped",
+        "No language SDK is shipped",
+        "MCP",
     ):
         assert term in migration
     assert "queued → navigating → captured" in architecture

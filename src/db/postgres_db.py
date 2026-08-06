@@ -6,11 +6,13 @@ import psycopg
 from psycopg import Connection
 
 from src.domain.capture_job import (
+    CAPTURE_QUEUE_TOPIC,
     CaptureRecord,
     CaptureState,
     CaptureTransition,
     OutboxEvent,
     StoredCapture,
+    capture_job_payload,
     validate_transition,
 )
 from src.services.capture import CaptureObservation, CaptureOutcome
@@ -116,9 +118,17 @@ class PostgresDB(IDatabase, BaseDB):
                         message TEXT,
                         scrap_id INTEGER UNIQUE REFERENCES scraps(id) ON DELETE SET NULL,
                         created_at TIMESTAMPTZ NOT NULL,
-                        updated_at TIMESTAMPTZ NOT NULL
+                        updated_at TIMESTAMPTZ NOT NULL,
+                        unresolved_resources JSONB NOT NULL DEFAULT '[]'::jsonb
                     )
                     """
+            )
+            cursor.execute(
+                """
+                    ALTER TABLE capture_jobs
+                    ADD COLUMN IF NOT EXISTS unresolved_resources
+                    JSONB NOT NULL DEFAULT '[]'::jsonb
+                """
             )
             cursor.execute(
                 """
@@ -219,6 +229,7 @@ class PostgresDB(IDatabase, BaseDB):
             scrap_id=int(row[10]) if row[10] is not None else None,
             created_at=row[11],
             updated_at=row[12],
+            unresolved_resources=tuple(row[13]) if len(row) > 13 and row[13] else (),
         )
 
     def create_capture(self, requested_url: str) -> CaptureRecord:
@@ -246,6 +257,59 @@ class PostgresDB(IDatabase, BaseDB):
         capture = self.get_capture(capture_id)
         assert capture is not None
         return capture
+
+    def enqueue_capture(self, requested_url: str) -> tuple[CaptureRecord, int]:
+        """Create a queued capture and its dispatch event in one transaction.
+
+        The capture row and the outbox event commit together so a job is never
+        visible as QUEUED without a matching event to drive it (and vice versa).
+        """
+        now = datetime.now(UTC)
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                    INSERT INTO capture_jobs (requested_url, state, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                (requested_url, CaptureState.QUEUED, now, now),
+            )
+            row = cursor.fetchone()
+            assert row is not None
+            capture_id = int(row[0])
+            cursor.execute(
+                """
+                    INSERT INTO capture_transitions
+                        (capture_id, from_state, to_state, occurred_at)
+                    VALUES (%s, NULL, %s, %s)
+                    """,
+                (capture_id, CaptureState.QUEUED, now),
+            )
+            cursor.execute(
+                """
+                    INSERT INTO outbox_events (topic, payload, created_at)
+                    VALUES (%s, '', %s)
+                    RETURNING id
+                    """,
+                (CAPTURE_QUEUE_TOPIC, now),
+            )
+            outbox_row = cursor.fetchone()
+            assert outbox_row is not None
+            outbox_event_id = int(outbox_row[0])
+            cursor.execute(
+                "UPDATE outbox_events SET payload = %s WHERE id = %s",
+                (
+                    capture_job_payload(
+                        event_id=outbox_event_id,
+                        capture_id=capture_id,
+                        requested_url=requested_url,
+                    ),
+                    outbox_event_id,
+                ),
+            )
+        capture = self.get_capture(capture_id)
+        assert capture is not None
+        return capture, outbox_event_id
 
     def get_capture(self, capture_id: int) -> CaptureRecord | None:
         row = self._fetchone("SELECT * FROM capture_jobs WHERE id = %s", (capture_id,))
@@ -286,6 +350,7 @@ class PostgresDB(IDatabase, BaseDB):
         title: str | None = None,
         elapsed_seconds: float | None = None,
         content_sha256: str | None = None,
+        unresolved_resources: tuple[str, ...] | None = None,
         error_code: str | None = None,
         message: str | None = None,
     ) -> CaptureRecord:
@@ -302,6 +367,7 @@ class PostgresDB(IDatabase, BaseDB):
                         final_url = COALESCE(%s, final_url), title = COALESCE(%s, title),
                         elapsed_seconds = COALESCE(%s, elapsed_seconds),
                         content_sha256 = COALESCE(%s, content_sha256),
+                        unresolved_resources = COALESCE(%s::jsonb, unresolved_resources),
                         error_code = %s, message = %s, updated_at = %s
                     WHERE id = %s
                     """,
@@ -312,6 +378,7 @@ class PostgresDB(IDatabase, BaseDB):
                     title,
                     elapsed_seconds,
                     content_sha256,
+                    json.dumps(unresolved_resources) if unresolved_resources is not None else None,
                     error_code,
                     message,
                     now,
@@ -363,7 +430,8 @@ class PostgresDB(IDatabase, BaseDB):
                 """
                     UPDATE capture_jobs
                     SET final_url = %s, state = %s, outcome = %s, title = %s,
-                        elapsed_seconds = %s, content_sha256 = %s, error_code = NULL,
+                        elapsed_seconds = %s, content_sha256 = %s,
+                        unresolved_resources = %s::jsonb, error_code = NULL,
                         message = NULL, scrap_id = %s, updated_at = %s
                     WHERE id = %s
                     """,
@@ -374,6 +442,7 @@ class PostgresDB(IDatabase, BaseDB):
                     observation.title,
                     observation.elapsed_seconds,
                     observation.content_sha256,
+                    json.dumps(observation.unresolved_resources),
                     content_id,
                     now,
                     capture_id,
