@@ -59,6 +59,37 @@ class PostgresDB(IDatabase, BaseDB):
                     )
                     """
             )
+            cursor.execute(
+                """
+                    CREATE TABLE IF NOT EXISTS extractors (
+                        id SERIAL PRIMARY KEY,
+                        name TEXT NOT NULL UNIQUE,
+                        scope_kind TEXT NOT NULL,
+                        scope_value TEXT NOT NULL,
+                        rule_source TEXT NOT NULL,
+                        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+            )
+            cursor.execute(
+                """
+                    CREATE TABLE IF NOT EXISTS extraction_results (
+                        id SERIAL PRIMARY KEY,
+                        scrap_id INTEGER NOT NULL
+                            REFERENCES scraps(id) ON DELETE CASCADE,
+                        extractor_id INTEGER NOT NULL
+                            REFERENCES extractors(id) ON DELETE CASCADE,
+                        rule_hash TEXT NOT NULL,
+                        records JSONB,
+                        errors JSONB NOT NULL,
+                        dropped INTEGER NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        UNIQUE(scrap_id, extractor_id)
+                    )
+                """
+            )
 
     def store_scrap(self, url: str, content: str) -> int | None:
         with self.connection.transaction(), self.connection.cursor() as cursor:

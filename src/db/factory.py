@@ -1,14 +1,38 @@
 from typing import Any
 
 from src.config import Settings
+from src.domain.extraction.ports import ExtractionResultRepository, ExtractorRepository
 
 from .database import IDatabase
+from .extractor_repositories import (
+    PostgresExtractionResultRepository,
+    PostgresExtractorRepository,
+    SqliteExtractionResultRepository,
+    SqliteExtractorRepository,
+)
 from .postgres_db import PostgresDB
 from .sqlite_db import SQLiteDB
 
 
 class DatabaseFactory:
     """Create configured database adapters."""
+
+    @staticmethod
+    def extractor_repositories(
+        database: IDatabase,
+    ) -> tuple[ExtractorRepository, ExtractionResultRepository]:
+        """Build extraction repositories sharing the adapter's connection and lifecycle."""
+        if isinstance(database, SQLiteDB):
+            return (
+                SqliteExtractorRepository(database.connection),
+                SqliteExtractionResultRepository(database.connection),
+            )
+        if isinstance(database, PostgresDB):
+            return (
+                PostgresExtractorRepository(database.connection),
+                PostgresExtractionResultRepository(database.connection),
+            )
+        raise ValueError(f"No extractor repositories for adapter {type(database).__name__}")
 
     @staticmethod
     def from_settings(settings: Settings) -> IDatabase:
