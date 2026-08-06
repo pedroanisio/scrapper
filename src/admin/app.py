@@ -32,15 +32,44 @@ from src.application.extraction import (
 from src.config import configure_logging, settings
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
+from src.db.schedule_repositories import (
+    DuplicateSchedule,
+    PostgresScheduleRepository,
+    SqliteScheduleRepository,
+    build_schedule_repository,
+    ensure_schedule_schema,
+)
 from src.domain.extraction.model import (
     DuplicateExtractorName,
     InvalidHxlRule,
     InvalidUrlScope,
 )
+from src.domain.schedule import InvalidCronExpression, RefetchSchedule
 
 logger = logging.getLogger(__name__)
 
 EXTRACTOR_FORM_FIELDS = ("name", "scope_kind", "scope_value", "rule_source")
+
+
+SCHEDULE_RUN_HISTORY_LIMIT = 25
+
+# Cadences offered as one-click presets in the schedule form. The field stays a
+# free-text cron input; these only save typing for the common cases.
+CRON_PRESETS: tuple[tuple[str, str], ...] = (
+    ("Every 15 minutes", "*/15 * * * *"),
+    ("Every hour", "0 * * * *"),
+    ("Every 2 hours", "0 */2 * * *"),
+    ("Every 6 hours", "0 */6 * * *"),
+    ("Daily at 03:00", "0 3 * * *"),
+    ("Weekdays, business hours", "0 9-17 * * 1-5"),
+)
+
+
+def get_schedule_repository() -> SqliteScheduleRepository | PostgresScheduleRepository:
+    """Build a schedule repository over the request-scoped connection."""
+    database = get_db()
+    ensure_schedule_schema(database)
+    return build_schedule_repository(database)
 
 
 def get_extraction_service() -> ExtractionService:
@@ -427,6 +456,88 @@ def create_app() -> Flask:
                 flash(f"[{status}] {detail}", "success" if status < 300 else "error")
             return redirect(url_for("scrape_new"))
         return render_template("scrape_new.html")
+
+    # -- refetch schedules --------------------------------------------------
+
+    @app.get("/schedules")
+    def schedules_list() -> str:
+        repository = get_schedule_repository()
+        return render_template("schedules.html", schedules=repository.list_all())
+
+    @app.route("/schedules/new", methods=["GET", "POST"])
+    def schedule_new() -> str | Response:
+        if request.method == "POST":
+            url = request.form.get("url", "").strip()
+            cron = request.form.get("cron", "").strip()
+            try:
+                schedule = RefetchSchedule.create(url=url, cron=cron, now=datetime.now(UTC))
+            except (InvalidCronExpression, ValueError) as exc:
+                # Re-render with the submitted values so nothing is retyped.
+                return render_template(
+                    "schedule_form.html",
+                    presets=CRON_PRESETS,
+                    error=str(exc),
+                    values={"url": url, "cron": cron},
+                )
+            try:
+                get_schedule_repository().add(schedule)
+            except DuplicateSchedule as exc:
+                flash(str(exc), "error")
+                return redirect(url_for("schedule_new"))
+            flash(f"Scheduled {schedule.url} — next run {schedule.next_run_at}.", "success")
+            return redirect(url_for("schedules_list"))
+        return render_template("schedule_form.html", presets=CRON_PRESETS, values={})
+
+    @app.route("/schedules/<int:schedule_id>/edit", methods=["GET", "POST"])
+    def schedule_edit(schedule_id: int) -> str | Response:
+        repository = get_schedule_repository()
+        schedule = repository.get(schedule_id)
+        if schedule is None:
+            abort(404)
+
+        error: str | None = None
+        if request.method == "POST":
+            cron = request.form.get("cron", "").strip()
+            try:
+                updated = schedule.with_cron(cron, now=datetime.now(UTC))
+            except (InvalidCronExpression, ValueError) as exc:
+                error = str(exc)
+            else:
+                repository.save(updated)
+                flash(f"Cadence updated to “{cron}”.", "success")
+                return redirect(url_for("schedules_list"))
+
+        return render_template(
+            "schedule_form.html",
+            presets=CRON_PRESETS,
+            schedule=schedule,
+            error=error,
+            values={"url": schedule.url, "cron": str(schedule.cron)},
+            runs=repository.list_runs(schedule_id, SCHEDULE_RUN_HISTORY_LIMIT),
+        )
+
+    @app.post("/schedules/<int:schedule_id>/toggle")
+    def schedule_toggle(schedule_id: int) -> Response:
+        repository = get_schedule_repository()
+        schedule = repository.get(schedule_id)
+        if schedule is None:
+            abort(404)
+        # Resuming re-arms from now, so a long pause never fires a backlog.
+        updated = schedule.disable() if schedule.enabled else schedule.enable(now=datetime.now(UTC))
+        repository.save(updated)
+        flash(
+            f"Schedule #{schedule_id} {'paused' if schedule.enabled else 'resumed'}.",
+            "success",
+        )
+        return redirect(url_for("schedules_list"))
+
+    @app.post("/schedules/<int:schedule_id>/delete")
+    def schedule_delete(schedule_id: int) -> Response:
+        repository = get_schedule_repository()
+        if not repository.delete(schedule_id):
+            abort(404)
+        flash(f"Schedule #{schedule_id} and its run history were deleted.", "success")
+        return redirect(url_for("schedules_list"))
 
     return app
 

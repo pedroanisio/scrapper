@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Schedules · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Recurring capture</p>
+<h1>Refetch schedules</h1>
+<p class="muted" style="font-size: 0.85rem;">
+  Each URL is recaptured on its own cron cadence. Every fetch creates an
+  independent capture record; when the HTML comes back unchanged the record
+  shares the already-stored body instead of duplicating it. All times UTC.
+</p>
+
+<div class="toolbar" style="margin: 1rem 0;">
+  <a class="primary" href="{{ url_for('schedule_new') }}" style="text-decoration: none; padding: 0.4rem 0.9rem;">New schedule</a>
+</div>
+
+{% if schedules %}
+<table>
+  <thead>
+    <tr><th>URL</th><th>Cadence</th><th>State</th><th>Next run</th><th>Last run</th><th>Actions</th></tr>
+  </thead>
+  <tbody>
+    {% for s in schedules %}
+    <tr>
+      <td><a href="{{ url_for('schedule_edit', schedule_id=s.id) }}">{{ s.url }}</a></td>
+      <td style="font-family: var(--mono); font-size: 0.8rem;">{{ s.cron }}</td>
+      <td>{{ "enabled" if s.enabled else "paused" }}</td>
+      <td class="muted" style="font-family: var(--mono); font-size: 0.78rem;">
+        {{ s.next_run_at.strftime('%Y-%m-%d %H:%M') ~ 'Z' if s.next_run_at else '—' }}
+      </td>
+      <td class="muted">{{ s.last_run_at | timeago if s.last_run_at else 'never' }}</td>
+      <td>
+        <a href="{{ url_for('schedule_edit', schedule_id=s.id) }}">history</a>
+        <form method="post" action="{{ url_for('schedule_toggle', schedule_id=s.id) }}" style="display: inline;">
+          <button type="submit">{{ "pause" if s.enabled else "resume" }}</button>
+        </form>
+        <form method="post" action="{{ url_for('schedule_delete', schedule_id=s.id) }}" style="display: inline;"
+              onsubmit="return confirm('Delete the schedule for {{ s.url }} and its run history? Captured pages are kept.');">
+          <button type="submit">delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">
+  No refetch schedules yet — create one to recapture a URL on a cron cadence.
+</p>
+{% endif %}
+
+<p class="muted" style="font-size: 0.78rem; margin-top: 1.5rem;">
+  Schedules fire only while the <code>scheduler_worker</code> process is running.
+</p>
+{% endblock %}

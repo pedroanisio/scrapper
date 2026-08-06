@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit schedule" if schedule else "New schedule" }} · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Recurring capture</p>
+<h1>{{ "Edit schedule" if schedule else "New schedule" }}</h1>
+
+{% if error %}
+<p class="flash error" style="margin: 1rem 0;">{{ error }}</p>
+{% endif %}
+
+<form method="post" style="margin-top: 1rem; max-width: 40rem;">
+  <label for="url" style="display: block; font-size: 0.8rem;">URL</label>
+  {% if schedule %}
+    {# The (url, cron) pair is the identity of a schedule; changing the URL
+       would silently orphan the run history, so edit retargets cadence only. #}
+    <input type="text" value="{{ values.url }}" disabled
+           style="width: 100%; font-family: var(--mono); font-size: 0.82rem;">
+    <p class="muted" style="font-size: 0.72rem;">
+      To watch a different URL, create a new schedule — the run history belongs to this one.
+    </p>
+  {% else %}
+    <input id="url" name="url" type="text" required placeholder="https://www.estadao.com.br"
+           value="{{ values.url or '' }}"
+           style="width: 100%; font-family: var(--mono); font-size: 0.82rem;">
+  {% endif %}
+
+  <label for="cron" style="display: block; font-size: 0.8rem; margin-top: 1rem;">Cadence (cron, UTC)</label>
+  <input id="cron" name="cron" type="text" required placeholder="0 */2 * * *"
+         value="{{ values.cron or '' }}"
+         style="width: 100%; font-family: var(--mono); font-size: 0.82rem;">
+  <p class="muted" style="font-size: 0.72rem;">
+    Standard 5 fields: <code>minute hour day-of-month month day-of-week</code>.
+    Supports <code>*</code>, lists, ranges and steps.
+  </p>
+
+  <div style="margin-top: 0.5rem;">
+    {% for label, expression in presets %}
+    <button type="button" onclick="document.getElementById('cron').value='{{ expression }}'"
+            style="font-size: 0.72rem; margin: 0.15rem 0.15rem 0 0;">{{ label }}</button>
+    {% endfor %}
+  </div>
+
+  <div class="toolbar" style="margin-top: 1.25rem;">
+    <button class="primary" type="submit">{{ "Save cadence" if schedule else "Create schedule" }}</button>
+    <a href="{{ url_for('schedules_list') }}" style="margin-left: 0.75rem; font-size: 0.8rem;">Cancel</a>
+  </div>
+</form>
+
+{% if schedule %}
+<h2 style="margin-top: 2rem; font-size: 1rem;">Run history</h2>
+<p class="muted" style="font-size: 0.78rem;">
+  Next run
+  <strong>{{ schedule.next_run_at.strftime('%Y-%m-%d %H:%M') ~ 'Z' if schedule.next_run_at else '— paused' }}</strong>.
+  An <code>unchanged</code> run is a real capture record whose HTML matched a
+  previously stored body.
+</p>
+
+{% if runs %}
+<table>
+  <thead>
+    <tr><th>Started</th><th>Outcome</th><th>Content</th><th>Capture</th><th>Detail</th></tr>
+  </thead>
+  <tbody>
+    {% for run in runs %}
+    <tr>
+      <td class="muted" style="font-family: var(--mono); font-size: 0.78rem;">
+        {{ run.started_at.strftime('%Y-%m-%d %H:%M') ~ 'Z' }}
+      </td>
+      <td>
+        {{ run.outcome }}{% if run.unchanged %} <span class="muted">(unchanged)</span>{% endif %}
+      </td>
+      <td>
+        {% if run.content_id %}<a href="{{ url_for('scrap_detail', scrap_id=run.content_id) }}">#{{ run.content_id }}</a>
+        {% else %}<span class="muted">—</span>{% endif %}
+      </td>
+      <td class="muted">{{ run.capture_id if run.capture_id else '—' }}</td>
+      <td class="muted" style="font-size: 0.78rem;">
+        {{ run.error_code if run.error_code else '' }}{% if run.message %} · {{ run.message }}{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No runs recorded yet.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
