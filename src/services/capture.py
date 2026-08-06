@@ -8,7 +8,7 @@ import os
 import signal
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from multiprocessing.connection import Connection
 from typing import Any, Protocol, cast
@@ -60,6 +60,7 @@ class CaptureObservation:
     message: str | None = None
     engine: str | None = None
     attempts: tuple[Any, ...] = ()
+    unresolved_resources: tuple[str, ...] = ()
 
 
 _CHALLENGE_TITLE_MARKERS = (
@@ -132,6 +133,14 @@ def _failure(
     )
 
 
+def _blocked_message(browser: Any) -> str:
+    """Name the destination that was blocked and why, for operators."""
+    reason = getattr(browser, "blocked_reason", None)
+    target = getattr(browser, "blocked_url", None)
+    detail = f" ({reason})" if reason else ""
+    return f"Navigation attempted a non-public destination: {target}{detail}."
+
+
 def capture_page(
     url: str,
     config: CaptureConfig,
@@ -186,7 +195,7 @@ def capture_page(
                     clock=clock,
                     final_url=browser.blocked_url,
                     error_code="unsafe_redirect",
-                    message="Navigation attempted a non-public destination.",
+                    message=_blocked_message(browser),
                 )
             if not navigated:
                 return _failure(
@@ -237,9 +246,14 @@ def capture_page(
                 clock=clock,
                 final_url=browser.blocked_url,
                 error_code="unsafe_redirect",
-                message="Navigation attempted a non-public destination.",
+                message=_blocked_message(browser),
             )
         assert accepted_observation is not None
+        unresolved = tuple(getattr(browser, "unresolved_urls", ()) or ())
+        if unresolved:
+            accepted_observation = replace(
+                accepted_observation, unresolved_resources=unresolved
+            )
         return accepted_observation
     except Exception as exc:
         return _failure(

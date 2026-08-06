@@ -74,10 +74,14 @@ def _browser_factory(
     *,
     blocked_url: str | None = None,
     blocked_on_exit: str | None = None,
+    blocked_reason: str | None = None,
+    unresolved_urls: tuple[str, ...] = (),
 ) -> Callable[..., object]:
     class FakeBrowser:
         def __init__(self, **_kwargs: object) -> None:
             self.blocked_url = blocked_url
+            self.blocked_reason = blocked_reason
+            self.unresolved_urls = unresolved_urls
 
         def __enter__(self) -> MagicMock:
             return driver
@@ -526,3 +530,42 @@ def test_capture_with_deadline_terminates_child_that_sends_before_exiting(
 
     assert result is observation
     terminate.assert_called_once_with(process)
+
+
+def test_blocked_capture_message_names_the_host_and_reason() -> None:
+    """Operators must see WHICH request was blocked and why, not a bare verdict."""
+    driver = MagicMock()
+    blocked = "http://169.254.169.254/latest/meta-data"
+    observation = capture_page(
+        "https://example.com/",
+        CaptureConfig(),
+        browser_factory=_browser_factory(
+            driver,
+            blocked_url=blocked,
+            blocked_reason="hostname must resolve only to public addresses",
+        ),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.BLOCKED_BY_POLICY
+    assert observation.error_code == "unsafe_redirect"
+    assert "169.254.169.254" in observation.message
+    assert "public addresses" in observation.message
+
+
+def test_unresolved_subresources_are_reported_without_failing_the_capture() -> None:
+    driver = MagicMock()
+    driver.current_url = "https://example.com/"
+    driver.page_source = "<main>Article body</main>"
+    driver.title = "Article"
+    dead = ("https://globo-ab.globo.com/v2/selected-alternatives",)
+
+    observation = capture_page(
+        "https://example.com/",
+        CaptureConfig(),
+        browser_factory=_browser_factory(driver, unresolved_urls=dead),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURED
+    assert observation.unresolved_resources == dead

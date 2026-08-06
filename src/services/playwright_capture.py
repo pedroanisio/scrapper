@@ -1,0 +1,273 @@
+"""Playwright rendering engine for bounded capture.
+
+This is the second track of the dual-track capture path. It enforces the same
+network-policy gates as the Selenium engine and reuses
+``classify_rendered_page`` so challenge detection and body-discarding cannot
+diverge between engines: a fallback that classified pages differently would let
+a challenge body reach persistence simply by failing over.
+
+Playwright is an optional runtime dependency. The import is deferred into the
+factory so a deployment without the browser installed skips this engine (the
+orchestrator records ``engine_unavailable``) instead of failing at import time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Protocol, cast
+
+from src.services.capture import (
+    CaptureConfig,
+    CaptureObservation,
+    CaptureOutcome,
+    _failure,
+    classify_rendered_page,
+)
+from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
+from src.services.user_agent import UserAgentProvider
+
+logger = logging.getLogger(__name__)
+
+#: Route pattern covering every request the page issues, so policy validation
+#: sees subresources and redirects rather than only the top-level document.
+_ROUTE_PATTERN = "**/*"
+
+
+class PlaywrightDriver(Protocol):
+    """Typed subset of a *started* sync Playwright driver.
+
+    ``sync_playwright().start()`` returns this object, which is not a context
+    manager — only the unstarted manager is. It must be released with ``stop()``.
+    """
+
+    chromium: Any
+
+    def stop(self) -> None: ...
+
+
+type PlaywrightFactory = Callable[[], PlaywrightDriver]
+
+
+def _default_playwright_factory() -> PlaywrightDriver:
+    """Start sync Playwright, importing it only when this engine actually runs.
+
+    The import is local and untyped on purpose: Playwright is an optional extra,
+    so neither the module nor its stubs are guaranteed to be installed in the
+    public image. A missing runtime surfaces as ``engine_unavailable`` in the
+    fallback orchestrator rather than an import error at startup.
+    """
+    from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+
+    return cast(PlaywrightDriver, sync_playwright().start())
+
+
+def capture_page_playwright(
+    url: str,
+    config: CaptureConfig,
+    *,
+    playwright_factory: PlaywrightFactory = _default_playwright_factory,
+    policy: PublicNetworkPolicy | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleeper: Callable[[float], None] = time.sleep,
+    user_agent_factory: Callable[[], str] | None = None,
+) -> CaptureObservation:
+    """Capture one URL with Playwright and return the same typed evidence as Selenium.
+
+    Playwright's synchronous API refuses to start when the calling thread already
+    has a running event loop, so when one is detected the whole capture is
+    delegated to a worker thread that has none. Without this the engine would
+    fail wherever it is invoked from inside a coroutine.
+    """
+    if _has_running_loop():
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            return executor.submit(
+                _capture_page_playwright_sync,
+                url,
+                config,
+                playwright_factory=playwright_factory,
+                policy=policy,
+                clock=clock,
+                sleeper=sleeper,
+                user_agent_factory=user_agent_factory,
+            ).result()
+    return _capture_page_playwright_sync(
+        url,
+        config,
+        playwright_factory=playwright_factory,
+        policy=policy,
+        clock=clock,
+        sleeper=sleeper,
+        user_agent_factory=user_agent_factory,
+    )
+
+
+def _has_running_loop() -> bool:
+    """Report whether this thread is executing inside a running event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _capture_page_playwright_sync(
+    url: str,
+    config: CaptureConfig,
+    *,
+    playwright_factory: PlaywrightFactory = _default_playwright_factory,
+    policy: PublicNetworkPolicy | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleeper: Callable[[float], None] = time.sleep,
+    user_agent_factory: Callable[[], str] | None = None,
+) -> CaptureObservation:
+    """Run the capture on a thread guaranteed to have no running event loop."""
+    started = clock()
+    network_policy = policy or PublicNetworkPolicy()
+    build_user_agent = user_agent_factory or UserAgentProvider().build
+
+    try:
+        network_policy.validate(url)
+    except UnsafeDestination as exc:
+        return _failure(
+            CaptureOutcome.BLOCKED_BY_POLICY,
+            url,
+            started=started,
+            clock=clock,
+            final_url=exc.url,
+            error_code="unsafe_destination",
+            message="Requested URL is not a permitted public HTTP(S) destination.",
+        )
+
+    blocked_url: str | None = None
+
+    def route_request(route: Any) -> None:
+        """Abort any request whose destination the policy refuses."""
+        nonlocal blocked_url
+        request_url = str(route.request.url)
+        try:
+            network_policy.validate(request_url)
+        except UnsafeDestination as exc:
+            if blocked_url is None:
+                blocked_url = exc.url
+            route.abort("blockedbyclient")
+        else:
+            route.continue_()
+
+    try:
+        driver = playwright_factory()
+        try:
+            browser = driver.chromium.launch(headless=config.headless)
+            try:
+                context = browser.new_context(
+                    user_agent=build_user_agent(),
+                    viewport={"width": 1920, "height": 1080},
+                )
+                try:
+                    page = context.new_page()
+                    page.set_default_timeout(config.page_load_timeout * 1000)
+                    page.route(_ROUTE_PATTERN, route_request)
+
+                    navigated = _navigate(
+                        page,
+                        url,
+                        config=config,
+                        sleeper=sleeper,
+                        blocked=lambda: blocked_url,
+                    )
+
+                    if blocked_url is not None:
+                        return _failure(
+                            CaptureOutcome.BLOCKED_BY_POLICY,
+                            url,
+                            started=started,
+                            clock=clock,
+                            final_url=blocked_url,
+                            error_code="unsafe_redirect",
+                            message="Navigation attempted a non-public destination.",
+                        )
+                    if not navigated:
+                        return _failure(
+                            CaptureOutcome.NAVIGATION_FAILED,
+                            url,
+                            started=started,
+                            clock=clock,
+                            error_code="navigation_failed",
+                            message="Page navigation did not reach a rendered document.",
+                        )
+
+                    final_url = str(page.url or url)
+                    try:
+                        network_policy.validate(final_url)
+                    except UnsafeDestination as exc:
+                        return _failure(
+                            CaptureOutcome.BLOCKED_BY_POLICY,
+                            url,
+                            started=started,
+                            clock=clock,
+                            final_url=exc.url,
+                            error_code="unsafe_redirect",
+                            message="Navigation ended at a non-public destination.",
+                        )
+
+                    content = str(page.content() or "")
+                    if not content:
+                        return _failure(
+                            CaptureOutcome.NAVIGATION_FAILED,
+                            url,
+                            started=started,
+                            clock=clock,
+                            final_url=final_url,
+                            error_code="empty_rendered_page",
+                            message="The rendered page was empty.",
+                        )
+
+                    return classify_rendered_page(
+                        requested_url=url,
+                        final_url=final_url,
+                        title=str(page.title() or ""),
+                        content=content,
+                        elapsed_seconds=max(0.0, clock() - started),
+                    )
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+        finally:
+            driver.stop()
+    except Exception as exc:
+        logger.warning("Playwright capture failed for %s", url, exc_info=True)
+        return _failure(
+            CaptureOutcome.CAPTURE_FAILED,
+            url,
+            started=started,
+            clock=clock,
+            error_code="capture_failed",
+            message=f"Capture process failed: {type(exc).__name__}.",
+        )
+
+
+def _navigate(
+    page: Any,
+    url: str,
+    *,
+    config: CaptureConfig,
+    sleeper: Callable[[float], None],
+    blocked: Callable[[], str | None],
+) -> bool:
+    """Load the page with bounded retries, stopping early on a policy block."""
+    for attempt in range(config.navigation_retries):
+        try:
+            page.goto(url, wait_until="domcontentloaded")
+        except Exception:
+            logger.warning("Playwright navigation attempt failed for %s", url, exc_info=True)
+        else:
+            return blocked() is None
+        if blocked() is not None:
+            return False
+        if attempt + 1 < config.navigation_retries:
+            sleeper(config.retry_delay)
+    return False
