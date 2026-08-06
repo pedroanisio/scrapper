@@ -138,9 +138,7 @@ class TestExtractorDefinition:
         assert any("required value missing" in e for e in outcome.errors)
 
     def test_execute_reports_dropped_documents(self) -> None:
-        rule = HxlRule(
-            'extract "x" { field t = $("h1") | text keep t matches "^Never" }'
-        )
+        rule = HxlRule('extract "x" { field t = $("h1") | text keep t matches "^Never" }')
         outcome = self.make(rule=rule).execute("<html><h1>Title</h1></html>")
         assert outcome.records is None
         assert outcome.dropped == 1

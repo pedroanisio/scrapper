@@ -1,6 +1,8 @@
 from unittest.mock import MagicMock, patch
 
 from src.db.postgres_db import PostgresDB
+from src.domain.capture_job import CaptureState
+from src.services.capture import CaptureObservation, CaptureOutcome
 
 
 def make_database() -> tuple[PostgresDB, MagicMock, MagicMock]:
@@ -33,7 +35,11 @@ def test_postgres_connects_and_creates_schema() -> None:
         port=5433,
         autocommit=True,
     )
-    assert cursor.execute.call_count == 2
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("CREATE TABLE IF NOT EXISTS capture_jobs" in sql for sql in statements)
+    assert any("CREATE TABLE IF NOT EXISTS capture_transitions" in sql for sql in statements)
+    assert any("CREATE TABLE IF NOT EXISTS outbox_events" in sql for sql in statements)
+    assert any("INSERT INTO capture_jobs" in sql and "SELECT" in sql for sql in statements)
 
 
 def test_postgres_store_scrap_returns_id_or_none() -> None:
@@ -102,8 +108,8 @@ def test_postgres_admin_helpers() -> None:
         (4,),
     ]
     cursor.fetchall.side_effect = [
-        [(2, "https://example.com/b", "timestamp", 1, False)],
-        [(1, "https://example.com", "timestamp", 9, True)],
+        [(2, "https://example.com/b", "timestamp", 1, "captured")],
+        [(1, "https://example.com", "timestamp", 9, "ready")],
     ]
 
     assert database.get_scrap_by_id(1) == (
@@ -118,11 +124,12 @@ def test_postgres_admin_helpers() -> None:
     assert database.count_extracted_texts() == 4
 
     unfiltered = database.list_scrap_summaries(page=1, per_page=10)
-    assert unfiltered == [(2, "https://example.com/b", "timestamp", 1, False)]
+    assert unfiltered == [(2, "https://example.com/b", "timestamp", 1, CaptureState.CAPTURED)]
     assert "LIKE" not in cursor.execute.call_args.args[0]
+    assert "capture_jobs" in cursor.execute.call_args.args[0]
 
     filtered = database.list_scrap_summaries(page=1, per_page=10, url_contains="example")
-    assert filtered == [(1, "https://example.com", "timestamp", 9, True)]
+    assert filtered == [(1, "https://example.com", "timestamp", 9, CaptureState.READY)]
     assert "LIKE" in cursor.execute.call_args.args[0]
 
 
@@ -133,3 +140,101 @@ def test_postgres_delete_scrap_reports_row_count() -> None:
     assert database.delete_scrap(1) is True
     cursor.rowcount = 0
     assert database.delete_scrap(999) is False
+
+
+def capture_row(state: CaptureState, *, scrap_id: int | None = None) -> tuple[object, ...]:
+    return (
+        3,
+        "https://example.com/article",
+        "https://example.com/article" if state is not CaptureState.QUEUED else None,
+        state,
+        CaptureOutcome.CAPTURED if state is CaptureState.CAPTURED else None,
+        "Article" if state is CaptureState.CAPTURED else "",
+        0.5 if state is CaptureState.CAPTURED else 0,
+        "a" * 64 if state is CaptureState.CAPTURED else None,
+        None,
+        None,
+        scrap_id,
+        "created",
+        "updated",
+    )
+
+
+def test_postgres_persists_capture_and_transition_state() -> None:
+    database, connection, cursor = make_database()
+    cursor.fetchone.side_effect = [
+        (3,),
+        capture_row(CaptureState.QUEUED),
+        capture_row(CaptureState.QUEUED),
+        capture_row(CaptureState.NAVIGATING),
+    ]
+
+    created = database.create_capture("https://example.com/article")
+    navigating = database.transition_capture(created.id, CaptureState.NAVIGATING)
+
+    assert created.state is CaptureState.QUEUED
+    assert navigating.state is CaptureState.NAVIGATING
+    assert connection.transaction.call_count == 2
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("INSERT INTO capture_transitions" in sql for sql in statements)
+
+
+def test_postgres_atomically_stores_capture_and_outbox_event() -> None:
+    database, connection, cursor = make_database()
+    cursor.fetchone.side_effect = [capture_row(CaptureState.NAVIGATING), (7,), (11,)]
+    observation = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url="https://example.com/article",
+        final_url="https://example.com/article",
+        title="Article",
+        elapsed_seconds=0.5,
+        content_sha256="a" * 64,
+        content="<main>Article</main>",
+    )
+
+    stored = database.complete_capture(3, observation)
+
+    assert stored is not None
+    assert (stored.content_id, stored.outbox_event_id) == (7, 11)
+    assert connection.transaction.call_count == 1
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("INSERT INTO scraps" in sql for sql in statements)
+    assert any("INSERT INTO outbox_events" in sql for sql in statements)
+    payload_call = next(
+        call for call in cursor.execute.call_args_list if "SET payload" in call.args[0]
+    )
+    assert '"version":1' in payload_call.args[1][0]
+
+
+def test_postgres_outbox_queries_and_delivery_updates() -> None:
+    database, connection, cursor = make_database()
+    cursor.fetchall.return_value = [
+        (11, "scrape_queue", '{"version":1}', 2, "created", None, "ConnectionError")
+    ]
+
+    events = database.list_pending_outbox_events(10)
+    database.mark_outbox_failed(11, "TimeoutError")
+    database.mark_outbox_published(11)
+
+    assert events[0].attempts == 2
+    assert events[0].last_error == "ConnectionError"
+    assert connection.transaction.call_count == 2
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("published_at IS NULL" in sql for sql in statements)
+
+
+def test_postgres_text_and_ready_state_share_one_transaction() -> None:
+    database, connection, cursor = make_database()
+    cursor.fetchone.side_effect = [
+        capture_row(CaptureState.EXTRACTING, scrap_id=7),
+        capture_row(CaptureState.READY, scrap_id=7),
+    ]
+
+    ready = database.complete_extraction(7, "Article")
+
+    assert ready is not None and ready.state is CaptureState.READY
+    assert connection.transaction.call_count == 1
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("INSERT INTO extracted_texts" in sql for sql in statements)
+    assert any("UPDATE capture_jobs" in sql for sql in statements)
+    assert any("INSERT INTO capture_transitions" in sql for sql in statements)

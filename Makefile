@@ -3,7 +3,7 @@ PYTHON := .venv/bin/python
 RUFF := .venv/bin/ruff
 MYPY := .venv/bin/mypy
 
-.PHONY: help install lint format-check typecheck test docs-gen docs-check check run worker admin compose-up
+.PHONY: help install lint format-check typecheck test test-final-image docs-gen docs-check check run worker admin compose-up
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "%-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -24,11 +24,16 @@ typecheck: ## Run strict mypy checks over the application package
 test: ## Run the full suite with the enforced 90 percent coverage floor
 	$(PYTHON) -m pytest
 
+test-final-image: ## Build the capture image and run deterministic real-Chromium controls
+	./scripts/run_final_image_tests.sh
+
 docs-gen: ## Regenerate .env.example and the README config table from src/config.py
 	$(PYTHON) scripts/gen_config_docs.py
+	$(PYTHON) scripts/gen_openapi.py
 
 docs-check: ## Fail when generated config docs drift from src/config.py
 	$(PYTHON) scripts/gen_config_docs.py --check
+	$(PYTHON) scripts/gen_openapi.py --check
 
 check: lint format-check typecheck test docs-check ## Run the same quality gates as CI
 

@@ -1,8 +1,11 @@
+import json
 import sqlite3
 
 import pytest
 
 from src.db.sqlite_db import SQLiteDB
+from src.domain.capture_job import CaptureState
+from src.services.capture import CaptureObservation, CaptureOutcome
 
 
 def test_sqlite_store_and_retrieve_scraps(sqlite_db: SQLiteDB) -> None:
@@ -69,8 +72,8 @@ def test_sqlite_admin_summaries_and_extracted_count(sqlite_db: SQLiteDB) -> None
 
     summaries = sqlite_db.list_scrap_summaries(page=1, per_page=10)
     assert [row[0] for row in summaries] == [second, first]
-    assert summaries[0][4] is False
-    assert summaries[1][4] is True
+    assert summaries[0][4] is CaptureState.CAPTURED
+    assert summaries[1][4] is CaptureState.READY
 
     filtered = sqlite_db.list_scrap_summaries(page=1, per_page=10, url_contains="example.com")
     assert [row[0] for row in filtered] == [first]
@@ -94,3 +97,276 @@ def test_sqlite_get_and_delete_scrap_by_id(sqlite_db: SQLiteDB) -> None:
     assert sqlite_db.delete_scrap(content_id) is False
     assert sqlite_db.get_extracted_text(content_id) is None
     assert sqlite_db.count_scraps() == 0
+
+
+def test_sqlite_persists_capture_state_and_transition_history(sqlite_db: SQLiteDB) -> None:
+    capture = sqlite_db.create_capture("https://example.com/article")
+    assert capture.state is CaptureState.QUEUED
+    assert [event.to_state for event in sqlite_db.get_capture_transitions(capture.id)] == [
+        CaptureState.QUEUED
+    ]
+
+    navigating = sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    failed = sqlite_db.transition_capture(
+        capture.id,
+        CaptureState.FAILED,
+        outcome=CaptureOutcome.DEADLINE_EXCEEDED,
+        error_code="capture_deadline_exceeded",
+        message="Capture exceeded its hard deadline.",
+    )
+
+    assert navigating.state is CaptureState.NAVIGATING
+    assert failed.state is CaptureState.FAILED
+    assert failed.outcome is CaptureOutcome.DEADLINE_EXCEEDED
+    assert failed.error_code == "capture_deadline_exceeded"
+    assert [event.to_state for event in sqlite_db.get_capture_transitions(capture.id)] == [
+        CaptureState.QUEUED,
+        CaptureState.NAVIGATING,
+        CaptureState.FAILED,
+    ]
+
+
+def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) -> None:
+    capture = sqlite_db.create_capture("https://example.com/article")
+    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    observation = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url=capture.requested_url,
+        final_url="https://www.example.com/article",
+        title="Article",
+        elapsed_seconds=0.5,
+        content_sha256="a" * 64,
+        content="<main>Article</main>",
+    )
+
+    stored = sqlite_db.complete_capture(capture.id, observation)
+
+    assert stored is not None
+    assert stored.content_id == 1
+    current = sqlite_db.get_capture(capture.id)
+    assert current is not None
+    assert current.state is CaptureState.CAPTURED
+    assert current.scrap_id == stored.content_id
+    events = sqlite_db.list_pending_outbox_events(limit=10)
+    assert [event.id for event in events] == [stored.outbox_event_id]
+    assert json.loads(events[0].payload) == {
+        "version": 1,
+        "event_id": stored.outbox_event_id,
+        "capture_id": capture.id,
+        "content_id": stored.content_id,
+    }
+
+
+def test_sqlite_outbox_attempts_survive_failure_and_stop_after_publish(sqlite_db: SQLiteDB) -> None:
+    capture = sqlite_db.create_capture("https://example.com/article")
+    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = sqlite_db.complete_capture(
+        capture.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url=capture.requested_url,
+            final_url=capture.requested_url,
+            content_sha256="b" * 64,
+            content="<main>Article</main>",
+        ),
+    )
+    assert stored is not None
+
+    sqlite_db.mark_outbox_failed(stored.outbox_event_id, "ConnectionError")
+    pending = sqlite_db.list_pending_outbox_events(limit=10)
+    assert pending[0].attempts == 1
+    assert pending[0].last_error == "ConnectionError"
+
+    sqlite_db.mark_outbox_published(stored.outbox_event_id)
+    assert sqlite_db.list_pending_outbox_events(limit=10) == []
+
+
+def test_sqlite_extraction_transitions_are_persisted_with_text(sqlite_db: SQLiteDB) -> None:
+    capture = sqlite_db.create_capture("https://example.com/article")
+    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = sqlite_db.complete_capture(
+        capture.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url=capture.requested_url,
+            final_url=capture.requested_url,
+            content_sha256="c" * 64,
+            content="<main>Article</main>",
+        ),
+    )
+    assert stored is not None
+
+    sqlite_db.begin_extraction(stored.content_id)
+    sqlite_db.complete_extraction(stored.content_id, "Article")
+
+    current = sqlite_db.get_capture(capture.id)
+    assert current is not None and current.state is CaptureState.READY
+    assert sqlite_db.get_extracted_text(stored.content_id) == "Article"
+    assert [event.to_state for event in sqlite_db.get_capture_transitions(capture.id)][-2:] == [
+        CaptureState.EXTRACTING,
+        CaptureState.READY,
+    ]
+
+
+def test_sqlite_capture_and_outbox_roll_back_as_one_transaction(sqlite_db: SQLiteDB) -> None:
+    capture = sqlite_db.create_capture("https://example.com/article")
+    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    sqlite_db.connection.execute(
+        """
+        CREATE TRIGGER reject_outbox BEFORE INSERT ON outbox_events
+        BEGIN SELECT RAISE(ABORT, 'outbox rejected'); END
+        """
+    )
+    observation = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url=capture.requested_url,
+        final_url=capture.requested_url,
+        content_sha256="d" * 64,
+        content="<main>Article</main>",
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="outbox rejected"):
+        sqlite_db.complete_capture(capture.id, observation)
+
+    assert sqlite_db.count_scraps() == 0
+    current = sqlite_db.get_capture(capture.id)
+    assert current is not None and current.state is CaptureState.NAVIGATING
+    assert sqlite_db.list_pending_outbox_events(10) == []
+
+
+def test_sqlite_text_and_ready_state_roll_back_as_one_transaction(sqlite_db: SQLiteDB) -> None:
+    capture = sqlite_db.create_capture("https://example.com/article")
+    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = sqlite_db.complete_capture(
+        capture.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url=capture.requested_url,
+            final_url=capture.requested_url,
+            content_sha256="e" * 64,
+            content="<main>Article</main>",
+        ),
+    )
+    assert stored is not None
+    sqlite_db.begin_extraction(stored.content_id)
+    sqlite_db.connection.execute(
+        """
+        CREATE TRIGGER reject_ready BEFORE UPDATE OF state ON capture_jobs
+        WHEN NEW.state = 'ready'
+        BEGIN SELECT RAISE(ABORT, 'ready rejected'); END
+        """
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="ready rejected"):
+        sqlite_db.complete_extraction(stored.content_id, "Article")
+
+    assert sqlite_db.get_extracted_text(stored.content_id) is None
+    current = sqlite_db.get_capture(capture.id)
+    assert current is not None and current.state is CaptureState.EXTRACTING
+
+
+def test_sqlite_duplicate_and_missing_capture_edges(sqlite_db: SQLiteDB) -> None:
+    observation = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url="https://example.com/article",
+        final_url="https://example.com/article",
+        content_sha256="f" * 64,
+        content="<main>Article</main>",
+    )
+    first = sqlite_db.create_capture(observation.requested_url)
+    sqlite_db.transition_capture(first.id, CaptureState.NAVIGATING)
+    assert sqlite_db.complete_capture(first.id, observation) is not None
+    duplicate = sqlite_db.create_capture(observation.requested_url)
+    sqlite_db.transition_capture(duplicate.id, CaptureState.NAVIGATING)
+
+    assert sqlite_db.complete_capture(duplicate.id, observation) is None
+    assert sqlite_db.get_capture(999) is None
+    with pytest.raises(KeyError, match="999"):
+        sqlite_db.transition_capture(999, CaptureState.FAILED)
+    with pytest.raises(KeyError, match="999"):
+        sqlite_db.complete_capture(999, observation)
+    assert sqlite_db.begin_extraction(999) is None
+    assert sqlite_db.fail_extraction(999, error_code="missing", message="Missing") is None
+    assert sqlite_db.enqueue_extraction(999) is None
+
+
+def test_sqlite_failed_extraction_can_be_durably_requeued(sqlite_db: SQLiteDB) -> None:
+    capture = sqlite_db.create_capture("https://example.com/article")
+    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = sqlite_db.complete_capture(
+        capture.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url=capture.requested_url,
+            final_url=capture.requested_url,
+            content_sha256="1" * 64,
+            content="<main>Article</main>",
+        ),
+    )
+    assert stored is not None
+    sqlite_db.begin_extraction(stored.content_id)
+    failed = sqlite_db.fail_extraction(
+        stored.content_id, error_code="ParserError", message="Text extraction failed."
+    )
+    assert failed is not None and failed.state is CaptureState.FAILED
+
+    event_id = sqlite_db.enqueue_extraction(stored.content_id)
+
+    assert event_id is not None
+    current = sqlite_db.get_capture(capture.id)
+    assert current is not None and current.state is CaptureState.CAPTURED
+    assert sqlite_db.begin_extraction(stored.content_id).state is CaptureState.EXTRACTING
+
+
+def test_sqlite_requeue_state_and_outbox_roll_back_together(sqlite_db: SQLiteDB) -> None:
+    capture = sqlite_db.create_capture("https://example.com/article")
+    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = sqlite_db.complete_capture(
+        capture.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url=capture.requested_url,
+            final_url=capture.requested_url,
+            content_sha256="2" * 64,
+            content="<main>Article</main>",
+        ),
+    )
+    assert stored is not None
+    sqlite_db.begin_extraction(stored.content_id)
+    sqlite_db.fail_extraction(
+        stored.content_id, error_code="ParserError", message="Text extraction failed."
+    )
+    sqlite_db.connection.execute(
+        """
+        CREATE TRIGGER reject_requeue BEFORE INSERT ON outbox_events
+        BEGIN SELECT RAISE(ABORT, 'requeue rejected'); END
+        """
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="requeue rejected"):
+        sqlite_db.enqueue_extraction(stored.content_id)
+
+    current = sqlite_db.get_capture(capture.id)
+    assert current is not None and current.state is CaptureState.FAILED
+
+
+def test_sqlite_schema_upgrade_backfills_legacy_scraps_with_truthful_state(tmp_path) -> None:
+    path = tmp_path / "legacy.db"
+    legacy = SQLiteDB(path)
+    captured_id = legacy.store_scrap("https://example.com/pending", "pending")
+    ready_id = legacy.store_scrap("https://example.com/ready", "ready")
+    assert captured_id is not None and ready_id is not None
+    legacy.store_extracted_text(ready_id, "ready")
+    legacy.close()
+
+    upgraded = SQLiteDB(path)
+    try:
+        captured = upgraded.get_capture_for_scrap(captured_id)
+        ready = upgraded.get_capture_for_scrap(ready_id)
+        assert captured is not None and captured.state is CaptureState.CAPTURED
+        assert ready is not None and ready.state is CaptureState.READY
+        assert [event.to_state for event in upgraded.get_capture_transitions(ready.id)] == [
+            CaptureState.READY
+        ]
+    finally:
+        upgraded.close()

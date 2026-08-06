@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from src.config import Settings
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
 README = REPO_ROOT / "README.md"
+PACKAGE_VERSION = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 # Derived at runtime from package metadata; overriding it via .env is possible
 # but should not be advertised as a local-development default.
@@ -34,13 +36,17 @@ MARKER_START = "<!-- config:start -->"
 MARKER_END = "<!-- config:end -->"
 
 
-def _default_of(field: FieldInfo) -> Any:
+def _default_of(name: str, field: FieldInfo) -> Any:
+    if name == "app_version":
+        return PACKAGE_VERSION
     if field.default_factory is not None:
         return field.default_factory()  # type: ignore[call-arg]
     return field.default
 
 
-def _render(value: Any) -> str:
+def _render(value: Any, *, none_as: str = "") -> str:
+    if value is None:
+        return none_as
     if isinstance(value, SecretStr):
         return value.get_secret_value()
     if isinstance(value, bool):
@@ -52,7 +58,7 @@ def _example_value(name: str, field: FieldInfo) -> str:
     extra = field.json_schema_extra
     if isinstance(extra, dict) and "env_example" in extra:
         return str(extra["env_example"])
-    return _render(_default_of(field))
+    return _render(_default_of(name, field))
 
 
 def env_example_text() -> str:
@@ -67,7 +73,7 @@ def env_example_text() -> str:
 def readme_table_text() -> str:
     rows = ["| Variable | Default | Description |", "| --- | --- | --- |"]
     for name, field in Settings.model_fields.items():
-        default = _render(_default_of(field))
+        default = _render(_default_of(name, field), none_as="unset")
         rows.append(f"| `{name.upper()}` | `{default}` | {field.description or ''} |")
     return "\n".join(rows) + "\n"
 

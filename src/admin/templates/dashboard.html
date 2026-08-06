@@ -32,7 +32,7 @@
         <td class="url"><a href="{{ url_for('scrap_detail', scrap_id=row[0]) }}">{{ row[1] }}</a></td>
         <td><time datetime="{{ row[2] }}" title="{{ row[2] }}">{{ row[2] | timeago }}</time></td>
         <td class="num">{{ row[3] | compact }}</td>
-        <td>{% if row[4] %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</td>
+        <td><span class="badge {{ 'yes' if row[4] == 'ready' else 'no' if row[4] == 'failed' else '' }}">{{ row[4] }}</span></td>
       </tr>
       {% endfor %}
     </tbody>

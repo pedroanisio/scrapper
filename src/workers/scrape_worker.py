@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable
 
@@ -28,20 +29,60 @@ def get_database() -> IDatabase:
 
 def process_content(content_id: int, database: IDatabase) -> bool:
     """Extract and store text for a capture; return false when the capture is absent."""
-    content = database.get_html_content(content_id)
-    if content is None:
-        logger.warning("No HTML content found for capture %s", content_id)
-        return False
-    database.store_extracted_text(content_id, extract_text(content))
-    return True
+    database.begin_extraction(content_id)
+    try:
+        content = database.get_html_content(content_id)
+        if content is None:
+            logger.warning("No HTML content found for capture %s", content_id)
+            database.fail_extraction(
+                content_id,
+                error_code="missing_content",
+                message="Stored HTML content was not found.",
+            )
+            return False
+        database.complete_extraction(content_id, extract_text(content))
+        return True
+    except Exception as exc:
+        database.fail_extraction(
+            content_id,
+            error_code=type(exc).__name__,
+            message="Text extraction failed.",
+        )
+        raise
+
+
+def parse_content_id(body: bytes) -> int:
+    """Parse the v1 outbox envelope while accepting legacy numeric jobs."""
+    try:
+        text = body.decode()
+    except UnicodeDecodeError as exc:
+        raise ValueError("Invalid extraction outbox envelope.") from exc
+    if text.isdigit() and int(text) > 0:
+        return int(text)
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Invalid extraction outbox envelope.") from exc
+    if (
+        not isinstance(payload, dict)
+        or payload.get("version") != 1
+        or not isinstance(payload.get("event_id"), int)
+        or not isinstance(payload.get("capture_id"), int)
+        or not isinstance(payload.get("content_id"), int)
+        or payload["event_id"] <= 0
+        or payload["capture_id"] <= 0
+        or payload["content_id"] <= 0
+    ):
+        raise ValueError("Invalid extraction outbox envelope.")
+    return int(payload["content_id"])
 
 
 async def process_message(message: AbstractIncomingMessage) -> None:
     """Process one queue delivery and release its database connection."""
-    async with message.process(requeue=True):
-        content_id = int(message.body.decode())
+    async with message.process(requeue=False):
         database = get_database()
         try:
+            content_id = parse_content_id(message.body)
             process_content(content_id, database)
         finally:
             database.close()

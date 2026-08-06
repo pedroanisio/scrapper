@@ -3,6 +3,7 @@
 Adapters live in src/db; the domain owns only these Protocols
 (decision dec-6: the legacy IDatabase is deliberately not widened).
 """
+
 from __future__ import annotations
 
 from typing import Protocol

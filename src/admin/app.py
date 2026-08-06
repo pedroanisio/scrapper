@@ -1,6 +1,5 @@
 """Flask admin interface for browsing and managing scraped content."""
 
-import asyncio
 import json
 import logging
 import urllib.error
@@ -8,7 +7,6 @@ import urllib.request
 from datetime import UTC, datetime
 from typing import Any
 
-import aio_pika
 from flask import (
     Flask,
     abort,
@@ -31,7 +29,6 @@ from src.db.factory import DatabaseFactory
 
 logger = logging.getLogger(__name__)
 
-SCRAPE_QUEUE = "scrape_queue"
 CONTENT_PREVIEW_CHARS = 50_000
 
 
@@ -43,23 +40,12 @@ def get_db() -> IDatabase:
     return g.db  # type: ignore[no-any-return]
 
 
-async def _publish(queue_name: str, body: str) -> None:
-    connection = await aio_pika.connect_robust(settings.rabbitmq_url)
-    async with connection:
-        channel = await connection.channel()
-        await channel.declare_queue(queue_name, durable=True)
-        await channel.default_exchange.publish(
-            aio_pika.Message(
-                body=body.encode(),
-                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
-            ),
-            routing_key=queue_name,
-        )
-
-
-def publish_extraction_job(content_id: int) -> None:
-    """Re-queue a stored scrap so the worker extracts its text again."""
-    asyncio.run(_publish(SCRAPE_QUEUE, str(content_id)))
+def _api_detail(value: object) -> str:
+    if not isinstance(value, dict):
+        return str(value)
+    message = str(value.get("message") or value.get("error_code") or "Capture failed")
+    outcome = value.get("outcome")
+    return f"{message} [{outcome}]" if outcome else message
 
 
 def submit_scrape(url: str) -> tuple[int, str]:
@@ -76,13 +62,13 @@ def submit_scrape(url: str) -> tuple[int, str]:
             detail = payload.get("detail", "")
             if 200 <= response.status < 300 and not detail:
                 detail = "Scrape stored and queued for text extraction."
-            return response.status, str(detail)
+            return response.status, _api_detail(detail)
     except urllib.error.HTTPError as error:
         try:
             detail = json.loads(error.read().decode()).get("detail", error.reason)
         except ValueError:
             detail = error.reason
-        return error.code, str(detail)
+        return error.code, _api_detail(detail)
     except urllib.error.URLError as error:
         return 502, f"Scraper API unreachable: {error.reason}"
 
@@ -189,10 +175,13 @@ def create_app() -> Flask:
         scrap = _scrap_to_dict(row)
         scrap["content_preview"] = scrap["content"][:CONTENT_PREVIEW_CHARS]
         scrap["content_truncated"] = len(scrap["content"]) > CONTENT_PREVIEW_CHARS
+        capture = db.get_capture_for_scrap(scrap_id)
         return render_template(
             "scrap_detail.html",
             scrap=scrap,
             text=db.get_extracted_text(scrap_id),
+            capture=capture,
+            transitions=db.get_capture_transitions(capture.id) if capture else [],
         )
 
     @app.get("/scraps/<int:scrap_id>/download/html")
@@ -227,14 +216,20 @@ def create_app() -> Flask:
 
     @app.post("/scraps/<int:scrap_id>/requeue")
     def requeue_scrap(scrap_id: int) -> Response:
-        if get_db().get_scrap_by_id(scrap_id) is None:
+        db = get_db()
+        if db.get_scrap_by_id(scrap_id) is None:
             abort(404)
         try:
-            publish_extraction_job(scrap_id)
-            flash(f"Scrap {scrap_id} re-queued for text extraction.", "success")
+            event_id = db.enqueue_extraction(scrap_id)
+            if event_id is None:
+                raise LookupError("Capture record is missing")
+            flash(
+                f"Scrap {scrap_id} durably queued for text extraction (outbox #{event_id}).",
+                "success",
+            )
         except Exception:
-            logger.exception("Failed to publish extraction job for scrap %s", scrap_id)
-            flash("Could not reach RabbitMQ — extraction was not queued.", "error")
+            logger.exception("Failed to persist extraction request for scrap %s", scrap_id)
+            flash("Could not persist the extraction request — nothing was queued.", "error")
         return redirect(url_for("scrap_detail", scrap_id=scrap_id))
 
     @app.route("/scrape", methods=["GET", "POST"])

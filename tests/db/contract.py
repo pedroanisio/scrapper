@@ -41,9 +41,7 @@ def make_definition(
     value: str = "estadao.com.br",
     rule: str = RULE_A,
 ) -> ExtractorDefinition:
-    return ExtractorDefinition.create(
-        name=name, scope=UrlScope(kind, value), rule=HxlRule(rule)
-    )
+    return ExtractorDefinition.create(name=name, scope=UrlScope(kind, value), rule=HxlRule(rule))
 
 
 class ExtractorRepositoryContract:

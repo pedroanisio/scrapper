@@ -1,6 +1,11 @@
 from unittest.mock import MagicMock
 
+import pytest
+from selenium.webdriver.common.devtools import v150
+from selenium.webdriver.common.devtools.v150 import fetch
+
 from src.services.browser import Browser
+from src.services.network_policy import UnsafeDestination
 
 
 def test_browser_builds_driver_lazily_with_modern_headless_options() -> None:
@@ -15,9 +20,20 @@ def test_browser_builds_driver_lazily_with_modern_headless_options() -> None:
     driver_factory.assert_called_once()
     options = driver_factory.call_args.kwargs["options"]
     assert "--headless=new" in options.arguments
-    assert "--disable-dev-shm-usage" in options.arguments
+    assert "--disable-dev-shm-usage" not in options.arguments
+    assert "--no-sandbox" not in options.arguments
     assert options.page_load_strategy == "eager"
     driver.set_page_load_timeout.assert_called_once_with(12)
+
+
+def test_browser_omits_headless_option_when_visible_mode_is_requested() -> None:
+    driver = MagicMock()
+    driver_factory = MagicMock(return_value=driver)
+
+    Browser(headless=False, driver_factory=driver_factory).setup()
+
+    options = driver_factory.call_args.kwargs["options"]
+    assert "--headless=new" not in options.arguments
 
 
 def test_browser_context_manager_always_closes_driver() -> None:
@@ -33,3 +49,110 @@ def test_browser_context_manager_always_closes_driver() -> None:
 
 def test_browser_close_is_safe_before_setup() -> None:
     Browser().close()
+
+
+def test_browser_request_guard_validates_every_http_request_before_continuing() -> None:
+    driver = MagicMock()
+    connection = MagicMock()
+    driver.start_devtools.return_value = (v150, connection)
+    validator = MagicMock()
+    browser = Browser(driver_factory=MagicMock(return_value=driver), request_validator=validator)
+
+    browser.setup()
+
+    connection.add_callback.assert_called_once()
+    event_type, callback = connection.add_callback.call_args.args
+    assert event_type is fetch.RequestPaused
+    callback(MagicMock(request=MagicMock(url="https://cdn.example.com/app.js"), request_id="1"))
+    validator.assert_called_once_with("https://cdn.example.com/app.js")
+    assert browser.blocked_url is None
+
+
+def test_browser_request_guard_blocks_unsafe_redirect_and_records_destination() -> None:
+    driver = MagicMock()
+    connection = MagicMock()
+    driver.start_devtools.return_value = (v150, connection)
+    unsafe_url = "http://127.0.0.1/admin"
+    validator = MagicMock(side_effect=UnsafeDestination(unsafe_url, "not public"))
+    browser = Browser(driver_factory=MagicMock(return_value=driver), request_validator=validator)
+    browser.setup()
+    callback = connection.add_callback.call_args.args[1]
+
+    callback(MagicMock(request=MagicMock(url=unsafe_url), request_id="2"))
+
+    assert browser.blocked_url == unsafe_url
+    assert connection.execute.call_count == 2
+
+
+def test_browser_request_guard_preserves_first_blocked_destination() -> None:
+    driver = MagicMock()
+    connection = MagicMock()
+    driver.start_devtools.return_value = (v150, connection)
+    first = "http://127.0.0.1/admin"
+    second = "http://169.254.169.254/latest/meta-data"
+    validator = MagicMock(
+        side_effect=[
+            UnsafeDestination(first, "not public"),
+            UnsafeDestination(second, "not public"),
+        ]
+    )
+    browser = Browser(driver_factory=MagicMock(return_value=driver), request_validator=validator)
+    browser.setup()
+    callback = connection.add_callback.call_args.args[1]
+
+    callback(MagicMock(request=MagicMock(url=first), request_id="1"))
+    callback(MagicMock(request=MagicMock(url=second), request_id="2"))
+
+    assert browser.blocked_url == first
+
+
+def test_browser_closes_devtools_connection_before_driver() -> None:
+    driver = MagicMock()
+    connection = MagicMock()
+    driver.start_devtools.return_value = (v150, connection)
+    browser = Browser(driver_factory=MagicMock(return_value=driver), request_validator=MagicMock())
+    browser.setup()
+
+    browser.close()
+
+    connection.close.assert_called_once_with()
+    driver.quit.assert_called_once_with()
+
+
+def test_browser_setup_closes_driver_when_request_guard_setup_fails() -> None:
+    driver = MagicMock()
+    driver.start_devtools.side_effect = RuntimeError("devtools unavailable")
+    browser = Browser(driver_factory=MagicMock(return_value=driver), request_validator=MagicMock())
+
+    with pytest.raises(RuntimeError, match="devtools unavailable"):
+        browser.setup()
+
+    driver.quit.assert_called_once_with()
+    assert browser.driver is None
+
+
+def test_browser_close_still_quits_driver_when_devtools_close_fails() -> None:
+    driver = MagicMock()
+    connection = MagicMock()
+    connection.close.side_effect = RuntimeError("devtools close failed")
+    driver.start_devtools.return_value = (v150, connection)
+    browser = Browser(driver_factory=MagicMock(return_value=driver), request_validator=MagicMock())
+    browser.setup()
+
+    with pytest.raises(RuntimeError, match="devtools close failed"):
+        browser.close()
+
+    driver.quit.assert_called_once_with()
+    assert browser.driver is None
+
+
+def test_browser_close_resets_driver_when_driver_quit_fails() -> None:
+    driver = MagicMock()
+    driver.quit.side_effect = RuntimeError("quit failed")
+    browser = Browser(driver_factory=MagicMock(return_value=driver))
+    browser.setup()
+
+    with pytest.raises(RuntimeError, match="quit failed"):
+        browser.close()
+
+    assert browser.driver is None

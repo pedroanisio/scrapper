@@ -1,5 +1,6 @@
 import io
 import json
+import sqlite3
 import urllib.error
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from flask.testing import FlaskClient
 
 import src.admin.app as admin_module
 from src.db.sqlite_db import SQLiteDB
+from src.domain.capture_job import CaptureState
 
 
 @pytest.fixture
@@ -44,8 +46,8 @@ def test_dashboard_shows_counts(client: FlaskClient, seeded_ids: tuple[int, int]
     assert response.status_code == 200
     assert b"Stored scraps" in response.data
     assert b"https://example.com/a" in response.data
-    assert b"pending" in response.data
-    assert b"extracted" in response.data
+    assert b"captured" in response.data
+    assert b"ready" in response.data
 
 
 def test_scraps_list_and_url_filter(client: FlaskClient, seeded_ids: tuple[int, int]) -> None:
@@ -70,6 +72,9 @@ def test_scrap_detail_renders_content_and_text(
     assert with_text.status_code == 200
     assert b"extracted text a" in with_text.data
     assert b"&lt;h1&gt;A&lt;/h1&gt;" in with_text.data
+    assert b"Capture state" in with_text.data
+    assert b"ready" in with_text.data
+    assert b"captured" in without_text.data
     assert b"No extracted text yet" in without_text.data
     assert client.get("/scraps/999").status_code == 404
 
@@ -90,34 +95,38 @@ def test_delete_missing_scrap_flashes_error(client: FlaskClient) -> None:
     assert b"not found" in response.data
 
 
-def test_requeue_publishes_scrap_id(
-    client: FlaskClient, seeded_ids: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+def test_requeue_persists_outbox_event_and_resets_state(
+    client: FlaskClient, seeded_ids: tuple[int, int], tmp_path: Path
 ) -> None:
     first, _ = seeded_ids
-    published: list[int] = []
-    monkeypatch.setattr(admin_module, "publish_extraction_job", published.append)
 
     response = client.post(f"/scraps/{first}/requeue", follow_redirects=True)
 
     assert response.status_code == 200
-    assert b"re-queued" in response.data
-    assert published == [first]
+    assert b"durably queued" in response.data
+    database = SQLiteDB(tmp_path / "admin.db")
+    capture = database.get_capture_for_scrap(first)
+    events = database.list_pending_outbox_events(10)
+    database.close()
+    assert capture is not None and capture.state is CaptureState.CAPTURED
+    assert len(events) == 1
+    assert json.loads(events[0].payload)["content_id"] == first
     assert client.post("/scraps/999/requeue").status_code == 404
 
 
-def test_requeue_reports_broker_failure(
+def test_requeue_reports_transaction_failure(
     client: FlaskClient, seeded_ids: tuple[int, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first, _ = seeded_ids
 
-    def explode(content_id: int) -> None:
-        raise ConnectionError("broker down")
+    def explode(_self: SQLiteDB, content_id: int) -> None:
+        raise sqlite3.OperationalError(f"cannot queue {content_id}")
 
-    monkeypatch.setattr(admin_module, "publish_extraction_job", explode)
+    monkeypatch.setattr(SQLiteDB, "enqueue_extraction", explode)
 
     response = client.post(f"/scraps/{first}/requeue", follow_redirects=True)
 
-    assert b"extraction was not queued" in response.data
+    assert b"Could not persist the extraction request" in response.data
 
 
 def test_scrape_form_submits_to_api(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -192,6 +201,31 @@ def test_submit_scrape_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
         "Failed to navigate to the URL",
     )
 
+    def raise_challenge(*args: object, **kwargs: object) -> None:
+        raise urllib.error.HTTPError(
+            "https://example.com",
+            409,
+            "Conflict",
+            {},  # type: ignore[arg-type]
+            io.BytesIO(
+                json.dumps(
+                    {
+                        "detail": {
+                            "outcome": "challenge_detected",
+                            "error_code": "challenge_detected",
+                            "message": "An anti-bot challenge blocked capture.",
+                        }
+                    }
+                ).encode()
+            ),
+        )
+
+    monkeypatch.setattr(admin_module.urllib.request, "urlopen", raise_challenge)
+    assert admin_module.submit_scrape("https://example.com") == (
+        409,
+        "An anti-bot challenge blocked capture. [challenge_detected]",
+    )
+
     def raise_url_error(*args: object, **kwargs: object) -> None:
         raise urllib.error.URLError("connection refused")
 
@@ -199,19 +233,6 @@ def test_submit_scrape_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     status, detail = admin_module.submit_scrape("https://example.com")
     assert status == 502
     assert "unreachable" in detail
-
-
-def test_publish_extraction_job_uses_scrape_queue(monkeypatch: pytest.MonkeyPatch) -> None:
-    published: list[tuple[str, str]] = []
-
-    async def fake_publish(queue_name: str, body: str) -> None:
-        published.append((queue_name, body))
-
-    monkeypatch.setattr(admin_module, "_publish", fake_publish)
-
-    admin_module.publish_extraction_job(42)
-
-    assert published == [("scrape_queue", "42")]
 
 
 def test_download_raw_html_and_text(client: FlaskClient, seeded_ids: tuple[int, int]) -> None:

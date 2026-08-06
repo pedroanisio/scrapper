@@ -1,5 +1,7 @@
 import asyncio
+import hashlib
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import httpx
@@ -8,12 +10,13 @@ from fastapi import FastAPI
 
 from src.api.routes import (
     ScrapeError,
+    get_capture_gateway,
     get_database,
-    get_publisher,
-    scrape_page,
     validate_public_url,
 )
 from src.app import create_app
+from src.domain.capture_job import CaptureRecord, CaptureState, StoredCapture
+from src.services.capture import CaptureObservation, CaptureOutcome
 
 
 class FakeDatabase:
@@ -25,9 +28,68 @@ class FakeDatabase:
         self.url_by_id: str | None = "https://example.com/"
         self.closed = False
         self.deleted_ids: list[int] = []
+        self.stored: list[tuple[str, str]] = []
+        self.capture: CaptureRecord | None = None
+        self.transitions: list[CaptureState] = []
+        self.gateway = MagicMock()
 
     def store_scrap(self, url: str, content: str) -> int | None:
+        self.stored.append((url, content))
         return self.store_result
+
+    def create_capture(self, requested_url: str) -> CaptureRecord:
+        self.capture = CaptureRecord(
+            id=3,
+            requested_url=requested_url,
+            final_url=None,
+            state=CaptureState.QUEUED,
+            outcome=None,
+            title="",
+            elapsed_seconds=0,
+            content_sha256=None,
+            error_code=None,
+            message=None,
+            scrap_id=None,
+            created_at="2026-08-06T12:00:00+00:00",
+            updated_at="2026-08-06T12:00:00+00:00",
+        )
+        self.transitions = [CaptureState.QUEUED]
+        return self.capture
+
+    def transition_capture(
+        self, capture_id: int, state: CaptureState, **fields: object
+    ) -> CaptureRecord:
+        assert self.capture is not None and self.capture.id == capture_id
+        values = {key: value for key, value in fields.items() if value is not None}
+        self.capture = replace(self.capture, state=state, **values)
+        self.transitions.append(state)
+        return self.capture
+
+    def complete_capture(
+        self, capture_id: int, observation: CaptureObservation
+    ) -> StoredCapture | None:
+        assert self.capture is not None and self.capture.id == capture_id
+        assert observation.content is not None
+        self.stored.append((observation.requested_url, observation.content))
+        if self.store_result is None:
+            return None
+        self.capture = replace(
+            self.capture,
+            final_url=observation.final_url,
+            state=CaptureState.CAPTURED,
+            outcome=observation.outcome,
+            title=observation.title,
+            elapsed_seconds=observation.elapsed_seconds,
+            content_sha256=observation.content_sha256,
+            scrap_id=self.store_result,
+        )
+        self.transitions.append(CaptureState.CAPTURED)
+        return StoredCapture(content_id=self.store_result, outbox_event_id=11)
+
+    def get_capture(self, capture_id: int) -> CaptureRecord | None:
+        if self.capture is not None and self.capture.id == capture_id:
+            return self.capture
+        return None
 
     def search_scrap_by_url(self, url: str, page: int, per_page: int) -> list[tuple]:
         return self.rows
@@ -55,21 +117,6 @@ class FakeDatabase:
         return True
 
 
-class FakePublisher:
-    def __init__(self, *, fail: bool = False) -> None:
-        self.fail = fail
-        self.messages: list[tuple[str, str]] = []
-        self.closed = False
-
-    async def publish_message(self, queue: str, message: str) -> None:
-        if self.fail:
-            raise RuntimeError("queue unavailable")
-        self.messages.append((queue, message))
-
-    async def close(self) -> None:
-        self.closed = True
-
-
 class ASGIClient:
     def __init__(self, app: FastAPI) -> None:
         self.app = app
@@ -89,114 +136,158 @@ class ASGIClient:
         return self.request("POST", path, **kwargs)
 
 
+def captured_observation(url: str = "https://example.com/") -> CaptureObservation:
+    content = "<p>Hello</p>"
+    return CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url=url,
+        final_url=url,
+        title="Example",
+        elapsed_seconds=0.25,
+        content_sha256=hashlib.sha256(content.encode()).hexdigest(),
+        content=content,
+    )
+
+
 @pytest.fixture
 def api(
     monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[tuple[ASGIClient, FakeDatabase, FakePublisher]]:
+) -> Iterator[tuple[ASGIClient, FakeDatabase]]:
     database = FakeDatabase()
-    publisher = FakePublisher()
+    database.gateway.capture.side_effect = captured_observation
     app = create_app()
 
     async def override_database() -> FakeDatabase:
         return database
 
-    async def override_publisher() -> FakePublisher:
-        return publisher
+    async def call_directly(
+        function: Callable[..., object], *args: object, **kwargs: object
+    ) -> object:
+        return function(*args, **kwargs)
 
-    async def call_directly(function: Callable[..., object], *args: object) -> object:
-        return function(*args)
+    async def override_capture_gateway() -> MagicMock:
+        return database.gateway
 
     app.dependency_overrides[get_database] = override_database
-    app.dependency_overrides[get_publisher] = override_publisher
+    app.dependency_overrides[get_capture_gateway] = override_capture_gateway
     monkeypatch.setattr("src.api.routes.run_in_threadpool", call_directly)
-    monkeypatch.setattr("src.api.routes.scrape_page", lambda _url: "<p>Hello</p>")
-    yield ASGIClient(app), database, publisher
+    yield ASGIClient(app), database
 
 
 def test_scrape_persists_content_and_enqueues_extraction(api: tuple) -> None:
-    client, _database, publisher = api
+    client, database = api
 
     response = client.post("/api/scrape", json={"url": "https://example.com"})
 
     assert response.status_code == 201
     assert response.json() == {
         "content_id": 7,
+        "capture_id": 3,
+        "state": "captured",
         "url": "https://example.com/",
         "content": "<p>Hello</p>",
+        "capture": {
+            "outcome": "captured",
+            "capture_id": 3,
+            "state": "captured",
+            "content_id": 7,
+            "requested_url": "https://example.com/",
+            "final_url": "https://example.com/",
+            "title": "Example",
+            "elapsed_seconds": 0.25,
+            "content_sha256": hashlib.sha256(b"<p>Hello</p>").hexdigest(),
+        },
     }
-    assert publisher.messages == [("scrape_queue", "7")]
-    assert publisher.closed is True
+    assert database.transitions == [
+        CaptureState.QUEUED,
+        CaptureState.NAVIGATING,
+        CaptureState.CAPTURED,
+    ]
 
 
 def test_scrape_duplicate_returns_conflict(api: tuple) -> None:
-    client, database, _publisher = api
+    client, database = api
     database.store_result = None
 
     response = client.post("/api/scrape", json={"url": "https://example.com"})
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Content already exists"
+    assert database.capture is not None
+    assert database.capture.state is CaptureState.FAILED
+    assert database.capture.error_code == "duplicate_content"
 
 
-def test_scrape_queue_failure_returns_service_unavailable(
-    api: tuple, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    client, database, _publisher = api
-    failing = FakePublisher(fail=True)
-
-    async def override_failing_publisher() -> FakePublisher:
-        return failing
-
-    client.app.dependency_overrides[get_publisher] = override_failing_publisher
+def test_scrape_commits_without_contacting_the_broker(api: tuple) -> None:
+    client, database = api
 
     response = client.post("/api/scrape", json={"url": "https://example.com"})
 
-    assert response.status_code == 503
-    assert failing.closed is True
-    assert database.deleted_ids == [7]
+    assert response.status_code == 201
+    assert database.deleted_ids == []
+    assert database.capture is not None
+    assert database.capture.state is CaptureState.CAPTURED
 
 
-def test_scrape_render_failure_returns_bad_gateway(
-    api: tuple, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    client, _database, _publisher = api
-
-    def fail(_url: str) -> str:
-        raise ScrapeError("Page navigation failed")
-
-    monkeypatch.setattr("src.api.routes.scrape_page", fail)
-
-    response = client.post("/api/scrape", json={"url": "https://example.com"})
-
-    assert response.status_code == 502
-    assert response.json()["detail"] == "Page navigation failed"
-
-
-def test_scrape_page_orchestrates_browser_navigation_and_extraction(
+@pytest.mark.parametrize(
+    ("outcome", "status_code", "error_code"),
+    [
+        (CaptureOutcome.CHALLENGE_DETECTED, 409, "challenge_detected"),
+        (CaptureOutcome.DEADLINE_EXCEEDED, 504, "capture_deadline_exceeded"),
+        (CaptureOutcome.BLOCKED_BY_POLICY, 400, "unsafe_redirect"),
+        (CaptureOutcome.NAVIGATION_FAILED, 502, "navigation_failed"),
+        (CaptureOutcome.CAPTURE_FAILED, 502, "capture_failed"),
+    ],
+)
+def test_scrape_capture_failures_are_typed_and_never_persisted_or_queued(
+    api: tuple,
     monkeypatch: pytest.MonkeyPatch,
+    outcome: CaptureOutcome,
+    status_code: int,
+    error_code: str,
 ) -> None:
-    driver = MagicMock()
-    browser = MagicMock()
-    browser.__enter__.return_value = driver
-    navigator = MagicMock()
-    navigator.navigate.return_value = True
-    extractor = MagicMock()
-    extractor.get_content.return_value = "<main>Captured</main>"
-    monkeypatch.setattr("src.api.routes.Browser", MagicMock(return_value=browser))
-    monkeypatch.setattr("src.api.routes.Navigator", MagicMock(return_value=navigator))
-    monkeypatch.setattr("src.api.routes.ContentExtractor", MagicMock(return_value=extractor))
-    monkeypatch.setattr("src.api.routes.validate_public_url", lambda _url: None)
+    client, database = api
+    observation = CaptureObservation(
+        outcome=outcome,
+        requested_url="https://example.com/",
+        final_url=(
+            "http://127.0.0.1/admin" if outcome is CaptureOutcome.BLOCKED_BY_POLICY else None
+        ),
+        elapsed_seconds=1.5,
+        error_code=error_code,
+        message="Capture did not produce an accepted page.",
+    )
+    database.gateway.capture.return_value = observation
+    database.gateway.capture.side_effect = None
 
-    assert scrape_page("https://example.com") == "<main>Captured</main>"
+    response = client.post("/api/scrape", json={"url": "https://example.com"})
 
-    navigator.navigate.return_value = False
-    with pytest.raises(ScrapeError, match="navigation"):
-        scrape_page("https://example.com")
+    assert response.status_code == status_code
+    assert response.json()["detail"]["outcome"] == outcome
+    assert response.json()["detail"]["error_code"] == error_code
+    assert response.json()["detail"]["capture_id"] == 3
+    expected_state = (
+        CaptureState.CHALLENGE
+        if outcome is CaptureOutcome.CHALLENGE_DETECTED
+        else CaptureState.FAILED
+    )
+    assert response.json()["detail"]["state"] == expected_state
+    assert database.transitions == [CaptureState.QUEUED, CaptureState.NAVIGATING, expected_state]
+    assert database.stored == []
 
-    navigator.navigate.return_value = True
-    extractor.get_content.return_value = ""
-    with pytest.raises(ScrapeError, match="empty"):
-        scrape_page("https://example.com")
+
+def test_capture_status_exposes_current_state_and_sanitized_evidence(api: tuple) -> None:
+    client, _database = api
+    created = client.post("/api/scrape", json={"url": "https://example.com"})
+
+    response = client.get(f"/api/captures/{created.json()['capture_id']}")
+
+    assert response.status_code == 200
+    assert response.json()["capture_id"] == 3
+    assert response.json()["state"] == "captured"
+    assert response.json()["content_id"] == 7
+    assert response.json()["outcome"] == "captured"
+    assert client.get("/api/captures/999").status_code == 404
 
 
 def test_validate_public_url_rejects_private_destinations(
@@ -204,7 +295,8 @@ def test_validate_public_url_rejects_private_destinations(
 ) -> None:
     private_result = [(2, 1, 6, "", ("127.0.0.1", 0))]
     monkeypatch.setattr(
-        "src.api.routes.socket.getaddrinfo", lambda *_args, **_kwargs: private_result
+        "src.services.network_policy.socket.getaddrinfo",
+        lambda *_args, **_kwargs: private_result,
     )
 
     with pytest.raises(ScrapeError, match="public"):
@@ -216,20 +308,44 @@ def test_validate_public_url_accepts_public_destination(
 ) -> None:
     public_result = [(2, 1, 6, "", ("93.184.216.34", 0))]
     monkeypatch.setattr(
-        "src.api.routes.socket.getaddrinfo", lambda *_args, **_kwargs: public_result
+        "src.services.network_policy.socket.getaddrinfo",
+        lambda *_args, **_kwargs: public_result,
     )
 
     validate_public_url("https://example.com")
 
 
-def test_get_publisher_uses_configured_broker() -> None:
-    publisher = get_publisher()
+def test_openapi_documents_typed_capture_success_and_failure_outcomes(api: tuple) -> None:
+    client, _database = api
 
-    assert publisher.url.startswith("amqp://")
+    schema = client.get("/openapi.json").json()
+    scrape = schema["paths"]["/api/scrape"]["post"]
+
+    success_schema = scrape["responses"]["201"]["content"]["application/json"]["schema"]
+    assert success_schema["$ref"].endswith("/ScrapeResponse")
+    for status_code in ("400", "502", "504"):
+        assert scrape["responses"][status_code]["content"]["application/json"]["schema"]
+
+    conflict_schema = scrape["responses"]["409"]["content"]["application/json"]["schema"]
+    conflict_refs = {
+        member["$ref"].rsplit("/", maxsplit=1)[-1] for member in conflict_schema["anyOf"]
+    }
+    assert conflict_refs == {"CaptureErrorResponse", "MessageErrorResponse"}
+    capture_status = schema["paths"]["/api/captures/{capture_id}"]["get"]
+    assert capture_status["responses"]["200"]["content"]["application/json"]["schema"]
+
+
+def test_scrape_routes_capture_through_gateway(api: tuple) -> None:
+    client, database = api
+
+    response = client.post("/api/scrape", json={"url": "https://example.com"})
+
+    assert response.status_code == 201
+    database.gateway.capture.assert_called_once_with("https://example.com/")
 
 
 def test_search_reports_full_match_count_not_page_length(api: tuple) -> None:
-    client, _database, _publisher = api
+    client, _database = api
 
     response = client.get("/api/search", params={"url": "example", "page": 2, "per_page": 1})
 
@@ -240,7 +356,7 @@ def test_search_reports_full_match_count_not_page_length(api: tuple) -> None:
 
 
 def test_search_without_filter_returns_all_scraps(api: tuple) -> None:
-    client, _database, _publisher = api
+    client, _database = api
 
     response = client.get("/api/search")
 
@@ -249,7 +365,7 @@ def test_search_without_filter_returns_all_scraps(api: tuple) -> None:
 
 
 def test_text_content_can_be_looked_up_by_url_or_id(api: tuple) -> None:
-    client, _database, _publisher = api
+    client, _database = api
 
     by_url = client.get("/api/text-content", params={"url": "https://example.com/"})
     by_id = client.get("/api/text-content", params={"content_id": 7})
@@ -261,7 +377,7 @@ def test_text_content_can_be_looked_up_by_url_or_id(api: tuple) -> None:
 
 
 def test_text_content_validates_selector_and_preserves_not_found(api: tuple) -> None:
-    client, database, _publisher = api
+    client, database = api
 
     assert client.get("/api/text-content").status_code == 400
     database.text_by_url = None

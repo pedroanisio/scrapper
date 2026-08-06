@@ -1,4 +1,4 @@
-x-app-environment: &app-environment
+x-data-environment: &data-environment
   DATABASE_TYPE: postgres
   POSTGRES_DB: ${POSTGRES_DB:-scraped_data}
   POSTGRES_USER: ${POSTGRES_USER:-scrapper}
@@ -6,22 +6,69 @@ x-app-environment: &app-environment
   POSTGRES_HOST: db
   POSTGRES_PORT: 5432
   RABBITMQ_URL: amqp://guest:guest@rabbitmq/
+  OUTBOX_POLL_INTERVAL: ${OUTBOX_POLL_INTERVAL:-1.0}
+  OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-100}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+x-capture-environment: &capture-environment
+  BROWSER_HEADLESS: ${BROWSER_HEADLESS:-true}
+  BROWSER_PAGE_LOAD_TIMEOUT: ${BROWSER_PAGE_LOAD_TIMEOUT:-20}
+  BROWSER_CAPTURE_TIMEOUT: ${BROWSER_CAPTURE_TIMEOUT:-90}
+  NAVIGATION_RETRIES: ${NAVIGATION_RETRIES:-3}
+  NAVIGATION_RETRY_DELAY: ${NAVIGATION_RETRY_DELAY:-1.0}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-app-service: &app-service
-  build: .
+  build:
+    context: .
+    target: final
   restart: unless-stopped
-  environment: *app-environment
+  environment: *data-environment
 
 services:
+  capture:
+    build:
+      context: .
+      target: capture
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "src.capture_app:app", "--host", "0.0.0.0", "--port", "5010"]
+    environment: *capture-environment
+    expose:
+      - "5010"
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./docker/chromium-seccomp.json
+    pids_limit: 256
+    shm_size: 2gb
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /home/app/.cache:size=256m,uid=10001,gid=10001
+      - /home/app/.config:size=64m,uid=10001,gid=10001
+      - /home/app/.local:size=64m,uid=10001,gid=10001
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5010/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
   web:
     <<: *app-service
     command: ["python", "-m", "uvicorn", "src.app:app", "--host", "0.0.0.0", "--port", "5006"]
+    environment:
+      <<: *data-environment
+      CAPTURE_SERVICE_URL: http://capture:5010
+      CAPTURE_SERVICE_REQUEST_TIMEOUT: ${CAPTURE_SERVICE_REQUEST_TIMEOUT:-100}
     ports:
       - "127.0.0.1:5006:5006"
     depends_on:
-      db:
+      capture:
         condition: service_healthy
-      rabbitmq:
+      db:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5006/health', timeout=2)"]
@@ -39,21 +86,28 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  outbox_worker:
+    <<: *app-service
+    command: ["python", "-m", "src.workers.outbox_worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
   admin:
     <<: *app-service
     command: ["python", "-m", "src.admin.app"]
     ports:
       - "127.0.0.1:5007:5007"
     environment:
-      <<: *app-environment
+      <<: *data-environment
       ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:?ADMIN_SECRET_KEY must be set}
       SCRAPER_API_URL: http://web:5006/api
     depends_on:
       web:
         condition: service_healthy
       db:
-        condition: service_healthy
-      rabbitmq:
         condition: service_healthy
 
   db:

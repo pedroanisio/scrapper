@@ -30,8 +30,22 @@ class TestLexer:
         toks = lex('extract "x" { field a = $("h1") | attr("href") }')
         kinds = [t.kind for t in toks]
         assert kinds == [
-            "IDENT", "STRING", "LBRACE", "IDENT", "IDENT", "EQ", "SEL", "STRING",
-            "RPAREN", "PIPE", "IDENT", "LPAREN", "STRING", "RPAREN", "RBRACE", "EOF",
+            "IDENT",
+            "STRING",
+            "LBRACE",
+            "IDENT",
+            "IDENT",
+            "EQ",
+            "SEL",
+            "STRING",
+            "RPAREN",
+            "PIPE",
+            "IDENT",
+            "LPAREN",
+            "STRING",
+            "RPAREN",
+            "RBRACE",
+            "EOF",
         ]
         assert toks[1].value == "x"
 

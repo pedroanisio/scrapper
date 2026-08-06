@@ -1,4 +1,5 @@
 import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from src.workers.scrape_worker import (
     extract_text,
     get_database,
+    parse_content_id,
     process_content,
     process_message,
     run_worker,
@@ -26,7 +28,8 @@ def test_process_content_stores_text_when_html_exists() -> None:
     database.get_html_content.return_value = "<p>Hello</p>"
 
     assert process_content(7, database) is True
-    database.store_extracted_text.assert_called_once_with(7, "Hello")
+    database.begin_extraction.assert_called_once_with(7)
+    database.complete_extraction.assert_called_once_with(7, "Hello")
 
 
 def test_process_content_reports_missing_html() -> None:
@@ -34,7 +37,23 @@ def test_process_content_reports_missing_html() -> None:
     database.get_html_content.return_value = None
 
     assert process_content(7, database) is False
-    database.store_extracted_text.assert_not_called()
+    database.begin_extraction.assert_called_once_with(7)
+    database.complete_extraction.assert_not_called()
+    database.fail_extraction.assert_called_once_with(
+        7, error_code="missing_content", message="Stored HTML content was not found."
+    )
+
+
+def test_process_content_persists_sanitized_failure_before_reraising() -> None:
+    database = MagicMock()
+    database.get_html_content.side_effect = RuntimeError("secret parser detail")
+
+    with pytest.raises(RuntimeError, match="secret parser detail"):
+        process_content(7, database)
+
+    database.fail_extraction.assert_called_once_with(
+        7, error_code="RuntimeError", message="Text extraction failed."
+    )
 
 
 def test_get_database_uses_application_settings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -52,16 +71,57 @@ def test_process_message_acknowledges_and_closes_database(
     database = MagicMock()
     database.get_html_content.return_value = "<p>Hello</p>"
     monkeypatch.setattr("src.workers.scrape_worker.get_database", lambda: database)
-    message = MagicMock(body=b"7")
+    message = MagicMock(
+        body=json.dumps({"version": 1, "event_id": 11, "capture_id": 3, "content_id": 7}).encode()
+    )
     context = AsyncMock()
     message.process.return_value = context
 
     asyncio.run(process_message(message))
 
-    message.process.assert_called_once_with(requeue=True)
+    message.process.assert_called_once_with(requeue=False)
     context.__aenter__.assert_awaited_once()
     context.__aexit__.assert_awaited_once()
     database.close.assert_called_once_with()
+
+
+def test_process_message_accepts_legacy_numeric_delivery_during_migration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = MagicMock()
+    database.get_html_content.return_value = "<p>Hello</p>"
+    monkeypatch.setattr("src.workers.scrape_worker.get_database", lambda: database)
+    message = MagicMock(body=b"7")
+    message.process.return_value = AsyncMock()
+
+    asyncio.run(process_message(message))
+
+    database.begin_extraction.assert_called_once_with(7)
+
+
+def test_process_message_rejects_invalid_outbox_envelope_without_requeue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = MagicMock()
+    monkeypatch.setattr("src.workers.scrape_worker.get_database", lambda: database)
+    message = MagicMock(body=b'{"version":1,"event_id":11,"content_id":"seven"}')
+    context = AsyncMock()
+    message.process.return_value = context
+
+    with pytest.raises(ValueError, match="outbox envelope"):
+        asyncio.run(process_message(message))
+
+    message.process.assert_called_once_with(requeue=False)
+    database.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"not-json", b"0", b"\xff", b'{"version":2,"event_id":1,"capture_id":1,"content_id":1}'],
+)
+def test_parse_content_id_rejects_malformed_or_unsupported_messages(body: bytes) -> None:
+    with pytest.raises(ValueError, match="outbox envelope"):
+        parse_content_id(body)
 
 
 def test_run_worker_declares_queue_and_closes_connection() -> None:

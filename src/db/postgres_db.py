@@ -1,8 +1,19 @@
+import json
 from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
 from psycopg import Connection
+
+from src.domain.capture_job import (
+    CaptureRecord,
+    CaptureState,
+    CaptureTransition,
+    OutboxEvent,
+    StoredCapture,
+    validate_transition,
+)
+from src.services.capture import CaptureObservation, CaptureOutcome
 
 from .base_db import BaseDB
 from .database import ContentRow, IDatabase, ScrapRow, ScrapSummaryRow
@@ -90,6 +101,87 @@ class PostgresDB(IDatabase, BaseDB):
                     )
                 """
             )
+            cursor.execute(
+                """
+                    CREATE TABLE IF NOT EXISTS capture_jobs (
+                        id SERIAL PRIMARY KEY,
+                        requested_url TEXT NOT NULL,
+                        final_url TEXT,
+                        state TEXT NOT NULL,
+                        outcome TEXT,
+                        title TEXT NOT NULL DEFAULT '',
+                        elapsed_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+                        content_sha256 TEXT,
+                        error_code TEXT,
+                        message TEXT,
+                        scrap_id INTEGER UNIQUE REFERENCES scraps(id) ON DELETE SET NULL,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+            )
+            cursor.execute(
+                """
+                    CREATE TABLE IF NOT EXISTS capture_transitions (
+                        id SERIAL PRIMARY KEY,
+                        capture_id INTEGER NOT NULL
+                            REFERENCES capture_jobs(id) ON DELETE CASCADE,
+                        from_state TEXT,
+                        to_state TEXT NOT NULL,
+                        occurred_at TIMESTAMPTZ NOT NULL,
+                        error_code TEXT,
+                        message TEXT
+                    )
+                    """
+            )
+            cursor.execute(
+                """
+                    CREATE TABLE IF NOT EXISTS outbox_events (
+                        id SERIAL PRIMARY KEY,
+                        topic TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        published_at TIMESTAMPTZ,
+                        last_error TEXT
+                    )
+                    """
+            )
+            cursor.execute(
+                """
+                    INSERT INTO capture_jobs (
+                        requested_url, final_url, state, outcome, content_sha256,
+                        scrap_id, created_at, updated_at
+                    )
+                    SELECT
+                        s.url,
+                        s.url,
+                        CASE WHEN EXISTS (
+                            SELECT 1 FROM extracted_texts AS et WHERE et.scrap_id = s.id
+                        ) THEN 'ready' ELSE 'captured' END,
+                        'captured',
+                        s.md5_hash,
+                        s.id,
+                        s.timestamp,
+                        s.timestamp
+                    FROM scraps AS s
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM capture_jobs AS cj WHERE cj.scrap_id = s.id
+                    )
+                    """
+            )
+            cursor.execute(
+                """
+                    INSERT INTO capture_transitions (
+                        capture_id, from_state, to_state, occurred_at
+                    )
+                    SELECT cj.id, NULL, cj.state, cj.created_at
+                    FROM capture_jobs AS cj
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM capture_transitions AS ct WHERE ct.capture_id = cj.id
+                    )
+                    """
+            )
 
     def store_scrap(self, url: str, content: str) -> int | None:
         with self.connection.transaction(), self.connection.cursor() as cursor:
@@ -110,6 +202,355 @@ class PostgresDB(IDatabase, BaseDB):
             )
             row = cursor.fetchone()
         return int(row[0]) if row else None
+
+    @staticmethod
+    def _capture_from_row(row: tuple[Any, ...]) -> CaptureRecord:
+        return CaptureRecord(
+            id=int(row[0]),
+            requested_url=str(row[1]),
+            final_url=str(row[2]) if row[2] is not None else None,
+            state=CaptureState(str(row[3])),
+            outcome=CaptureOutcome(str(row[4])) if row[4] is not None else None,
+            title=str(row[5]),
+            elapsed_seconds=float(row[6]),
+            content_sha256=str(row[7]) if row[7] is not None else None,
+            error_code=str(row[8]) if row[8] is not None else None,
+            message=str(row[9]) if row[9] is not None else None,
+            scrap_id=int(row[10]) if row[10] is not None else None,
+            created_at=row[11],
+            updated_at=row[12],
+        )
+
+    def create_capture(self, requested_url: str) -> CaptureRecord:
+        now = datetime.now(UTC)
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                    INSERT INTO capture_jobs (requested_url, state, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                (requested_url, CaptureState.QUEUED, now, now),
+            )
+            row = cursor.fetchone()
+            assert row is not None
+            capture_id = int(row[0])
+            cursor.execute(
+                """
+                    INSERT INTO capture_transitions
+                        (capture_id, from_state, to_state, occurred_at)
+                    VALUES (%s, NULL, %s, %s)
+                    """,
+                (capture_id, CaptureState.QUEUED, now),
+            )
+        capture = self.get_capture(capture_id)
+        assert capture is not None
+        return capture
+
+    def get_capture(self, capture_id: int) -> CaptureRecord | None:
+        row = self._fetchone("SELECT * FROM capture_jobs WHERE id = %s", (capture_id,))
+        return self._capture_from_row(row) if row else None
+
+    def get_capture_for_scrap(self, content_id: int) -> CaptureRecord | None:
+        row = self._fetchone("SELECT * FROM capture_jobs WHERE scrap_id = %s", (content_id,))
+        return self._capture_from_row(row) if row else None
+
+    def get_capture_transitions(self, capture_id: int) -> list[CaptureTransition]:
+        rows = self._fetchall(
+            """
+                SELECT id, capture_id, from_state, to_state, occurred_at, error_code, message
+                FROM capture_transitions WHERE capture_id = %s ORDER BY id
+                """,
+            (capture_id,),
+        )
+        return [
+            CaptureTransition(
+                id=int(row[0]),
+                capture_id=int(row[1]),
+                from_state=CaptureState(row[2]) if row[2] is not None else None,
+                to_state=CaptureState(row[3]),
+                occurred_at=row[4],
+                error_code=str(row[5]) if row[5] is not None else None,
+                message=str(row[6]) if row[6] is not None else None,
+            )
+            for row in rows
+        ]
+
+    def transition_capture(
+        self,
+        capture_id: int,
+        state: CaptureState,
+        *,
+        outcome: CaptureOutcome | None = None,
+        final_url: str | None = None,
+        title: str | None = None,
+        elapsed_seconds: float | None = None,
+        content_sha256: str | None = None,
+        error_code: str | None = None,
+        message: str | None = None,
+    ) -> CaptureRecord:
+        current = self.get_capture(capture_id)
+        if current is None:
+            raise KeyError(f"Capture {capture_id} does not exist")
+        validate_transition(current.state, state)
+        now = datetime.now(UTC)
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                    UPDATE capture_jobs
+                    SET state = %s, outcome = COALESCE(%s, outcome),
+                        final_url = COALESCE(%s, final_url), title = COALESCE(%s, title),
+                        elapsed_seconds = COALESCE(%s, elapsed_seconds),
+                        content_sha256 = COALESCE(%s, content_sha256),
+                        error_code = %s, message = %s, updated_at = %s
+                    WHERE id = %s
+                    """,
+                (
+                    state,
+                    outcome,
+                    final_url,
+                    title,
+                    elapsed_seconds,
+                    content_sha256,
+                    error_code,
+                    message,
+                    now,
+                    capture_id,
+                ),
+            )
+            cursor.execute(
+                """
+                    INSERT INTO capture_transitions
+                        (capture_id, from_state, to_state, occurred_at, error_code, message)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                (capture_id, current.state, state, now, error_code, message),
+            )
+        updated = self.get_capture(capture_id)
+        assert updated is not None
+        return updated
+
+    def complete_capture(
+        self, capture_id: int, observation: CaptureObservation
+    ) -> StoredCapture | None:
+        current = self.get_capture(capture_id)
+        if current is None:
+            raise KeyError(f"Capture {capture_id} does not exist")
+        validate_transition(current.state, CaptureState.CAPTURED)
+        assert observation.content is not None
+        now = datetime.now(UTC)
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                    INSERT INTO scraps (url, content, timestamp, size, md5_hash)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (url, md5_hash) DO NOTHING
+                    RETURNING id
+                    """,
+                (
+                    observation.requested_url,
+                    observation.content,
+                    now,
+                    len(observation.content),
+                    self.generate_content_hash(observation.content),
+                ),
+            )
+            scrap_row = cursor.fetchone()
+            if scrap_row is None:
+                return None
+            content_id = int(scrap_row[0])
+            cursor.execute(
+                """
+                    UPDATE capture_jobs
+                    SET final_url = %s, state = %s, outcome = %s, title = %s,
+                        elapsed_seconds = %s, content_sha256 = %s, error_code = NULL,
+                        message = NULL, scrap_id = %s, updated_at = %s
+                    WHERE id = %s
+                    """,
+                (
+                    observation.final_url,
+                    CaptureState.CAPTURED,
+                    observation.outcome,
+                    observation.title,
+                    observation.elapsed_seconds,
+                    observation.content_sha256,
+                    content_id,
+                    now,
+                    capture_id,
+                ),
+            )
+            cursor.execute(
+                """
+                    INSERT INTO capture_transitions
+                        (capture_id, from_state, to_state, occurred_at)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                (capture_id, current.state, CaptureState.CAPTURED, now),
+            )
+            cursor.execute(
+                """
+                    INSERT INTO outbox_events (topic, payload, created_at)
+                    VALUES ('scrape_queue', '', %s)
+                    RETURNING id
+                    """,
+                (now,),
+            )
+            outbox_row = cursor.fetchone()
+            assert outbox_row is not None
+            outbox_event_id = int(outbox_row[0])
+            payload = json.dumps(
+                {
+                    "version": 1,
+                    "event_id": outbox_event_id,
+                    "capture_id": capture_id,
+                    "content_id": content_id,
+                },
+                separators=(",", ":"),
+                sort_keys=True,
+            )
+            cursor.execute(
+                "UPDATE outbox_events SET payload = %s WHERE id = %s",
+                (payload, outbox_event_id),
+            )
+        return StoredCapture(content_id=content_id, outbox_event_id=outbox_event_id)
+
+    def list_pending_outbox_events(self, limit: int) -> list[OutboxEvent]:
+        rows = self._fetchall(
+            """
+                SELECT id, topic, payload, attempts, created_at, published_at, last_error
+                FROM outbox_events WHERE published_at IS NULL ORDER BY id LIMIT %s
+                """,
+            (limit,),
+        )
+        return [OutboxEvent(*row) for row in rows]
+
+    def mark_outbox_published(self, event_id: int) -> None:
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                    UPDATE outbox_events
+                    SET published_at = %s, attempts = attempts + 1, last_error = NULL
+                    WHERE id = %s AND published_at IS NULL
+                    """,
+                (datetime.now(UTC), event_id),
+            )
+
+    def mark_outbox_failed(self, event_id: int, error_code: str) -> None:
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                    UPDATE outbox_events SET attempts = attempts + 1, last_error = %s
+                    WHERE id = %s AND published_at IS NULL
+                    """,
+                (error_code, event_id),
+            )
+
+    def begin_extraction(self, content_id: int) -> CaptureRecord | None:
+        capture = self.get_capture_for_scrap(content_id)
+        if capture is None:
+            return None
+        if capture.state in {CaptureState.READY, CaptureState.FAILED}:
+            capture = self.transition_capture(capture.id, CaptureState.CAPTURED)
+        if capture.state is CaptureState.CAPTURED:
+            capture = self.transition_capture(capture.id, CaptureState.EXTRACTING)
+        return capture
+
+    def complete_extraction(self, content_id: int, text_content: str) -> CaptureRecord | None:
+        capture = self.get_capture_for_scrap(content_id)
+        if capture is None:
+            self.store_extracted_text(content_id, text_content)
+            return None
+        validate_transition(capture.state, CaptureState.READY)
+        now = datetime.now(UTC)
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                    INSERT INTO extracted_texts (scrap_id, text_content)
+                    VALUES (%s, %s)
+                    ON CONFLICT (scrap_id)
+                    DO UPDATE SET text_content = excluded.text_content
+                    """,
+                (content_id, text_content),
+            )
+            cursor.execute(
+                """
+                    UPDATE capture_jobs
+                    SET state = %s, error_code = NULL, message = NULL, updated_at = %s
+                    WHERE id = %s
+                    """,
+                (CaptureState.READY, now, capture.id),
+            )
+            cursor.execute(
+                """
+                    INSERT INTO capture_transitions
+                        (capture_id, from_state, to_state, occurred_at)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                (capture.id, capture.state, CaptureState.READY, now),
+            )
+        return self.get_capture(capture.id)
+
+    def fail_extraction(
+        self, content_id: int, *, error_code: str, message: str
+    ) -> CaptureRecord | None:
+        capture = self.get_capture_for_scrap(content_id)
+        if capture is None:
+            return None
+        return self.transition_capture(
+            capture.id, CaptureState.FAILED, error_code=error_code, message=message
+        )
+
+    def enqueue_extraction(self, content_id: int) -> int | None:
+        capture = self.get_capture_for_scrap(content_id)
+        if capture is None:
+            return None
+        requires_transition = capture.state is not CaptureState.CAPTURED
+        if requires_transition:
+            validate_transition(capture.state, CaptureState.CAPTURED)
+        now = datetime.now(UTC)
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            if requires_transition:
+                cursor.execute(
+                    """
+                        UPDATE capture_jobs
+                        SET state = %s, error_code = NULL, message = NULL, updated_at = %s
+                        WHERE id = %s
+                        """,
+                    (CaptureState.CAPTURED, now, capture.id),
+                )
+                cursor.execute(
+                    """
+                        INSERT INTO capture_transitions
+                            (capture_id, from_state, to_state, occurred_at)
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                    (capture.id, capture.state, CaptureState.CAPTURED, now),
+                )
+            cursor.execute(
+                """
+                    INSERT INTO outbox_events (topic, payload, created_at)
+                    VALUES ('scrape_queue', '', %s)
+                    RETURNING id
+                    """,
+                (now,),
+            )
+            row = cursor.fetchone()
+            assert row is not None
+            event_id = int(row[0])
+            payload = json.dumps(
+                {
+                    "version": 1,
+                    "event_id": event_id,
+                    "capture_id": capture.id,
+                    "content_id": content_id,
+                },
+                separators=(",", ":"),
+                sort_keys=True,
+            )
+            cursor.execute(
+                "UPDATE outbox_events SET payload = %s WHERE id = %s", (payload, event_id)
+            )
+        return event_id
 
     def store_extracted_text(self, content_id: int, text_content: str) -> None:
         with self.connection.transaction(), self.connection.cursor() as cursor:
@@ -189,19 +630,27 @@ class PostgresDB(IDatabase, BaseDB):
     ) -> list[ScrapSummaryRow]:
         query = """
             SELECT s.id, s.url, s.timestamp, s.size,
-                   EXISTS (SELECT 1 FROM extracted_texts AS et WHERE et.scrap_id = s.id)
+                   COALESCE(
+                       cj.state,
+                       CASE WHEN EXISTS (
+                           SELECT 1 FROM extracted_texts AS et WHERE et.scrap_id = s.id
+                       ) THEN 'ready' ELSE 'captured' END
+                   )
             FROM scraps AS s
+            LEFT JOIN capture_jobs AS cj ON cj.scrap_id = s.id
             {where}
             ORDER BY s.id DESC
             LIMIT %s OFFSET %s
             """
         offset = (page - 1) * per_page
         if url_contains is None:
-            return self._fetchall(query.format(where=""), (per_page, offset))
-        return self._fetchall(
-            query.format(where="WHERE s.url LIKE %s"),
-            (f"%{url_contains}%", per_page, offset),
-        )
+            rows = self._fetchall(query.format(where=""), (per_page, offset))
+        else:
+            rows = self._fetchall(
+                query.format(where="WHERE s.url LIKE %s"),
+                (f"%{url_contains}%", per_page, offset),
+            )
+        return [(row[0], row[1], row[2], row[3], CaptureState(str(row[4]))) for row in rows]
 
     def get_text_content_by_url(self, url: str) -> str | None:
         row = self._fetchone(

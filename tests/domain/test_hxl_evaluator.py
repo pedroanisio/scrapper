@@ -93,8 +93,10 @@ class TestScalarOps:
         assert value('field v = $("h1") | text | int') is None
 
     def test_unimplemented_scalar_op_raises(self) -> None:
-        ev = Evaluator(compile_rule('extract "t" { field a = @self | text }'),
-                       BeautifulSoup("<p>x</p>", "lxml"))
+        ev = Evaluator(
+            compile_rule('extract "t" { field a = @self | text }'),
+            BeautifulSoup("<p>x</p>", "lxml"),
+        )
         with pytest.raises(HxlError, match="unimplemented operator"):
             ev.scalar_op("frobnicate", [], "x")
 
@@ -118,9 +120,7 @@ class TestSelectionOps:
         assert got == "Alpha"
 
     def test_reject_excludes_structural_matches(self) -> None:
-        got = value(
-            'field v = $("li.item") | reject("li.ad") | text | collapse | all | join("|")'
-        )
+        got = value('field v = $("li.item") | reject("li.ad") | text | collapse | all | join("|")')
         assert got == "Alpha A|Beta"
 
     def test_has_keeps_only_matching_containers(self) -> None:
@@ -156,7 +156,7 @@ class TestSourcesAndBlocks:
         assert data["b"][0]["cls"] == ["item"]
 
     def test_unknown_axis_yields_nothing(self) -> None:
-        assert value('field v = ^sibling | text') is None
+        assert value("field v = ^sibling | text") is None
 
     def test_select_on_non_tag_context_yields_nothing(self) -> None:
         data, _ = run('block b = $("h1") | text { field inner = $("span") | text }')
@@ -193,9 +193,7 @@ class TestDiagnostics:
         assert any("required value missing" in e for e in diag.errors)
 
     def test_coverage_hits_and_report_flags(self) -> None:
-        _, diag = run(
-            'field good = $("h1") | text field dead = $("#nope") | text | required'
-        )
+        _, diag = run('field good = $("h1") | text field dead = $("#nope") | text | required')
         out = report(diag)
         assert "[  OK] t.good" in out
         assert "[DEAD] t.dead" in out

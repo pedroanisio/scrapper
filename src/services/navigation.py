@@ -25,6 +25,7 @@ class Navigator:
             "//*[contains(text(), 'You need to enable JavaScript to run this app.')]"
         ),
         sleeper: Callable[[float], None] = time.sleep,
+        abort_reason: Callable[[], str | None] | None = None,
     ) -> None:
         self.driver = driver
         self.url = url
@@ -33,11 +34,15 @@ class Navigator:
         self.page_load_timeout = page_load_timeout
         self.js_check_xpath = js_check_xpath
         self.sleeper = sleeper
+        self.abort_reason = abort_reason or (lambda: None)
 
     def navigate(self) -> bool:
         """Return true when navigation and the JavaScript readiness check succeed."""
         for attempt in range(self.max_retries):
-            if self.attempt_navigation() and self.check_js_loaded():
+            navigated = self.attempt_navigation()
+            if self.abort_reason() is not None:
+                return False
+            if navigated and self.check_js_loaded():
                 return True
             if attempt + 1 < self.max_retries:
                 self.sleeper(self.retry_delay)

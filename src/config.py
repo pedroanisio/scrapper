@@ -3,7 +3,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,9 +54,28 @@ class Settings(BaseSettings):
     rabbitmq_url: str = Field(
         default="amqp://guest:guest@rabbitmq/", description="AMQP connection URL"
     )
+    outbox_poll_interval: float = Field(
+        default=1.0,
+        gt=0,
+        description="Seconds the outbox dispatcher waits between delivery batches",
+    )
+    outbox_batch_size: int = Field(
+        default=100,
+        ge=1,
+        description="Maximum pending outbox events attempted in one delivery batch",
+    )
     scraper_api_url: str = Field(
         default="http://web:5006/api",
         description="Base URL the admin UI uses to reach the scraper API",
+    )
+    capture_service_url: AnyHttpUrl | None = Field(
+        default=None,
+        description=("Private base URL for the isolated capture service; local capture when unset"),
+    )
+    capture_service_request_timeout: int = Field(
+        default=100,
+        ge=1,
+        description="HTTP timeout for isolated capture requests; keep above capture deadline",
     )
     admin_secret_key: SecretStr = Field(
         default=SecretStr("change-me"), description="Flask session signing secret"
@@ -64,6 +83,13 @@ class Settings(BaseSettings):
     browser_headless: bool = Field(default=True, description="Run Chrome without a visible window")
     browser_page_load_timeout: int = Field(
         default=20, ge=1, description="Page-load timeout in seconds"
+    )
+    browser_capture_timeout: int = Field(
+        default=90,
+        ge=1,
+        description=(
+            "Hard whole-capture deadline in seconds, including browser startup and teardown"
+        ),
     )
     navigation_retries: int = Field(default=3, ge=1, description="Maximum page-load attempts")
     navigation_retry_delay: float = Field(

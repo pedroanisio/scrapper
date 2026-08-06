@@ -24,7 +24,15 @@
     <dt>Extraction</dt>
     <dd>{% if text %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</dd>
   </div>
+  <div>
+    <dt>Capture state</dt>
+    <dd>{% if capture %}<span class="badge {{ 'yes' if capture.state == 'ready' else 'no' if capture.state == 'failed' else '' }}">{{ capture.state }}</span>{% else %}<span class="badge no">unknown</span>{% endif %}</dd>
+  </div>
 </dl>
+
+{% if capture and (capture.error_code or capture.message) %}
+<div class="flash error"><strong>{{ capture.error_code or 'capture_error' }}</strong>{% if capture.message %}: {{ capture.message }}{% endif %}</div>
+{% endif %}
 
 <div class="actions">
   <form class="inline" method="get" action="{{ url_for('download_html', scrap_id=scrap.id) }}">
@@ -62,6 +70,19 @@
   <summary>▸ Raw HTML{% if scrap.content_truncated %} — first {{ scrap.content_preview | length | compact }} chars shown, download for the full document{% endif %}</summary>
   <pre>{{ scrap.content_preview }}</pre>
 </details>
+
+{% if transitions %}
+<details>
+  <summary>▸ Capture state history</summary>
+  <ol>
+    {% for transition in transitions %}
+    <li><span class="mono">{{ transition.from_state or 'created' }} → {{ transition.to_state }}</span>
+        <span class="muted">{{ transition.occurred_at }}</span>{% if transition.error_code %}
+        <span class="badge no">{{ transition.error_code }}</span>{% endif %}</li>
+    {% endfor %}
+  </ol>
+</details>
+{% endif %}
 
 <script>
   document.querySelectorAll("[data-copy-url]").forEach((button) => {

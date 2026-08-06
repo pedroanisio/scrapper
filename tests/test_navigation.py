@@ -60,3 +60,20 @@ def test_check_js_loaded_detects_javascript_placeholder() -> None:
 
     assert navigator.check_js_loaded() is True
     assert navigator.check_js_loaded() is False
+
+
+def test_navigator_stops_retries_when_request_guard_blocks_a_redirect() -> None:
+    sleeper = MagicMock()
+    blocked_url = MagicMock(return_value="http://127.0.0.1/admin")
+    navigator = Navigator(
+        MagicMock(),
+        "https://example.com/redirect",
+        max_retries=3,
+        sleeper=sleeper,
+        abort_reason=blocked_url,
+    )
+    navigator.attempt_navigation = MagicMock(return_value=False)
+
+    assert navigator.navigate() is False
+    navigator.attempt_navigation.assert_called_once_with()
+    sleeper.assert_not_called()

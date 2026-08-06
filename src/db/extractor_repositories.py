@@ -3,6 +3,7 @@
 Implements src.domain.extraction.ports over the adapter-owned connection
 (shared with SQLiteDB/PostgresDB, which own the schema in create_table).
 """
+
 from __future__ import annotations
 
 import json
@@ -135,9 +136,7 @@ class SqliteExtractorRepository:
 
     def delete(self, extractor_id: int) -> bool:
         with self.connection:
-            cursor = self.connection.execute(
-                "DELETE FROM extractors WHERE id = ?", (extractor_id,)
-            )
+            cursor = self.connection.execute("DELETE FROM extractors WHERE id = ?", (extractor_id,))
         return cursor.rowcount > 0
 
 
@@ -364,8 +363,7 @@ class PostgresExtractionResultRepository:
     def list_for_scrap(self, scrap_id: int) -> list[ExtractionResult]:
         with self.connection.cursor() as cursor:
             cursor.execute(
-                f"SELECT {_RESULT_COLUMNS} FROM extraction_results "
-                "WHERE scrap_id = %s ORDER BY id",
+                f"SELECT {_RESULT_COLUMNS} FROM extraction_results WHERE scrap_id = %s ORDER BY id",
                 (scrap_id,),
             )
             rows = cursor.fetchall()

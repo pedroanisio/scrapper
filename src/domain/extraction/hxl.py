@@ -6,6 +6,7 @@ Architecture (5 stages, each independently testable):
     source -> [1 lex] -> tokens -> [2 parse] -> AST -> [3 check] -> plan
            -> [4 eval against DOM] -> records -> [5 diagnose] -> report
 """
+
 from __future__ import annotations
 
 import re
@@ -22,20 +23,20 @@ from bs4.element import Tag
 # --------------------------------------------------------------------------
 
 TOKEN_SPEC = [
-    ("WS",      r"[ \t\r\n]+"),
+    ("WS", r"[ \t\r\n]+"),
     ("COMMENT", r"#[^\n]*"),
-    ("STRING",  r'"(?:[^"\\]|\\.)*"'),
-    ("SEL",     r"\$\("),
-    ("SELF",    r"@self"),
-    ("AXIS",    r"\^[a-z]+"),
-    ("IDENT",   r"[A-Za-z_][A-Za-z0-9_]*"),
-    ("PIPE",    r"\|"),
-    ("EQ",      r"="),
-    ("LBRACE",  r"\{"),
-    ("RBRACE",  r"\}"),
-    ("LPAREN",  r"\("),
-    ("RPAREN",  r"\)"),
-    ("COMMA",   r","),
+    ("STRING", r'"(?:[^"\\]|\\.)*"'),
+    ("SEL", r"\$\("),
+    ("SELF", r"@self"),
+    ("AXIS", r"\^[a-z]+"),
+    ("IDENT", r"[A-Za-z_][A-Za-z0-9_]*"),
+    ("PIPE", r"\|"),
+    ("EQ", r"="),
+    ("LBRACE", r"\{"),
+    ("RBRACE", r"\}"),
+    ("LPAREN", r"\("),
+    ("RPAREN", r"\)"),
+    ("COMMA", r","),
 ]
 MASTER = re.compile("|".join(f"(?P<{n}>{p})" for n, p in TOKEN_SPEC))
 
@@ -74,6 +75,7 @@ def lex(src: str) -> list[Token]:
 # 2. AST + PARSER
 # --------------------------------------------------------------------------
 
+
 @dataclass
 class Op:
     name: str
@@ -83,7 +85,7 @@ class Op:
 
 @dataclass
 class Pipeline:
-    source: tuple[str, str]      # ("sel", css) | ("self", "") | ("axis", name)
+    source: tuple[str, str]  # ("sel", css) | ("self", "") | ("axis", name)
     ops: list[Op]
     line: int
 
@@ -97,14 +99,14 @@ class Field:
 @dataclass
 class Block:
     name: str
-    pipe: Pipeline               # anchor query: one record per matched node
+    pipe: Pipeline  # anchor query: one record per matched node
     body: list[Decl]
 
 
 @dataclass
 class Keep:
     target: str
-    kind: str                    # "exists" | "matches"
+    kind: str  # "exists" | "matches"
     arg: str | None
     line: int
 
@@ -196,7 +198,7 @@ class Parser:
         ops: list[Op] = []
         while self.peek().kind == "PIPE":
             self.next()
-            if self.peek().kind == "SEL":          # $("css") is sugar for select("css")
+            if self.peek().kind == "SEL":  # $("css") is sugar for select("css")
                 tok2 = self.next()
                 ops.append(Op("select", [self.expect("STRING").value], tok2.line))
                 self.expect("RPAREN")
@@ -219,11 +221,31 @@ class Parser:
 # --------------------------------------------------------------------------
 
 OP_ARITY = {
-    "text": 0, "html": 0, "attr": 1, "trim": 0, "collapse": 0, "absolute": 0,
-    "lower": 0, "upper": 0, "replace": 2, "match": 1, "default": 1, "split": 1,
-    "join": 1, "int": 0, "all": 0, "first": 0, "unique": 0,
-    "required": 0, "optional": 0, "closest": 1, "parent": 0, "select": 1,
-    "reject": 1, "has": 1, "nonempty": 0,
+    "text": 0,
+    "html": 0,
+    "attr": 1,
+    "trim": 0,
+    "collapse": 0,
+    "absolute": 0,
+    "lower": 0,
+    "upper": 0,
+    "replace": 2,
+    "match": 1,
+    "default": 1,
+    "split": 1,
+    "join": 1,
+    "int": 0,
+    "all": 0,
+    "first": 0,
+    "unique": 0,
+    "required": 0,
+    "optional": 0,
+    "closest": 1,
+    "parent": 0,
+    "select": 1,
+    "reject": 1,
+    "has": 1,
+    "nonempty": 0,
 }
 
 
@@ -273,10 +295,11 @@ def check(prog: Program) -> list[str]:
 # 4. EVALUATOR
 # --------------------------------------------------------------------------
 
+
 @dataclass
 class Diag:
     errors: list[str] = dc_field(default_factory=list)
-    coverage: dict[str, list[int]] = dc_field(default_factory=dict)   # path -> [hits, total]
+    coverage: dict[str, list[int]] = dc_field(default_factory=dict)  # path -> [hits, total]
     dropped: int = 0
 
     def hit(self, path: str, ok: bool) -> None:
@@ -346,7 +369,7 @@ class Evaluator:
 
     def apply_ops(self, vals: list[Any], ops: list[Op], path: str, many: bool) -> Any:
         many = many or any(o.name == "all" for o in ops)
-        if not vals:                               # empty selection still honours default
+        if not vals:  # empty selection still honours default
             d = next((o for o in ops if o.name == "default"), None)
             if d:
                 return [d.args[0]] if many else d.args[0]
@@ -368,16 +391,24 @@ class Evaluator:
                         out.extend(v.select(a[0]))
                 vals = out
                 continue
-            if n == "reject":                       # structural exclusion
-                vals = [v for v in vals if not (isinstance(v, Tag) and
-                        v.parent is not None and v in v.parent.select(a[0]))]
+            if n == "reject":  # structural exclusion
+                vals = [
+                    v
+                    for v in vals
+                    if not (
+                        isinstance(v, Tag) and v.parent is not None and v in v.parent.select(a[0])
+                    )
+                ]
                 continue
             if n == "has":
                 vals = [v for v in vals if isinstance(v, Tag) and v.select_one(a[0])]
                 continue
             if n == "nonempty":
-                vals = [v for v in vals if str(
-                    v.get_text(" ", strip=True) if isinstance(v, Tag) else v).strip()]
+                vals = [
+                    v
+                    for v in vals
+                    if str(v.get_text(" ", strip=True) if isinstance(v, Tag) else v).strip()
+                ]
                 continue
             if n == "parent":
                 vals = [v.parent for v in vals if getattr(v, "parent", None)]
@@ -447,6 +478,7 @@ class Evaluator:
 # --------------------------------------------------------------------------
 # 5. DRIVER
 # --------------------------------------------------------------------------
+
 
 def compile_rule(src: str) -> Program:
     prog = Parser(lex(src)).parse()
