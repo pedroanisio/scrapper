@@ -41,6 +41,37 @@ class SQLiteDB(IDatabase, BaseDB):
                 )
                 """
             )
+            self.connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS extractors (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    scope_kind TEXT NOT NULL,
+                    scope_value TEXT NOT NULL,
+                    rule_source TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            self.connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS extraction_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scrap_id INTEGER NOT NULL
+                        REFERENCES scraps(id) ON DELETE CASCADE,
+                    extractor_id INTEGER NOT NULL
+                        REFERENCES extractors(id) ON DELETE CASCADE,
+                    rule_hash TEXT NOT NULL,
+                    records TEXT,
+                    errors TEXT NOT NULL,
+                    dropped INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(scrap_id, extractor_id)
+                )
+                """
+            )
 
     def store_scrap(self, url: str, content: str) -> int | None:
         try:
