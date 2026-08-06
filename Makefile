@@ -3,7 +3,7 @@ PYTHON := .venv/bin/python
 RUFF := .venv/bin/ruff
 MYPY := .venv/bin/mypy
 
-.PHONY: help install lint format-check typecheck test check run worker admin compose-up
+.PHONY: help install lint format-check typecheck test docs-gen docs-check check run worker admin compose-up
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "%-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -24,7 +24,13 @@ typecheck: ## Run strict mypy checks over the application package
 test: ## Run the full suite with the enforced 90 percent coverage floor
 	$(PYTHON) -m pytest
 
-check: lint format-check typecheck test ## Run the same quality gates as CI
+docs-gen: ## Regenerate .env.example and the README config table from src/config.py
+	$(PYTHON) scripts/gen_config_docs.py
+
+docs-check: ## Fail when generated config docs drift from src/config.py
+	$(PYTHON) scripts/gen_config_docs.py --check
+
+check: lint format-check typecheck test docs-check ## Run the same quality gates as CI
 
 run: ## Start the FastAPI service on port 5006
 	$(PYTHON) -m uvicorn src.app:app --host 0.0.0.0 --port 5006 --reload

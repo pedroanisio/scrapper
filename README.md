@@ -105,17 +105,30 @@ uv run scrapper text --pretty
 
 ## Configuration
 
-Copy `.env.example` to `.env`. Important variables include:
+Copy `.env.example` to `.env`. The table below is generated from
+`src/config.py` by `make docs-gen` — do not edit it by hand.
 
-| Variable | Default | Meaning |
+<!-- config:start -->
+| Variable | Default | Description |
 | --- | --- | --- |
-| `DATABASE_TYPE` | `sqlite` | `sqlite` or `postgres` |
-| `SQLITE_PATH` | `scrapper.db` | Local database path |
-| `POSTGRES_*` | development values | PostgreSQL connection fields |
-| `RABBITMQ_URL` | local Compose broker | AMQP connection URL |
-| `BROWSER_HEADLESS` | `true` | Run Chrome without a visible window |
-| `NAVIGATION_RETRIES` | `3` | Maximum page-load attempts |
+| `APP_NAME` | `Scrapper API` | Service title shown in API docs |
+| `APP_VERSION` | `2.0.0` | Reported service version; defaults to the installed package version |
+| `DATABASE_TYPE` | `sqlite` | Persistence backend: `sqlite` or `postgres` |
+| `SQLITE_PATH` | `scrapper.db` | SQLite database file path |
+| `POSTGRES_DB` | `database` | PostgreSQL database name |
+| `POSTGRES_USER` | `user` | PostgreSQL role name |
+| `POSTGRES_PASSWORD` | `password` | PostgreSQL role password |
+| `POSTGRES_HOST` | `db` | PostgreSQL host name |
+| `POSTGRES_PORT` | `5432` | PostgreSQL TCP port |
+| `RABBITMQ_URL` | `amqp://guest:guest@rabbitmq/` | AMQP connection URL |
+| `SCRAPER_API_URL` | `http://web:5006/api` | Base URL the admin UI uses to reach the scraper API |
 | `ADMIN_SECRET_KEY` | `change-me` | Flask session signing secret |
+| `BROWSER_HEADLESS` | `true` | Run Chrome without a visible window |
+| `BROWSER_PAGE_LOAD_TIMEOUT` | `20` | Page-load timeout in seconds |
+| `NAVIGATION_RETRIES` | `3` | Maximum page-load attempts |
+| `NAVIGATION_RETRY_DELAY` | `1.0` | Delay between navigation retries in seconds |
+| `LOG_LEVEL` | `INFO` | Root log level for all processes |
+<!-- config:end -->
 
 > [!WARNING]
 > `.env` was historically tracked. Rotate any credential that has appeared in repository history; deleting the current file does not remove old Git objects.
@@ -129,6 +142,7 @@ make lint
 make format-check
 make typecheck
 make test
+make docs-check
 ```
 
 Pytest measures all of `src`, including branches, and fails below 90% total coverage.

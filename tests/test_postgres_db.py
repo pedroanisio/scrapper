@@ -31,6 +31,7 @@ def test_postgres_connects_and_creates_schema() -> None:
         password="secret",
         host="postgres",
         port=5433,
+        autocommit=True,
     )
     assert cursor.execute.call_count == 2
 

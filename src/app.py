@@ -2,12 +2,13 @@ from fastapi import FastAPI
 
 from src.api.routes import router
 from src.api.schemas import HealthResponse
-from src.config import Settings
+from src.config import Settings, configure_logging
 from src.config import settings as default_settings
 
 
 def create_app(settings: Settings = default_settings) -> FastAPI:
     """Build the ASGI application without performing external I/O."""
+    configure_logging(settings.log_level)
     application = FastAPI(
         title=settings.app_name,
         version=settings.app_version,

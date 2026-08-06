@@ -6,7 +6,7 @@ import aio_pika
 from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
 from bs4 import BeautifulSoup
 
-from src.config import settings
+from src.config import configure_logging, settings
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 
@@ -66,6 +66,8 @@ async def run_worker(
 
 
 async def main() -> None:  # pragma: no cover - process entrypoint
+    configure_logging()
+    logger.info("Worker started; waiting for extraction messages")
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     await run_worker(connection)
 

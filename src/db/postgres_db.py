@@ -21,12 +21,16 @@ class PostgresDB(IDatabase, BaseDB):
         *,
         connection: Connection[Any] | None = None,
     ) -> None:
+        # autocommit=True: without it, any read opens an implicit transaction,
+        # transaction() blocks degrade to savepoints inside it, and close()
+        # rolls everything back. Writes stay atomic via transaction().
         self.connection = connection or psycopg.connect(
             dbname=db_name,
             user=user,
             password=password,
             host=host,
             port=port,
+            autocommit=True,
         )
         self.create_table()
 

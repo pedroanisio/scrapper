@@ -35,3 +35,6 @@ jobs:
 
       - name: Test with coverage
         run: uv run pytest
+
+      - name: Config docs drift gate
+        run: uv run python scripts/gen_config_docs.py --check
