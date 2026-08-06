@@ -41,6 +41,12 @@ All notable changes to Scrapper are recorded here. Versions follow semantic vers
 
 ### Fixed
 
+- The interaction container now runs with Docker's minimal init process so
+  terminated Chromium descendants are reaped between operator sessions instead
+  of accumulating as zombies against the container's PID limit.
+- HXL `attr()` now normalizes multi-valued HTML attributes (`class`, `rel`,
+  `headers`, and similar token lists) to space-joined strings before scalar or
+  list operators run, preventing type errors and leaked Python list syntax.
 - A single unresolvable third-party subresource no longer fails an entire capture. Pages loading dead trackers, ad hosts, or DNS-filtered beacons previously returned `blocked_by_policy` even though the document rendered correctly; `https://valor.globo.com/...` failed this way on `globo-ab.globo.com`. The subresource request is still refused (Chrome receives `NAME_NOT_RESOLVED` and fetches nothing) — only the verdict on the overall capture changed. Private, loopback, and mixed-answer destinations still hard-block at every enforcement point, and the navigation target itself still requires successful resolution.
 - Blocked-capture messages now name the destination that was refused and the specific rule it violated (`Navigation attempted a non-public destination: http://169.254.169.254/… (hostname must resolve only to public addresses).`) instead of a bare verdict, so an operator can tell which of a page's many requests tripped the guard. The message reaches the admin banner unchanged.
 - Selenium's Chrome DevTools request guard now disarms before connection teardown, ignores callbacks from superseded drivers, and tolerates an already-closed connection so a queued `RequestPaused` event cannot kill the listener thread or contaminate a later retry.
@@ -50,11 +56,14 @@ All notable changes to Scrapper are recorded here. Versions follow semantic vers
 
 - Rebuilt and deployed all ten Compose services to the local authorized lab, including dedicated `capture_worker`, single-replica `scheduler_worker`, and isolated `interaction` processes; API, admin, PostgreSQL, RabbitMQ, capture, and interaction health checks reached steady state.
 - Submitted a queue-first REST capture and observed `queued → navigating → captured → extracting → ready`; verified extracted text, a temporary exact-scope HXL result (`{"title":"Example Domain"}`), dry-run parity, and the corresponding admin pages.
-- Fired a real cron slot through the scheduler worker and recorded an independent capture/run with `unchanged: true` and content-addressed reuse, then verified pause/resume semantics.
+- Fired two real cron slots through the scheduler worker: the first stored fresh content and the second recorded `unchanged: true` while reusing the first content ID. The shared crawl ledger recorded the domain turn with no leaked slot lease, and MCP pause/resume semantics remained aligned.
 - Exercised all seventeen MCP tools against the deployed database: queue acceptance and polling reached `ready`, provenance remained `untrusted-web-content`, sliced text was readable, schedule create/read/list/update/history/delete shared REST behavior, and interaction start/status/resolve/cancel preserved the return-once viewer boundary.
-- Exercised the authenticated REST noVNC lifecycle with an authorized deterministic page: start returned an active tokenized localhost viewer, the viewer responded successfully, status did not replay `viewer_url`, resolve produced `resolved → captured → ready`, and the mode-`0600` websockify token map was empty afterward.
+- Exercised authenticated REST and MCP noVNC lifecycles with authorized deterministic pages: start returned an active tokenized localhost viewer, the loopback noVNC surface served successfully, status did not replay `viewer_url`, resolve produced `resolved → captured → ready`, and cancel produced `cancelled → failed`. The mode-`0600` websockify token map was empty afterward.
 - Confirmed loopback and unresolvable navigation targets were accepted durably then ended as `blocked_by_policy`; a deterministic public fixture with one `.invalid` subresource reached `ready` while persisting that refused URL in `unresolved_resources` through the isolated HTTP boundary.
-- Reconfirmed the capture and interaction containers' non-root, read-only, capability-free, no-new-privileges, seccomp, PID, shared-memory, and credential-isolation controls. Removed exactly nine validation captures, three interaction sessions, one schedule, one extractor, five scraps, and ten outbox events; all marker-residue counts returned zero.
+- Ran all 89 PostgreSQL-backed repository, schema-parity, upgrade-parity, and
+  scheduler contract tests against an isolated database on the deployed
+  PostgreSQL engine, then removed that database.
+- Reconfirmed the capture and interaction containers' non-root, read-only, capability-free, no-new-privileges, seccomp, PID, shared-memory, and credential-isolation controls. Docker init reaped every headed-browser descendant after both resolve and cancel (`0` live, `0` zombie). Removed exactly ten validation captures, three interaction sessions, one schedule, one extractor, four extraction results, six scraps/text rows, and eleven outbox events; all marker-residue counts returned zero while three pre-existing schedules remained.
 
 ### Known limitations
 

@@ -45,13 +45,17 @@ or in `.mcp.json`:
 {
   "mcpServers": {
     "scrapper": {
-      "command": "python",
-      "args": ["-m", "src.mcp_server"],
-      "cwd": "/path/to/scrapper"
+      "command": ".venv/bin/scrapper-mcp",
+      "args": [],
+      "env": {}
     }
   }
 }
 ```
+
+The repository commits that exact project-local `.mcp.json`; run the client
+from the repository root after `make install` so the virtual-environment
+entrypoint resolves.
 
 ## Tools
 

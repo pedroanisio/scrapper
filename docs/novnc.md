@@ -181,6 +181,10 @@ never expose raw VNC or unauthenticated noVNC publicly.
 - noVNC disconnects: verify the exact return-once URL, the session TTL, the SSH
   tunnel, and `docker compose ps interaction`. A refreshed status response
   intentionally cannot regenerate the URL.
+- Chromium descendants remain after a session closes: verify the resolved
+  Compose configuration retains `init: true` for `interaction`. The init
+  process must reap browser children between sessions; do not remove it while
+  the container keeps a finite PID limit.
 - Successful resolve but no text yet: poll the capture through `captured →
   extracting → ready`; interaction resolve commits an outbox event but does not
   perform extraction inside the operator request.
@@ -190,8 +194,8 @@ never expose raw VNC or unauthenticated noVNC publicly.
 Run `make check`, then build and inspect the deployment with
 `docker compose config --quiet` and `docker compose up --build -d`. Validate an
 authorized deterministic challenge fixture end to end, confirm the token file
-becomes empty after close, and remove only the test records created by the
-validation.
+becomes empty after close, confirm no zombie Chromium processes remain, and
+remove only the test records created by the validation.
 
 For rollback, stop `web` and `interaction` together so no manual snapshot is in
 flight. The additive `interaction_sessions` table can remain; older releases

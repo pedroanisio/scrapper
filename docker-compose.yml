@@ -61,6 +61,7 @@ services:
       context: .
       target: interaction
     restart: unless-stopped
+    init: true
     environment:
       BROWSER_PAGE_LOAD_TIMEOUT: ${BROWSER_PAGE_LOAD_TIMEOUT:-20}
       INTERACTION_SERVICE_TOKEN: ${INTERACTION_SERVICE_TOKEN:?INTERACTION_SERVICE_TOKEN must be set}

@@ -92,6 +92,77 @@ class TestScalarOps:
     def test_int_without_digits_yields_none(self) -> None:
         assert value('field v = $("h1") | text | int') is None
 
+
+class TestMultiValuedAttributes:
+    """BeautifulSoup returns a list for multi-valued attributes.
+
+    `class`, `rel`, `headers`, and friends come back as an ``AttributeValueList``
+    (a ``list`` subclass), not a ``str``. Every scalar operator must accept that
+    without raising, so a rule written against `class` behaves like one written
+    against `href`.
+    """
+
+    def test_attr_on_multi_valued_class_is_space_joined(self) -> None:
+        assert value('field v = $("li.ad") | attr("class")') == "item ad"
+
+    def test_match_against_a_class_list(self) -> None:
+        assert value('field v = $("li.ad") | attr("class") | match("(ad)")') == "ad"
+
+    def test_trim(self) -> None:
+        assert value('field v = $("li.ad") | attr("class") | trim') == "item ad"
+
+    def test_collapse(self) -> None:
+        assert value('field v = $("li.ad") | attr("class") | collapse') == "item ad"
+
+    def test_lower_and_upper(self) -> None:
+        assert value('field v = $("li.ad") | attr("class") | upper') == "ITEM AD"
+        assert value('field v = $("li.ad") | attr("class") | lower') == "item ad"
+
+    def test_replace(self) -> None:
+        assert value('field v = $("li.ad") | attr("class") | replace("ad","x")') == "item x"
+
+    def test_split_recovers_the_individual_tokens(self) -> None:
+        assert value('field v = $("li.ad") | attr("class") | split(" ")') == ["item", "ad"]
+
+    def test_absolute_joins_the_normalized_string(self) -> None:
+        # Previously returned the raw list, silently producing a non-URL value.
+        got = value('field v = $("li.ad") | attr("class") | absolute', base="https://e.com/")
+        assert got == "https://e.com/item ad"
+
+    def test_int_on_a_numeric_multi_valued_attribute(self) -> None:
+        html = '<html><body><td headers="7 9">x</td></body></html>'
+        assert value('field v = $("td") | attr("headers") | int', html=html) == 79
+
+    def test_default_passes_a_non_empty_list_through(self) -> None:
+        assert value('field v = $("li.ad") | attr("class") | default("d")') == "item ad"
+
+    def test_single_valued_attribute_is_unaffected(self) -> None:
+        assert value('field v = $("#meta") | attr("data-url") | trim') == "/relative/path"
+
+    def test_empty_attribute_list_normalizes_to_empty_string(self) -> None:
+        html = '<html><body><a class="" href="/x">t</a></body></html>'
+        assert value('field v = $("a") | attr("class") | default("none")', html=html) == "none"
+
+    def test_scalar_op_accepts_a_raw_list_directly(self) -> None:
+        ev = Evaluator(
+            compile_rule('extract "t" { field a = @self | text }'),
+            BeautifulSoup("<p>x</p>", "lxml"),
+        )
+        assert ev.scalar_op("trim", [], ["btn", "primary"]) == "btn primary"
+
+    def test_join_does_not_leak_a_python_list_repr(self) -> None:
+        """join is a list operator, so it never passes through scalar_op/_as_text.
+
+        Before attr() normalized at the source, this silently produced the string
+        "['item', 'ad']" -- a wrong value rather than an error, which is worse
+        than the TypeError the scalar operators raised.
+        """
+        got = value('field v = $("li.ad") | attr("class") | join(",")')
+        assert got == "item ad"
+        assert "[" not in got and "'" not in got
+
+
+class TestUnimplementedOps:
     def test_unimplemented_scalar_op_raises(self) -> None:
         ev = Evaluator(
             compile_rule('extract "t" { field a = @self | text }'),
@@ -153,7 +224,10 @@ class TestSourcesAndBlocks:
     def test_parent_axis_source(self) -> None:
         data, _ = run('block b = $("span.name") { field cls = ^parent | attr("class") }')
         assert data is not None
-        assert data["b"][0]["cls"] == ["item"]
+        # attr() normalizes multi-valued attributes to a space-joined string, so
+        # the ^parent axis yields "item" rather than the raw ["item"] token list.
+        # See TestMultiValuedAttributes for the full contract.
+        assert data["b"][0]["cls"] == "item"
 
     def test_unknown_axis_yields_nothing(self) -> None:
         assert value("field v = ^sibling | text") is None

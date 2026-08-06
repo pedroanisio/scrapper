@@ -154,6 +154,7 @@ def test_compose_wires_hardened_localhost_only_novnc_service() -> None:
     assert "read_only: true" in interaction
     assert "cap_drop:\n      - ALL" in interaction
     assert "no-new-privileges:true" in interaction
+    assert "init: true" in interaction
     assert "INTERACTION_SERVICE_URL: http://interaction:5020" in web
     assert "INTERACTION_SERVICE_TOKEN" in web
     assert "INTERACTION_OPERATOR_TOKEN" in web
@@ -354,3 +355,15 @@ def test_mcp_reference_exposes_all_human_interaction_tools() -> None:
         assert tool in mcp
     assert "seventeen tools" in mcp
     assert "viewer_url_sensitive" in mcp
+
+
+def test_project_mcp_config_uses_the_packaged_console_entrypoint() -> None:
+    config = json.loads((ROOT / ".mcp.json").read_text())
+    server = config["mcpServers"]["scrapper"]
+
+    assert server == {
+        "command": ".venv/bin/scrapper-mcp",
+        "args": [],
+        "env": {},
+    }
+    assert 'scrapper-mcp = "src.mcp_server.__main__:main"' in (ROOT / "pyproject.toml").read_text()

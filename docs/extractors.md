@@ -78,6 +78,10 @@ extract "estadao.article" {
 - Operators: `text html attr trim collapse absolute lower upper replace
   match default split join int all first unique required optional
   closest parent select reject has nonempty`.
+- `attr("name")` always yields a scalar string when present. HTML attributes
+  that BeautifulSoup models as token lists, such as `class`, `rel`, and
+  `headers`, are normalized with one space between tokens before any later
+  operator runs; rules never receive or serialize a Python list representation.
 - Evaluation produces per-field **coverage diagnostics** (hits/total,
   `OK`/`WARN`/`DEAD` flags) returned by the dry-run endpoint.
 

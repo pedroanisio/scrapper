@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "scrapper": {
+      "command": ".venv/bin/scrapper-mcp",
+      "args": [],
+      "env": {}
+    }
+  }
+}

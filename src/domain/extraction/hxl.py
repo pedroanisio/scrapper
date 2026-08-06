@@ -308,6 +308,30 @@ class Diag:
         c[1] += 1
 
 
+def _as_text(v: Any) -> Any:
+    """Coerce one pipeline value into the string the scalar operators expect.
+
+    BeautifulSoup returns a list (``AttributeValueList``) for multi-valued HTML
+    attributes — ``class``, ``rel``, ``headers``, ``accept-charset`` and the
+    rest of the HTML5 space-separated set — so ``attr("class")`` yields a list
+    while ``attr("href")`` yields a ``str``. Every string operator downstream
+    (``trim``, ``match``, ``lower``, ``replace``, ``int``, …) would otherwise
+    raise ``TypeError``/``AttributeError`` on the list form.
+
+    Tokens are re-joined with a single space, which is exactly the separator
+    the source markup used, so ``class="item ad"`` round-trips to ``"item ad"``.
+    Non-string, non-list values pass through untouched for the operators that
+    accept them.
+    """
+    if isinstance(v, str):
+        return v
+    if isinstance(v, Tag):
+        return v.get_text(" ", strip=True)
+    if isinstance(v, list):
+        return " ".join(_as_text(item) for item in v)
+    return v
+
+
 class Evaluator:
     def __init__(self, prog: Program, soup: BeautifulSoup):
         self.prog, self.soup, self.diag = prog, soup, Diag()
@@ -439,8 +463,13 @@ class Evaluator:
         if name == "html":
             return v.decode_contents() if isinstance(v, Tag) else str(v)
         if name == "attr":
-            return v.get(args[0]) if isinstance(v, Tag) else None
-        s = v if isinstance(v, str) else (v.get_text(" ", strip=True) if isinstance(v, Tag) else v)
+            if not isinstance(v, Tag):
+                return None
+            raw = v.get(args[0])
+            # Normalize here as well as below: a bare `attr("class")` with no
+            # operator chained after it must still yield a string, not a list.
+            return None if raw is None else _as_text(raw)
+        s = _as_text(v)
         if name == "trim":
             return s.strip()
         if name == "collapse":
