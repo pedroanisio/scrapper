@@ -7,11 +7,35 @@ import aio_pika
 from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
 from bs4 import BeautifulSoup
 
+from src.application.extraction import DatabaseCaptureReader, ExtractionService
 from src.config import configure_logging, settings
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 
 logger = logging.getLogger(__name__)
+
+
+def run_structured_extraction(content_id: int, database: IDatabase) -> None:
+    """Run every enabled matching extractor for a capture (decision dec-1).
+
+    Additive to the visible-text pipeline: any failure here is logged and
+    swallowed so text extraction and message acknowledgement are never
+    affected (invariant c6).
+    """
+    try:
+        extractors, results = DatabaseFactory.extractor_repositories(database)
+        service = ExtractionService(
+            extractors=extractors, results=results, captures=DatabaseCaptureReader(database)
+        )
+        stored = service.run_extractors_for_capture(content_id)
+        if stored:
+            logger.info(
+                "Structured extraction stored %d result(s) for capture %s",
+                len(stored),
+                content_id,
+            )
+    except Exception:
+        logger.exception("Structured extraction failed for capture %s", content_id)
 
 
 def extract_text(html: str) -> str:
@@ -41,6 +65,7 @@ def process_content(content_id: int, database: IDatabase) -> bool:
             )
             return False
         database.complete_extraction(content_id, extract_text(content))
+        run_structured_extraction(content_id, database)
         return True
     except Exception as exc:
         database.fail_extraction(
