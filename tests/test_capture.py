@@ -555,14 +555,16 @@ def test_blocked_capture_message_names_the_host_and_reason() -> None:
 
 def test_unresolved_subresources_are_reported_without_failing_the_capture() -> None:
     driver = MagicMock()
+    driver.execute_script.return_value = "complete"
+    driver.find_elements.return_value = []
     driver.current_url = "https://example.com/"
-    driver.page_source = "<main>Article body</main>"
+    driver.page_source = "<html><body><main>Article body</main></body></html>"
     driver.title = "Article"
     dead = ("https://globo-ab.globo.com/v2/selected-alternatives",)
 
     observation = capture_page(
         "https://example.com/",
-        CaptureConfig(),
+        CaptureConfig(page_load_timeout=2, navigation_retries=1, retry_delay=0),
         browser_factory=_browser_factory(driver, unresolved_urls=dead),
         policy=_public_policy(),
     )

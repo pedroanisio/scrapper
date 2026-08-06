@@ -193,7 +193,9 @@ def _guarded_browser(validator: object) -> tuple[Browser, MagicMock, MagicMock]:
 def test_unresolvable_subresource_fails_the_request_without_condemning_the_capture() -> None:
     """A dead tracker host must not turn the whole page capture into a policy block."""
     dead = "https://globo-ab.globo.com/v2/selected-alternatives"
-    validator = MagicMock(side_effect=UnresolvableDestination(dead, "hostname could not be resolved"))
+    validator = MagicMock(
+        side_effect=UnresolvableDestination(dead, "hostname could not be resolved")
+    )
     browser, _driver, connection = _guarded_browser(validator)
     callback = connection.add_callback.call_args.args[1]
 
@@ -218,7 +220,9 @@ def test_private_subresource_still_blocks_the_capture() -> None:
 
 def test_blocked_destination_records_its_reason_for_operators() -> None:
     unsafe = "http://127.0.0.1/admin"
-    validator = MagicMock(side_effect=UnsafeDestination(unsafe, "must resolve only to public addresses"))
+    validator = MagicMock(
+        side_effect=UnsafeDestination(unsafe, "must resolve only to public addresses")
+    )
     browser, _driver, connection = _guarded_browser(validator)
     callback = connection.add_callback.call_args.args[1]
 

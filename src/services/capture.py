@@ -251,9 +251,7 @@ def capture_page(
         assert accepted_observation is not None
         unresolved = tuple(getattr(browser, "unresolved_urls", ()) or ())
         if unresolved:
-            accepted_observation = replace(
-                accepted_observation, unresolved_resources=unresolved
-            )
+            accepted_observation = replace(accepted_observation, unresolved_resources=unresolved)
         return accepted_observation
     except Exception as exc:
         return _failure(

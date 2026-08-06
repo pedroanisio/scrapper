@@ -198,9 +198,7 @@ class RefetchScheduler:
         """Fetch one schedule, record the run, and always advance the cadence."""
         assert schedule.id is not None
         try:
-            result = refetch_and_store(
-                schedule.url, database=self.database, gateway=self.gateway
-            )
+            result = refetch_and_store(schedule.url, database=self.database, gateway=self.gateway)
         except Exception as exc:  # noqa: BLE001 - one bad site must not stop the sweep
             error_code = type(exc).__name__
             logger.warning(

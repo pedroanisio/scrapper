@@ -186,6 +186,7 @@ def test_scrape_persists_content_and_enqueues_extraction(api: tuple) -> None:
         "state": "captured",
         "url": "https://example.com/",
         "content": "<p>Hello</p>",
+        "unresolved_resources": [],
         "capture": {
             "outcome": "captured",
             "capture_id": 3,
@@ -393,3 +394,29 @@ def test_database_dependency_closes_adapter(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(StopIteration):
         next(dependency)
     database.close.assert_called_once_with()
+
+
+def test_scrape_reports_unresolved_subresources(
+    api: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dead third-party hosts surface to REST clients without failing the capture."""
+    client, database = api
+    dead = ("https://globo-ab.globo.com/v2/selected-alternatives",)
+    database.gateway.capture.side_effect = lambda url: replace(
+        captured_observation(url), unresolved_resources=dead
+    )
+
+    response = client.post("/api/scrape", json={"url": "https://example.com"})
+
+    assert response.status_code == 201
+    assert response.json()["unresolved_resources"] == list(dead)
+
+
+def test_scrape_reports_an_empty_list_when_all_hosts_resolved(api: tuple) -> None:
+    """The field is always present, so clients never branch on its absence."""
+    client, _database = api
+
+    response = client.post("/api/scrape", json={"url": "https://example.com"})
+
+    assert response.status_code == 201
+    assert response.json()["unresolved_resources"] == []

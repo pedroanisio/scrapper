@@ -93,7 +93,9 @@ def build_server(
         the returned content_id. status is 'captured' on success, otherwise a
         typed failure ('challenge_detected', 'blocked_by_policy',
         'navigation_failed', 'deadline_exceeded', 'capture_failed',
-        'duplicate_content').
+        'duplicate_content'). unresolved_resources lists third-party hosts
+        whose DNS lookup failed: the page still captured, but those
+        sub-resources never loaded.
         """
         database = new_database()
         try:
@@ -109,6 +111,9 @@ def build_server(
         payload = _capture_payload(result.capture)
         payload["status"] = status
         payload["content_id"] = result.content_id
+        # Third-party hosts that failed DNS resolution: the page still
+        # captured, but an agent may want to know parts of it never loaded.
+        payload["unresolved_resources"] = list(result.observation.unresolved_resources)
         payload["provenance"] = _provenance(
             source_url=result.capture.final_url or result.capture.requested_url,
             content_sha256=result.capture.content_sha256,

@@ -93,9 +93,11 @@ class Browser:
                 # A sub-resource whose host does not resolve cannot reach a
                 # private network, so it fails alone instead of condemning
                 # the capture (dead trackers and ad hosts are routine).
-                if exc.url not in self._unresolved:
-                    if len(self._unresolved) < MAX_RECORDED_UNRESOLVED:
-                        self._unresolved.append(exc.url)
+                if (
+                    exc.url not in self._unresolved
+                    and len(self._unresolved) < MAX_RECORDED_UNRESOLVED
+                ):
+                    self._unresolved.append(exc.url)
                 connection.execute(
                     devtools.fetch.fail_request(
                         event.request_id,

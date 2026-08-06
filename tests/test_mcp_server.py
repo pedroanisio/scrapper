@@ -277,3 +277,34 @@ def test_get_extraction_results_returns_stored_records(server: Any, db_path: Pat
     assert row["extractor_id"] == extractor_id
     assert row["records"] == {"title": "A Title"}
     assert result["provenance"]["trust"] == TRUST_LABEL
+
+
+def test_scrape_url_reports_unresolved_subresources(db_path: Path) -> None:
+    """Dead third-party hosts are visible to agents but do not fail the capture."""
+    dead = ("https://globo-ab.globo.com/v2/selected-alternatives",)
+    gateway = MagicMock()
+    gateway.capture.return_value = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url=URL,
+        final_url=URL,
+        title="Example",
+        elapsed_seconds=0.4,
+        content_sha256=hashlib.sha256(HTML.encode()).hexdigest(),
+        content=HTML,
+        unresolved_resources=dead,
+    )
+    server = build_server(
+        database_provider=lambda: SQLiteDB(db_path),
+        gateway_provider=lambda: gateway,
+    )
+
+    result = call(server, "scrape_url", {"url": URL})
+
+    assert result["status"] == "captured"
+    assert result["unresolved_resources"] == list(dead)
+
+
+def test_scrape_url_omits_unresolved_list_when_everything_resolved(server: Any) -> None:
+    result = call(server, "scrape_url", {"url": URL})
+
+    assert result["unresolved_resources"] == []

@@ -26,6 +26,13 @@ class ScrapeResponse(StoredScrapeResponse):
     capture_id: int = Field(gt=0)
     state: CaptureState
     capture: "CaptureMetadataResponse"
+    unresolved_resources: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Third-party hosts whose DNS lookup failed during rendering. The page "
+            "captured successfully; these sub-resources never loaded."
+        ),
+    )
 
 
 class CaptureMetadataResponse(BaseModel):

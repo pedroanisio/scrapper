@@ -112,6 +112,7 @@ async def scrape(
         url=request.url,
         content=result.observation.content,
         capture=CaptureMetadataResponse.from_record(result.capture),
+        unresolved_resources=list(result.observation.unresolved_resources),
     )
 
 

@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from src.api.extractor_routes import router as extractor_router
 from src.api.routes import router
+from src.api.schedule_routes import router as schedule_router
 from src.api.schemas import HealthResponse
 from src.config import Settings, configure_logging
 from src.config import settings as default_settings
@@ -17,6 +18,7 @@ def create_app(settings: Settings = default_settings) -> FastAPI:
     )
     application.include_router(router, prefix="/api")
     application.include_router(extractor_router, prefix="/api")
+    application.include_router(schedule_router, prefix="/api")
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:
