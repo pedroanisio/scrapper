@@ -5,6 +5,7 @@ import json
 import logging
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from typing import Any
 
 import aio_pika
@@ -24,7 +25,7 @@ from flask import (
 )
 from werkzeug.wrappers import Response
 
-from src.config import settings
+from src.config import configure_logging, settings
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 
@@ -86,6 +87,46 @@ def submit_scrape(url: str) -> tuple[int, str]:
         return 502, f"Scraper API unreachable: {error.reason}"
 
 
+def _format_timestamp(value: object) -> str:
+    """Render a stored timestamp as a relative age like '5m ago'."""
+    moment = value
+    if isinstance(moment, str):
+        try:
+            moment = datetime.fromisoformat(moment)
+        except ValueError:
+            return str(value)
+    if not isinstance(moment, datetime):
+        return str(value)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    seconds = int((datetime.now(UTC) - moment).total_seconds())
+    if seconds < 60:
+        return "just now"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes}m ago"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}h ago"
+    days = hours // 24
+    if days < 30:
+        return f"{days}d ago"
+    return moment.strftime("%Y-%m-%d")
+
+
+def _format_size(value: object) -> str:
+    """Compact a character count: 512, 12.3K, 3.5M."""
+    try:
+        size = float(int(value))  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return str(value)
+    for unit in ("", "K", "M"):
+        if size < 1000:
+            return f"{size:,.0f}" if unit == "" else f"{size:.1f}{unit}"
+        size /= 1000
+    return f"{size:.1f}G"
+
+
 def _scrap_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "id": row[0],
@@ -98,8 +139,11 @@ def _scrap_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def create_app() -> Flask:
+    configure_logging(settings.log_level)
     app = Flask(__name__)
     app.secret_key = settings.admin_secret_key.get_secret_value()
+    app.jinja_env.filters["timeago"] = _format_timestamp
+    app.jinja_env.filters["compact"] = _format_size
 
     @app.teardown_appcontext
     def close_db(exception: BaseException | None) -> None:

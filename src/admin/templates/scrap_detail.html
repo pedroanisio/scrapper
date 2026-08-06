@@ -1,20 +1,32 @@
 {% extends "base.html" %}
 {% block title %}Scrap {{ scrap.id }} · Scrapper Admin{% endblock %}
 {% block content %}
-<h1>Scrap {{ scrap.id }}</h1>
+<p class="kicker">Scrap record</p>
+<h1>#{{ scrap.id }} <span style="font-weight: 400;">·</span>
+  <a href="{{ scrap.url }}" rel="noopener noreferrer" target="_blank" style="font-size: 0.95rem;">{{ scrap.url }} ↗</a>
+</h1>
+
 <dl class="meta">
-  <dt>URL</dt><dd><a href="{{ scrap.url }}" rel="noopener noreferrer" target="_blank">{{ scrap.url }}</a></dd>
-  <dt>Captured</dt><dd>{{ scrap.timestamp }}</dd>
-  <dt>Size</dt><dd>{{ "{:,}".format(scrap.size) }} characters</dd>
-  <dt>Content hash</dt><dd>{{ scrap.md5_hash }}</dd>
-  <dt>Extraction</dt>
-  <dd>{% if text %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</dd>
+  <div>
+    <dt>Captured</dt>
+    <dd><time datetime="{{ scrap.timestamp }}" title="{{ scrap.timestamp }}">{{ scrap.timestamp | timeago }}</time>
+        <span class="muted" style="font-size: 0.78rem;">({{ scrap.timestamp }})</span></dd>
+  </div>
+  <div>
+    <dt>Size</dt>
+    <dd class="mono">{{ "{:,}".format(scrap.size) }} chars</dd>
+  </div>
+  <div>
+    <dt>Content hash</dt>
+    <dd class="mono" title="{{ scrap.md5_hash }}" style="font-size: 0.78rem;">{{ scrap.md5_hash[:16] }}…</dd>
+  </div>
+  <div>
+    <dt>Extraction</dt>
+    <dd>{% if text %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</dd>
+  </div>
 </dl>
 
-<p style="margin-top: 1rem;">
-  <form class="inline" method="post" action="{{ url_for('requeue_scrap', scrap_id=scrap.id) }}">
-    <button type="submit">Re-queue text extraction</button>
-  </form>
+<div class="actions">
   <form class="inline" method="get" action="{{ url_for('download_html', scrap_id=scrap.id) }}">
     <button type="submit">Download HTML</button>
   </form>
@@ -25,21 +37,29 @@
   </form>
   <button type="button" data-copy-url="{{ url_for('download_text', scrap_id=scrap.id) }}">Copy text</button>
   {% endif %}
+  <form class="inline" method="post" action="{{ url_for('requeue_scrap', scrap_id=scrap.id) }}">
+    <button type="submit">Re-queue text extraction</button>
+  </form>
+  <span class="spacer"></span>
   <form class="inline" method="post" action="{{ url_for('delete_scrap', scrap_id=scrap.id) }}"
         onsubmit="return confirm('Delete scrap {{ scrap.id }} and its extracted text?');">
     <button type="submit" class="danger">Delete</button>
   </form>
-</p>
+</div>
 
-<h2>Extracted text</h2>
+<h2>Extracted text {% if text %}<span class="muted mono" style="font-size: 0.72rem;">{{ text | length | compact }} chars</span>{% endif %}</h2>
 {% if text %}
 <pre>{{ text }}</pre>
 {% else %}
-<p class="muted">No extracted text yet — the worker has not processed this scrap. Use “Re-queue text extraction” above.</p>
+<div class="empty">
+  <span class="glyph">…</span>
+  <p>No extracted text yet — the worker has not processed this scrap.<br>
+     Use “Re-queue text extraction” above to send it back through the pipeline.</p>
+</div>
 {% endif %}
 
 <details>
-  <summary>Raw HTML{% if scrap.content_truncated %} (first {{ "{:,}".format(scrap.content_preview | length) }} characters — download for the full document){% endif %}</summary>
+  <summary>▸ Raw HTML{% if scrap.content_truncated %} — first {{ scrap.content_preview | length | compact }} chars shown, download for the full document{% endif %}</summary>
   <pre>{{ scrap.content_preview }}</pre>
 </details>
 
@@ -51,7 +71,7 @@
         const response = await fetch(button.dataset.copyUrl);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         await navigator.clipboard.writeText(await response.text());
-        button.textContent = "Copied!";
+        button.textContent = "Copied ✓";
       } catch (error) {
         button.textContent = "Copy failed";
       }

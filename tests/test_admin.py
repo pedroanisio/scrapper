@@ -254,3 +254,24 @@ def test_detail_page_offers_copy_and_download_actions(
     assert b"data-copy-url" in with_text.data
     assert b"Download HTML" in without_text.data
     assert b"Download text" not in without_text.data
+
+
+def test_template_filters_humanize_values() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    assert admin_module._format_timestamp(now) == "just now"
+    assert admin_module._format_timestamp(now - timedelta(minutes=5)) == "5m ago"
+    assert admin_module._format_timestamp((now - timedelta(hours=3)).isoformat()) == "3h ago"
+    assert admin_module._format_timestamp(now - timedelta(days=2)) == "2d ago"
+    assert admin_module._format_timestamp(now - timedelta(days=90)) == (
+        now - timedelta(days=90)
+    ).strftime("%Y-%m-%d")
+    assert admin_module._format_timestamp("not-a-date") == "not-a-date"
+    assert admin_module._format_timestamp(None) == "None"
+
+    assert admin_module._format_size(512) == "512"
+    assert admin_module._format_size(12_345) == "12.3K"
+    assert admin_module._format_size(3_456_789) == "3.5M"
+    assert admin_module._format_size(2_500_000_000) == "2.5G"
+    assert admin_module._format_size("nope") == "nope"

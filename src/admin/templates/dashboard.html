@@ -1,29 +1,50 @@
 {% extends "base.html" %}
 {% block title %}Dashboard · Scrapper Admin{% endblock %}
 {% block content %}
+<p class="kicker">Pipeline status</p>
 <h1>Dashboard</h1>
+
 <div class="cards">
-  <div class="card"><div class="num">{{ total }}</div><div class="label">Stored scraps</div></div>
-  <div class="card"><div class="num">{{ extracted }}</div><div class="label">With extracted text</div></div>
-  <div class="card"><div class="num">{{ missing }}</div><div class="label">Awaiting extraction</div></div>
+  <div class="card">
+    <div class="num">{{ total }}</div>
+    <div class="label">Stored scraps</div>
+  </div>
+  <div class="card">
+    <div class="num">{{ extracted }}</div>
+    <div class="label">With extracted text</div>
+  </div>
+  <div class="card {{ 'warn' if missing > 0 else 'ok-zero' }}">
+    <div class="num">{{ missing }}</div>
+    <div class="label">Awaiting extraction</div>
+    <div class="note">{{ 'worker queue has unprocessed scraps' if missing > 0 else 'all caught up' }}</div>
+  </div>
 </div>
+
 <h2>Most recent scraps</h2>
 {% if recent %}
-<table>
-  <thead><tr><th>ID</th><th>URL</th><th>Captured</th><th>Size</th><th>Text</th></tr></thead>
-  <tbody>
-    {% for row in recent %}
-    <tr>
-      <td><a href="{{ url_for('scrap_detail', scrap_id=row[0]) }}">{{ row[0] }}</a></td>
-      <td class="url">{{ row[1] }}</td>
-      <td>{{ row[2] }}</td>
-      <td>{{ "{:,}".format(row[3]) }}</td>
-      <td>{% if row[4] %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+<div class="panel">
+  <table>
+    <thead><tr><th>ID</th><th>URL</th><th>Captured</th><th>Size</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for row in recent %}
+      <tr>
+        <td class="id"><a href="{{ url_for('scrap_detail', scrap_id=row[0]) }}">#{{ row[0] }}</a></td>
+        <td class="url"><a href="{{ url_for('scrap_detail', scrap_id=row[0]) }}">{{ row[1] }}</a></td>
+        <td><time datetime="{{ row[2] }}" title="{{ row[2] }}">{{ row[2] | timeago }}</time></td>
+        <td class="num">{{ row[3] | compact }}</td>
+        <td>{% if row[4] %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% else %}
-<p class="muted">Nothing scraped yet. <a href="{{ url_for('scrape_new') }}">Trigger the first scrape.</a></p>
+<div class="empty">
+  <span class="glyph">⌁</span>
+  <p>Nothing scraped yet.</p>
+  <form class="inline" method="get" action="{{ url_for('scrape_new') }}">
+    <button type="submit" class="primary">Trigger the first scrape</button>
+  </form>
+</div>
 {% endif %}
 {% endblock %}

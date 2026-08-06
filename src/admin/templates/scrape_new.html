@@ -1,10 +1,26 @@
 {% extends "base.html" %}
 {% block title %}New scrape · Scrapper Admin{% endblock %}
 {% block content %}
+<p class="kicker">Ingest</p>
 <h1>Trigger a scrape</h1>
-<p class="muted">Submits the URL to the scraper API, which renders the page in headless Chrome, stores the HTML, and queues text extraction. Rendering can take up to a minute.</p>
-<form method="post" action="{{ url_for('scrape_new') }}">
-  <input type="url" name="url" placeholder="https://example.com/page" required>
-  <input type="submit" value="Scrape" class="primary">
+
+<dl class="meta" style="margin-bottom: 1.4rem;">
+  <div><dt>01 · Render</dt><dd class="muted" style="font-size: 0.82rem;">Headless Chrome loads the page and waits for JavaScript to settle.</dd></div>
+  <div><dt>02 · Store</dt><dd class="muted" style="font-size: 0.82rem;">The rendered HTML is fingerprinted and stored — duplicates are rejected.</dd></div>
+  <div><dt>03 · Extract</dt><dd class="muted" style="font-size: 0.82rem;">A worker strips markup to plain text in the background.</dd></div>
+</dl>
+
+<form method="post" action="{{ url_for('scrape_new') }}" class="toolbar" id="scrape-form">
+  <input type="url" name="url" placeholder="https://example.com/page" required style="flex: 1; max-width: 560px;">
+  <input type="submit" value="Scrape" class="primary" id="scrape-submit">
 </form>
+<p class="muted" style="font-size: 0.8rem;">Rendering happens synchronously and can take up to a minute for heavy pages — leave this tab open.</p>
+
+<script>
+  document.getElementById("scrape-form").addEventListener("submit", () => {
+    const submit = document.getElementById("scrape-submit");
+    submit.value = "Rendering… hold on";
+    submit.disabled = true;
+  });
+</script>
 {% endblock %}

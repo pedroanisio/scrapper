@@ -4,59 +4,255 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Scrapper Admin{% endblock %}</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230a0f16'/><text x='2' y='12.5' font-size='11' fill='%235eead4' font-family='monospace'>⌁</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
-    :root { --ink: #0f172a; --muted: #64748b; --line: #e2e8f0; --accent: #2563eb; --bg: #f8fafc; }
+    :root {
+      --bg: #0a0f16;
+      --panel: #101722;
+      --panel-2: #151e2c;
+      --line: #1e2a3c;
+      --line-bright: #2c3d55;
+      --text: #d5e0ec;
+      --muted: #71829b;
+      --accent: #5eead4;
+      --accent-ink: #052e26;
+      --accent-dim: rgba(94, 234, 212, 0.10);
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --sans: "IBM Plex Sans", system-ui, sans-serif;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg); }
-    nav { display: flex; align-items: center; gap: 1.25rem; padding: 0.75rem 1.5rem; background: #ffffff; border-bottom: 1px solid var(--line); }
-    nav .brand { font-weight: 700; margin-right: 1rem; }
-    nav a { color: var(--accent); text-decoration: none; }
-    nav a:hover { text-decoration: underline; }
-    main { max-width: 1100px; margin: 1.5rem auto; padding: 0 1.5rem; }
-    h1 { font-size: 1.4rem; }
-    table { width: 100%; border-collapse: collapse; background: #ffffff; border: 1px solid var(--line); }
-    th, td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); text-align: left; font-size: 0.9rem; }
-    th { background: #f1f5f9; }
-    tr:last-child td { border-bottom: none; }
-    td.url { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .flash { padding: 0.6rem 1rem; border-radius: 6px; margin-bottom: 1rem; font-size: 0.9rem; }
-    .flash.success { background: #dcfce7; color: #14532d; }
-    .flash.error { background: #fee2e2; color: #7f1d1d; }
-    .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
-    .card { flex: 1 1 180px; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
-    .card .num { font-size: 1.8rem; font-weight: 700; }
-    .card .label { color: var(--muted); font-size: 0.85rem; }
-    .badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; }
-    .badge.yes { background: #dcfce7; color: #14532d; }
-    .badge.no { background: #fee2e2; color: #7f1d1d; }
-    form.inline { display: inline; }
-    button, input[type="submit"] { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 0.35rem 0.8rem; background: #ffffff; font-size: 0.85rem; }
-    button.primary, input[type="submit"].primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
-    button.danger { color: #b91c1c; border-color: #fca5a5; }
-    input[type="text"], input[type="url"] { padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; min-width: 280px; font-size: 0.9rem; }
-    pre { background: #ffffff; border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font-size: 0.82rem; }
-    .pagination { display: flex; gap: 0.75rem; align-items: center; margin-top: 1rem; font-size: 0.9rem; }
-    dl.meta { display: grid; grid-template-columns: 10rem 1fr; gap: 0.35rem 1rem; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; padding: 1rem; font-size: 0.9rem; }
-    dl.meta dt { color: var(--muted); }
-    dl.meta dd { margin: 0; word-break: break-all; }
+    html { color-scheme: dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--sans);
+      font-size: 15px;
+      color: var(--text);
+      background:
+        radial-gradient(1100px 520px at 75% -10%, rgba(94, 234, 212, 0.055), transparent 60%),
+        radial-gradient(900px 480px at -5% 105%, rgba(96, 165, 250, 0.05), transparent 60%),
+        var(--bg);
+    }
+    body::after {
+      content: "";
+      position: fixed; inset: 0;
+      pointer-events: none;
+      opacity: 0.05;
+      background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/></filter><rect width='140' height='140' filter='url(%23n)' opacity='0.6'/></svg>");
+    }
+
+    /* ── chrome ─────────────────────────────────────────── */
+    .glowline { height: 2px; background: linear-gradient(90deg, transparent, var(--accent) 35%, var(--accent) 65%, transparent); opacity: .75; }
+    nav {
+      display: flex; align-items: baseline; gap: 1.6rem;
+      padding: 0.85rem 1.6rem;
+      background: rgba(13, 19, 29, 0.85);
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(6px);
+      position: sticky; top: 0; z-index: 10;
+    }
+    nav .brand {
+      font-family: var(--mono); font-weight: 600; font-size: 0.95rem;
+      letter-spacing: 0.04em; color: var(--text); margin-right: 0.6rem;
+      text-decoration: none;
+    }
+    nav .brand .tick { color: var(--accent); }
+    nav a.navlink {
+      font-family: var(--mono); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.12em;
+      color: var(--muted); text-decoration: none; padding: 0.2rem 0;
+      border-bottom: 2px solid transparent;
+    }
+    nav a.navlink:hover { color: var(--text); }
+    nav a.navlink.active { color: var(--accent); border-bottom-color: var(--accent); }
+    nav .nav-hint { margin-left: auto; font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+    nav .nav-hint kbd {
+      border: 1px solid var(--line-bright); border-radius: 4px; padding: 0 0.35em;
+      font-family: var(--mono); background: var(--panel);
+    }
+    main { max-width: 1140px; margin: 1.8rem auto 4rem; padding: 0 1.6rem; }
+    footer { padding: 1rem 1.6rem 1.4rem; font-family: var(--mono); font-size: 0.72rem; color: var(--muted); text-align: center; }
+
+    /* ── type ───────────────────────────────────────────── */
+    h1 { font-size: 1.35rem; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 1.1rem; }
+    h2 { font-size: 0.98rem; font-weight: 600; margin: 1.8rem 0 0.7rem; }
+    .kicker {
+      font-family: var(--mono); font-size: 0.7rem; text-transform: uppercase;
+      letter-spacing: 0.22em; color: var(--accent); margin: 0 0 0.4rem;
+    }
     .muted { color: var(--muted); }
-    details summary { cursor: pointer; margin: 1rem 0 0.5rem; }
+    .mono { font-family: var(--mono); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    /* ── flash ──────────────────────────────────────────── */
+    .flash {
+      display: flex; align-items: baseline; gap: 0.6rem;
+      padding: 0.65rem 0.9rem; border-radius: 8px; margin-bottom: 0.9rem;
+      font-size: 0.88rem; border: 1px solid; background: var(--panel);
+      animation: rise 0.25s ease-out both;
+    }
+    .flash.success { border-color: rgba(74, 222, 128, 0.35); color: #b8f0cd; }
+    .flash.success::before { content: "▸ ok"; font-family: var(--mono); font-size: 0.7rem; color: var(--ok); text-transform: uppercase; letter-spacing: 0.1em; }
+    .flash.error { border-color: rgba(248, 113, 113, 0.4); color: #f6c8c8; }
+    .flash.error::before { content: "▸ err"; font-family: var(--mono); font-size: 0.7rem; color: var(--danger); text-transform: uppercase; letter-spacing: 0.1em; }
+    .flash-close {
+      margin-left: auto; background: none; border: none; color: var(--muted);
+      font-size: 1rem; line-height: 1; cursor: pointer; padding: 0 0.2rem;
+    }
+    .flash-close:hover { color: var(--text); }
+
+    /* ── cards ──────────────────────────────────────────── */
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.9rem; margin-bottom: 0.4rem; }
+    .card {
+      background: linear-gradient(180deg, var(--panel-2), var(--panel));
+      border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem;
+      animation: rise 0.35s ease-out both;
+    }
+    .card:nth-child(2) { animation-delay: 0.06s; }
+    .card:nth-child(3) { animation-delay: 0.12s; }
+    .card .num { font-family: var(--mono); font-size: 1.9rem; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
+    .card .label { font-family: var(--mono); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.14em; color: var(--muted); margin-top: 0.3rem; }
+    .card.warn { border-color: rgba(251, 191, 36, 0.4); }
+    .card.warn .num { color: var(--warn); }
+    .card.ok-zero .num { color: var(--ok); }
+    .card .note { font-size: 0.75rem; color: var(--muted); margin-top: 0.25rem; }
+
+    /* ── tables ─────────────────────────────────────────── */
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th {
+      font-family: var(--mono); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.14em;
+      color: var(--muted); text-align: left; font-weight: 500;
+      padding: 0.55rem 0.85rem; border-bottom: 1px solid var(--line-bright);
+      background: var(--panel-2);
+    }
+    td { padding: 0.55rem 0.85rem; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+    tr:last-child td { border-bottom: none; }
+    tbody tr { transition: background 0.12s ease; }
+    tbody tr:hover { background: var(--accent-dim); }
+    td.num, td.id { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    td.url { max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    td.url a { color: var(--text); }
+    td.url a:hover { color: var(--accent); }
+    time { color: var(--muted); font-family: var(--mono); font-size: 0.8rem; cursor: help; }
+
+    /* ── badges ─────────────────────────────────────────── */
+    .badge {
+      display: inline-flex; align-items: center; gap: 0.4em;
+      font-family: var(--mono); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.1em;
+      padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid;
+    }
+    .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .badge.yes { color: var(--ok); border-color: rgba(74, 222, 128, 0.35); background: rgba(74, 222, 128, 0.07); }
+    .badge.no { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.07); }
+    .badge.no::before { animation: pulse 1.6s ease-in-out infinite; }
+
+    /* ── controls ───────────────────────────────────────── */
+    button, input[type="submit"] {
+      font-family: var(--mono); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.1em;
+      color: var(--text); background: var(--panel-2);
+      border: 1px solid var(--line-bright); border-radius: 7px;
+      padding: 0.45rem 0.85rem; cursor: pointer;
+      transition: border-color 0.12s ease, background 0.12s ease, transform 0.06s ease;
+    }
+    button:hover, input[type="submit"]:hover { border-color: var(--accent); background: var(--accent-dim); }
+    button:active, input[type="submit"]:active { transform: translateY(1px); }
+    button.primary, input[type="submit"].primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+    button.primary:hover, input[type="submit"].primary:hover { background: #7ff0de; }
+    button.danger { color: var(--danger); border-color: rgba(248, 113, 113, 0.4); }
+    button.danger:hover { background: rgba(248, 113, 113, 0.1); border-color: var(--danger); }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    form.inline { display: inline; }
+    input[type="text"], input[type="url"] {
+      font-family: var(--mono); font-size: 0.86rem;
+      color: var(--text); background: var(--panel);
+      border: 1px solid var(--line-bright); border-radius: 7px;
+      padding: 0.5rem 0.7rem; min-width: 300px;
+    }
+    input[type="text"]::placeholder, input[type="url"]::placeholder { color: var(--muted); }
+    input[type="text"]:focus, input[type="url"]:focus { border-color: var(--accent); outline: none; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
+    .toolbar .spacer { flex: 1; }
+    .count-chip { font-family: var(--mono); font-size: 0.74rem; color: var(--muted); }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; margin: 1.1rem 0 1.4rem; }
+    .actions .spacer { flex: 1; }
+
+    /* ── content blocks ─────────────────────────────────── */
+    pre {
+      background: #0c1119; border: 1px solid var(--line); border-radius: 10px;
+      padding: 1rem 1.1rem; overflow-x: auto;
+      white-space: pre-wrap; word-break: break-word;
+      font-family: var(--mono); font-size: 0.8rem; line-height: 1.55; color: #c3d2e3;
+    }
+    dl.meta {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.9rem;
+      margin: 0 0 0.4rem; padding: 0;
+    }
+    dl.meta > div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem 0.95rem; }
+    dl.meta dt { font-family: var(--mono); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.14em; color: var(--muted); margin-bottom: 0.35rem; }
+    dl.meta dd { margin: 0; font-size: 0.88rem; word-break: break-all; }
+    details summary {
+      cursor: pointer; font-family: var(--mono); font-size: 0.8rem; color: var(--muted);
+      margin: 1.4rem 0 0.6rem; user-select: none;
+    }
+    details summary:hover { color: var(--accent); }
+    .empty {
+      text-align: center; padding: 3rem 1rem; border: 1px dashed var(--line-bright);
+      border-radius: 10px; color: var(--muted);
+    }
+    .empty .glyph { font-family: var(--mono); font-size: 1.8rem; color: var(--accent); display: block; margin-bottom: 0.6rem; }
+    .pagination { display: flex; gap: 0.9rem; align-items: baseline; margin-top: 1rem; font-family: var(--mono); font-size: 0.8rem; }
+    .pagination .disabled { color: var(--line-bright); }
+
+    @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
   </style>
 </head>
 <body>
+  <div class="glowline"></div>
   <nav>
-    <span class="brand">Scrapper Admin</span>
-    <a href="{{ url_for('dashboard') }}">Dashboard</a>
-    <a href="{{ url_for('scraps') }}">Scraps</a>
-    <a href="{{ url_for('scrape_new') }}">New scrape</a>
+    <a class="brand" href="{{ url_for('dashboard') }}"><span class="tick">⌁</span> scrapper<span class="tick">//</span>admin</a>
+    <a class="navlink {{ 'active' if request.endpoint == 'dashboard' }}" href="{{ url_for('dashboard') }}">Dashboard</a>
+    <a class="navlink {{ 'active' if request.endpoint in ('scraps', 'scrap_detail') }}" href="{{ url_for('scraps') }}">Scraps</a>
+    <a class="navlink {{ 'active' if request.endpoint == 'scrape_new' }}" href="{{ url_for('scrape_new') }}">New scrape</a>
+    <span class="nav-hint"><kbd>/</kbd> to search</span>
   </nav>
   <main>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}
-        <div class="flash {{ category }}">{{ message }}</div>
+        <div class="flash {{ category }}"><span>{{ message }}</span></div>
       {% endfor %}
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
+  <footer>scrapper//admin · render → store → extract</footer>
+  <script>
+    document.querySelectorAll(".flash").forEach((flash) => {
+      const close = document.createElement("button");
+      close.className = "flash-close";
+      close.type = "button";
+      close.textContent = "×";
+      close.setAttribute("aria-label", "Dismiss");
+      close.addEventListener("click", () => flash.remove());
+      flash.appendChild(close);
+    });
+    document.addEventListener("keydown", (event) => {
+      const tag = document.activeElement ? document.activeElement.tagName : "";
+      if (event.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA") {
+        const search = document.querySelector("input[name=q], input[name=url]");
+        if (search) { event.preventDefault(); search.focus(); }
+      }
+    });
+  </script>
 </body>
 </html>
