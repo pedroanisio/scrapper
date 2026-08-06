@@ -23,11 +23,43 @@ from flask import (
 )
 from werkzeug.wrappers import Response
 
+from src.application.extraction import (
+    CaptureNotFound,
+    DatabaseCaptureReader,
+    ExtractionService,
+    ExtractorNotFound,
+)
 from src.config import configure_logging, settings
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
+from src.domain.extraction.model import (
+    DuplicateExtractorName,
+    InvalidHxlRule,
+    InvalidUrlScope,
+)
 
 logger = logging.getLogger(__name__)
+
+EXTRACTOR_FORM_FIELDS = ("name", "scope_kind", "scope_value", "rule_source")
+
+
+def get_extraction_service() -> ExtractionService:
+    """Build the request-scoped extraction service over the admin database."""
+    db = get_db()
+    extractors, results = DatabaseFactory.extractor_repositories(db)
+    return ExtractionService(
+        extractors=extractors, results=results, captures=DatabaseCaptureReader(db)
+    )
+
+
+def _extractor_form_values() -> dict[str, str]:
+    return {field: request.form.get(field, "").strip() for field in EXTRACTOR_FORM_FIELDS}
+
+
+def _form_error(exc: Exception) -> str:
+    if isinstance(exc, DuplicateExtractorName):
+        return f"extractor name already in use: {exc}"
+    return str(exc)
 
 CONTENT_PREVIEW_CHARS = 50_000
 
@@ -231,6 +263,119 @@ def create_app() -> Flask:
             logger.exception("Failed to persist extraction request for scrap %s", scrap_id)
             flash("Could not persist the extraction request — nothing was queued.", "error")
         return redirect(url_for("scrap_detail", scrap_id=scrap_id))
+
+    @app.get("/extractors")
+    def extractors_list() -> str:
+        return render_template(
+            "extractors.html", extractors=get_extraction_service().list_extractors()
+        )
+
+    @app.route("/extractors/new", methods=["GET", "POST"])
+    def extractor_new() -> str | Response:
+        if request.method == "GET":
+            return render_template(
+                "extractor_form.html", definition=None, values={}, error=None
+            )
+        values = _extractor_form_values()
+        try:
+            definition = get_extraction_service().create_extractor(
+                name=values["name"],
+                scope_kind=values["scope_kind"],
+                scope_value=values["scope_value"],
+                rule_source=values["rule_source"],
+            )
+        except (InvalidHxlRule, InvalidUrlScope, DuplicateExtractorName, ValueError) as exc:
+            return render_template(
+                "extractor_form.html", definition=None, values=values, error=_form_error(exc)
+            )
+        flash(f"Extractor “{definition.name}” created.", "success")
+        return redirect(url_for("extractors_list"))
+
+    @app.route("/extractors/<int:extractor_id>/edit", methods=["GET", "POST"])
+    def extractor_edit(extractor_id: int) -> str | Response:
+        service = get_extraction_service()
+        try:
+            definition = service.get_extractor(extractor_id)
+        except ExtractorNotFound:
+            abort(404)
+        if request.method == "GET":
+            values = {
+                "name": definition.name,
+                "scope_kind": definition.scope.kind.value,
+                "scope_value": definition.scope.value,
+                "rule_source": definition.rule.source,
+            }
+            return render_template(
+                "extractor_form.html", definition=definition, values=values, error=None
+            )
+        values = _extractor_form_values()
+        try:
+            service.update_extractor(
+                extractor_id,
+                name=values["name"],
+                scope_kind=values["scope_kind"],
+                scope_value=values["scope_value"],
+                rule_source=values["rule_source"],
+            )
+        except (InvalidHxlRule, InvalidUrlScope, DuplicateExtractorName, ValueError) as exc:
+            return render_template(
+                "extractor_form.html",
+                definition=definition,
+                values=values,
+                error=_form_error(exc),
+            )
+        flash(f"Extractor “{values['name']}” updated.", "success")
+        return redirect(url_for("extractors_list"))
+
+    @app.post("/extractors/<int:extractor_id>/toggle")
+    def extractor_toggle(extractor_id: int) -> Response:
+        service = get_extraction_service()
+        try:
+            definition = service.get_extractor(extractor_id)
+            service.update_extractor(extractor_id, enabled=not definition.enabled)
+        except ExtractorNotFound:
+            abort(404)
+        state = "disabled" if definition.enabled else "enabled"
+        flash(f"Extractor “{definition.name}” {state}.", "success")
+        return redirect(url_for("extractors_list"))
+
+    @app.post("/extractors/<int:extractor_id>/delete")
+    def extractor_delete(extractor_id: int) -> Response:
+        service = get_extraction_service()
+        try:
+            service.delete_extractor(extractor_id)
+        except ExtractorNotFound:
+            abort(404)
+        flash(f"Extractor #{extractor_id} and its stored results were deleted.", "success")
+        return redirect(url_for("extractors_list"))
+
+    @app.route("/extractors/<int:extractor_id>/test", methods=["GET", "POST"])
+    def extractor_test(extractor_id: int) -> str:
+        service = get_extraction_service()
+        try:
+            definition = service.get_extractor(extractor_id)
+        except ExtractorNotFound:
+            abort(404)
+        outcome, error, records_json = None, None, None
+        content_id = request.form.get("content_id", type=int)
+        if request.method == "POST":
+            if content_id is None:
+                error = "capture not found: a numeric content_id is required"
+            else:
+                try:
+                    outcome = service.test_extractor(extractor_id, content_id=content_id)
+                    records_json = json.dumps(outcome.records, ensure_ascii=False, indent=2)
+                except CaptureNotFound as exc:
+                    error = f"capture not found: {exc}"
+        return render_template(
+            "extractor_test.html",
+            definition=definition,
+            recent=get_db().list_scrap_summaries(page=1, per_page=15),
+            outcome=outcome,
+            records_json=records_json,
+            error=error,
+            content_id=content_id,
+        )
 
     @app.route("/scrape", methods=["GET", "POST"])
     def scrape_new() -> str | Response:

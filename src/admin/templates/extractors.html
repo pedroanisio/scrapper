@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Extractors · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Structured extraction</p>
+<h1>Extractors</h1>
+<p class="muted" style="font-size: 0.85rem;">
+  HXL rules bound to a URL scope. Every enabled extractor whose scope matches a
+  capture runs automatically after text extraction.
+</p>
+
+<div class="toolbar" style="margin: 1rem 0;">
+  <a class="primary" href="{{ url_for('extractor_new') }}" style="text-decoration: none; padding: 0.4rem 0.9rem;">New extractor</a>
+</div>
+
+{% if extractors %}
+<table>
+  <thead>
+    <tr><th>Name</th><th>Scope</th><th>State</th><th>Updated</th><th>Actions</th></tr>
+  </thead>
+  <tbody>
+    {% for e in extractors %}
+    <tr>
+      <td><a href="{{ url_for('extractor_edit', extractor_id=e.id) }}">{{ e.name }}</a></td>
+      <td style="font-family: var(--mono); font-size: 0.8rem;">{{ e.scope.kind.value }} · {{ e.scope.value }}</td>
+      <td>{{ "enabled" if e.enabled else "disabled" }}</td>
+      <td class="muted">{{ e.updated_at | timeago }}</td>
+      <td>
+        <a href="{{ url_for('extractor_test', extractor_id=e.id) }}">test</a>
+        <form method="post" action="{{ url_for('extractor_toggle', extractor_id=e.id) }}" style="display: inline;">
+          <button type="submit">{{ "disable" if e.enabled else "enable" }}</button>
+        </form>
+        <form method="post" action="{{ url_for('extractor_delete', extractor_id=e.id) }}" style="display: inline;"
+              onsubmit="return confirm('Delete extractor {{ e.name }} and all its stored results?');">
+          <button type="submit">delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No extractors defined yet — create one to turn matching captures into typed JSON records.</p>
+{% endif %}
+{% endblock %}

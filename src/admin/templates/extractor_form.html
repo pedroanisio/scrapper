@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit" if definition else "New" }} extractor · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Structured extraction</p>
+<h1>{{ "Edit extractor" if definition else "New extractor" }}</h1>
+
+{% if error %}
+<pre style="border: 1px solid var(--danger); color: var(--danger); padding: 0.8rem; white-space: pre-wrap; font-size: 0.82rem;">{{ error }}</pre>
+{% endif %}
+
+<form method="post"
+      action="{{ url_for('extractor_edit', extractor_id=definition.id) if definition else url_for('extractor_new') }}"
+      style="max-width: 760px; display: grid; gap: 0.9rem;">
+  <label>Name
+    <input type="text" name="name" required value="{{ values.get('name', '') }}" style="width: 100%;">
+  </label>
+  <label>Scope kind
+    <select name="scope_kind">
+      {% for kind in ("exact", "domain", "pattern") %}
+      <option value="{{ kind }}" {{ "selected" if values.get('scope_kind') == kind }}>{{ kind }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Scope value
+    <input type="text" name="scope_value" required value="{{ values.get('scope_value', '') }}"
+           placeholder="estadao.com.br · https://exact.url/page · /articles/\d+" style="width: 100%; font-family: var(--mono);">
+  </label>
+  <label>HXL rule
+    <textarea name="rule_source" required rows="16" spellcheck="false"
+              style="width: 100%; font-family: var(--mono); font-size: 0.82rem;">{{ values.get('rule_source', '') }}</textarea>
+  </label>
+  <div class="toolbar">
+    <input type="submit" class="primary" value="{{ 'Save changes' if definition else 'Create extractor' }}">
+    <a href="{{ url_for('extractors_list') }}">Cancel</a>
+  </div>
+</form>
+<p class="muted" style="font-size: 0.8rem;">
+  Rules are compiled before anything is stored — errors come back with line numbers.
+  See <a href="https://github.com/pedroanisio/scrapper/blob/main/docs/extractors.md">docs/extractors.md</a> for the HXL reference.
+</p>
+{% endblock %}

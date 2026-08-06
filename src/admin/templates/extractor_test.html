@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Test {{ definition.name }} · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Structured extraction · dry run</p>
+<h1>Test “{{ definition.name }}”</h1>
+<p class="muted" style="font-size: 0.85rem;">
+  Runs the rule against a stored capture and shows what WOULD be extracted.
+  Nothing is persisted.
+</p>
+
+<form method="post" action="{{ url_for('extractor_test', extractor_id=definition.id) }}" class="toolbar">
+  <input type="number" name="content_id" min="1" required placeholder="capture id"
+         value="{{ content_id or '' }}" style="width: 140px; font-family: var(--mono);">
+  <input type="submit" class="primary" value="Run dry test">
+  <a href="{{ url_for('extractors_list') }}">Back</a>
+</form>
+
+{% if error %}
+<pre style="border: 1px solid var(--danger); color: var(--danger); padding: 0.8rem; white-space: pre-wrap; font-size: 0.82rem;">{{ error }}</pre>
+{% endif %}
+
+{% if outcome %}
+<h2 style="margin-top: 1.4rem;">Records</h2>
+{% if outcome.records is not none %}
+<pre style="font-size: 0.8rem; overflow-x: auto;">{{ records_json }}</pre>
+{% else %}
+<p class="muted">Document dropped by keep-guards ({{ outcome.dropped }} drop{{ 's' if outcome.dropped != 1 }}).</p>
+{% endif %}
+
+<h2>Coverage</h2>
+<pre style="font-size: 0.8rem; overflow-x: auto;">{{ outcome.coverage_report }}</pre>
+
+{% if outcome.errors %}
+<h2>Required-field errors</h2>
+<ul>
+  {% for e in outcome.errors %}<li style="font-family: var(--mono); font-size: 0.8rem;">{{ e }}</li>{% endfor %}
+</ul>
+{% endif %}
+{% endif %}
+
+<h2 style="margin-top: 1.6rem;">Recent captures</h2>
+{% if recent %}
+<table>
+  <thead><tr><th>ID</th><th>URL</th><th>Captured</th></tr></thead>
+  <tbody>
+    {% for row in recent %}
+    <tr>
+      <td style="font-family: var(--mono);">{{ row[0] }}</td>
+      <td style="font-family: var(--mono); font-size: 0.8rem;">{{ row[1] }}</td>
+      <td class="muted">{{ row[2] | timeago }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No captures stored yet.</p>
+{% endif %}
+{% endblock %}
