@@ -17,6 +17,7 @@ one independent record per fetch without paying for duplicate bodies.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -85,8 +86,6 @@ def _content_hash(observation: CaptureObservation) -> str:
     """Prefer the engine-reported digest, else hash the body locally."""
     if observation.content_sha256:
         return observation.content_sha256
-    import hashlib
-
     assert observation.content is not None
     return hashlib.sha256(observation.content.encode("utf-8")).hexdigest()
 

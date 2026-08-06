@@ -49,10 +49,12 @@ class InvalidCronExpression(ValueError):
 
 
 def _parse_field(raw: str, name: str, low: int, high: int) -> frozenset[int]:
-    """Expand one comma-separated cron field into its explicit value set."""
-    if not raw:
-        raise InvalidCronExpression(f"Empty {name} field")
+    """Expand one comma-separated cron field into its explicit value set.
 
+    ``raw`` is never empty: fields arrive from ``str.split()``, which discards
+    empty tokens. An empty *term* inside a field (``"0,,5"``) is still caught,
+    by the numeric-value guard below.
+    """
     values: set[int] = set()
     for term in raw.split(","):
         body, _, step_text = term.partition("/")
@@ -82,9 +84,7 @@ def _parse_field(raw: str, name: str, low: int, high: int) -> frozenset[int]:
             start = end = int(body)
 
         if start < low or end > high:
-            raise InvalidCronExpression(
-                f"{name} value out of range [{low}-{high}] in {term!r}"
-            )
+            raise InvalidCronExpression(f"{name} value out of range [{low}-{high}] in {term!r}")
         values.update(range(start, end + 1, step))
 
     if not values:
@@ -137,27 +137,6 @@ class CronExpression:
 
     def __str__(self) -> str:
         return self.source
-
-    def matches(self, moment: datetime) -> bool:
-        """Report whether ``moment`` falls on a firing minute."""
-        if moment.minute not in self.minutes or moment.hour not in self.hours:
-            return False
-        if moment.month not in self.months:
-            return False
-
-        # Python's Monday=0 differs from cron's Sunday=0.
-        dow_match = ((moment.weekday() + 1) % 7) in self.days_of_week
-        dom_match = moment.day in self.days_of_month
-
-        # Standard cron: when both day fields are restricted the match is a
-        # union; when only one is restricted the other must not veto it.
-        if self.dom_restricted and self.dow_restricted:
-            return dom_match or dow_match
-        if self.dom_restricted:
-            return dom_match
-        if self.dow_restricted:
-            return dow_match
-        return True
 
     def next_after(self, moment: datetime) -> datetime | None:
         """Return the first firing time strictly after ``moment``, if any."""

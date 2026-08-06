@@ -21,16 +21,18 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from src.domain.capture_job import CaptureRecord, CaptureState, validate_transition
 from src.domain.schedule import CronExpression, RefetchSchedule, ScheduleRun, ScheduleRunOutcome
 from src.services.capture import CaptureObservation
 
+CaptureLoader = Callable[[int], CaptureRecord | None]
+
 _SCHEDULE_COLUMNS = "id, url, cron_expression, enabled, next_run_at, last_run_at"
 _RUN_COLUMNS = (
-    "id, schedule_id, capture_id, content_id, outcome, unchanged, "
-    "started_at, error_code, message"
+    "id, schedule_id, capture_id, content_id, outcome, unchanged, started_at, error_code, message"
 )
 
 
@@ -210,9 +212,7 @@ class SqliteScheduleRepository:
                 """
             )
             self.connection.execute("DROP TABLE capture_jobs")
-            self.connection.execute(
-                "ALTER TABLE capture_jobs_rebuilt RENAME TO capture_jobs"
-            )
+            self.connection.execute("ALTER TABLE capture_jobs_rebuilt RENAME TO capture_jobs")
             self.connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_capture_jobs_scrap ON capture_jobs(scrap_id)"
             )
@@ -398,12 +398,10 @@ class PostgresScheduleRepository:
             # Postgres's default for UNIQUE(scrap_id) on capture_jobs.
             try:
                 cursor.execute(
-                    "ALTER TABLE capture_jobs DROP CONSTRAINT IF EXISTS "
-                    "capture_jobs_scrap_id_key"
+                    "ALTER TABLE capture_jobs DROP CONSTRAINT IF EXISTS capture_jobs_scrap_id_key"
                 )
                 cursor.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_capture_jobs_scrap "
-                    "ON capture_jobs(scrap_id)"
+                    "CREATE INDEX IF NOT EXISTS idx_capture_jobs_scrap ON capture_jobs(scrap_id)"
                 )
             except psycopg.errors.UndefinedTable:
                 # capture_jobs is created by PostgresDB; nothing to relax yet.
@@ -496,7 +494,7 @@ class PostgresScheduleRepository:
     def delete(self, schedule_id: int) -> bool:
         with self.connection.cursor() as cursor:
             cursor.execute("DELETE FROM refetch_schedules WHERE id = %s", (schedule_id,))
-            return cursor.rowcount > 0
+            return bool(cursor.rowcount and cursor.rowcount > 0)
 
     def record_run(self, run: ScheduleRun) -> ScheduleRun:
         with self.connection.cursor() as cursor:
@@ -569,7 +567,7 @@ def attach_capture_content_postgres(
     content_id: int,
     observation: CaptureObservation,
     *,
-    load: Any,
+    load: CaptureLoader,
 ) -> CaptureRecord:
     """Link a capture to an existing body and land it in CAPTURED."""
     current = load(capture_id)
@@ -653,7 +651,7 @@ def attach_capture_content_sqlite(
     content_id: int,
     observation: CaptureObservation,
     *,
-    load: Any,
+    load: CaptureLoader,
 ) -> CaptureRecord:
     """Link a capture to an existing body and land it in CAPTURED."""
     current = load(capture_id)

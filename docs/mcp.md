@@ -22,7 +22,8 @@ event, and state-transition history as one initiated over HTTP.
 ## Running
 
 ```bash
-python -m src.mcp_server            # stdio transport
+scrapper-mcp                        # console script (stdio transport)
+python -m src.mcp_server            # equivalent module form
 ```
 
 Configuration is identical to the API service: the server reads the same
@@ -53,7 +54,7 @@ or in `.mcp.json`:
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `scrape_url` | `url` | Capture metadata + `content_id` (never raw HTML) |
+| `scrape_url` | `url` | Capture metadata + `content_id` + `unresolved_resources` (never raw HTML) |
 | `get_capture` | `capture_id` | Durable workflow state and sanitized evidence |
 | `search_captures` | `url_contains?`, `page?`, `per_page?` | Paginated capture summaries (no content) |
 | `get_text_content` | `content_id`, `start?`, `max_chars?` | Sliced extracted text in a provenance envelope |
@@ -85,8 +86,15 @@ or in `.mcp.json`:
 → scrape_url {"url": "https://www.estadao.com.br/"}
 ← {"status": "captured", "content_id": 15, "capture_id": 23,
    "state": "captured", "content_sha256": "5a301dc5…",
+   "unresolved_resources": [],
    "provenance": {"trust": "untrusted-web-content",
                   "source_url": "https://www.estadao.com.br/", …}}
+
+→ scrape_url {"url": "https://valor.globo.com/carreira/noticia/…"}
+← {"status": "captured", "content_id": 16, …,
+   "unresolved_resources": ["https://globo-ab.globo.com/v2/selected-alternatives"]}
+   # the page captured; that third-party host simply does not resolve
+   # (see docs/network-policy.md)
 
 → get_text_content {"content_id": 15, "max_chars": 4000}
 ← {"text": "Estadão | As Últimas Notícias…", "start": 0,
@@ -117,3 +125,8 @@ workflow both transports depend on.
 Extractor **mutation** (create/update/delete) is deliberately not exposed
 over MCP: agents consume extraction output; changing extraction rules stays
 a human/operator action in the admin UI or REST API.
+
+## See also
+
+- [Network policy (SSRF guard)](network-policy.md) — how capture targets and
+  sub-resources are validated, and what `unresolved_resources` means.

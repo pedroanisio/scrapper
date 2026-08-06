@@ -104,9 +104,7 @@ def test_closes_the_database_even_when_cancelled() -> None:
 
     async def run_then_cancel() -> None:
         task = asyncio.create_task(
-            run_scheduler_worker(
-                scheduler, database=database, poll_interval=0.01, batch_size=5
-            )
+            run_scheduler_worker(scheduler, database=database, poll_interval=0.01, batch_size=5)
         )
         await asyncio.sleep(0.03)
         task.cancel()

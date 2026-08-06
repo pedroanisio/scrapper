@@ -231,3 +231,49 @@ class TestScheduleRun:
         assert run.outcome is ScheduleRunOutcome.FAILED
         assert run.content_id is None
         assert run.error_code == "navigation_failed"
+
+    def test_naive_started_at_is_normalized_to_utc(self) -> None:
+        run = ScheduleRun.captured(
+            schedule_id=1, capture_id=1, content_id=1, started_at=datetime(2026, 8, 6, 10, 0)
+        )
+        assert run.started_at == at("2026-08-06T10:00:00")
+
+    def test_naive_failed_started_at_is_normalized_to_utc(self) -> None:
+        run = ScheduleRun.failed(
+            schedule_id=1,
+            capture_id=None,
+            started_at=datetime(2026, 8, 6, 10, 0),
+            error_code="boom",
+        )
+        assert run.started_at == at("2026-08-06T10:00:00")
+
+
+class TestCronFieldErrorBranches:
+    """Each guard in the field parser reports a distinct, actionable message."""
+
+    @pytest.mark.parametrize(
+        ("expression", "match"),
+        [
+            ("0 */2 * * ,", "Invalid value"),  # an empty comma term
+            ("0,,5 * * * *", "Invalid value"),  # empty term between commas
+            ("0/ * * * *", "Missing step"),  # trailing slash, no step value
+            ("a-b * * * *", "Invalid range"),  # non-numeric range bounds
+            ("*/2 * * 13 *", "out of range"),  # month above its bound
+        ],
+    )
+    def test_reports_the_specific_field_defect(self, expression: str, match: str) -> None:
+        with pytest.raises(InvalidCronExpression, match=match):
+            CronExpression.parse(expression)
+
+    def test_day_of_week_only_restriction_ignores_day_of_month(self) -> None:
+        # 2026-08-10 is the first Monday strictly after the 9th.
+        cron = CronExpression.parse("0 0 * * 1")
+        assert cron.next_after(at("2026-08-09T12:00:00")) == at("2026-08-10T00:00:00")
+
+    def test_an_aware_non_utc_input_is_converted(self) -> None:
+        from datetime import timedelta, timezone
+
+        sao_paulo = timezone(timedelta(hours=-3))
+        # 06:15 UTC-3 is 09:15 UTC, so the next even UTC hour is 10:00 UTC.
+        moment = datetime(2026, 8, 6, 6, 15, tzinfo=sao_paulo)
+        assert CronExpression.parse("0 */2 * * *").next_after(moment) == at("2026-08-06T10:00:00")

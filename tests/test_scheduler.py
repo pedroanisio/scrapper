@@ -350,9 +350,7 @@ class TestRefetchScheduler:
 
         repository = FakeScheduleRepository(self.make())
         database = FakeDatabase()
-        scheduler = RefetchScheduler(
-            repository, database=database, gateway=ExplodingGateway()
-        )
+        scheduler = RefetchScheduler(repository, database=database, gateway=ExplodingGateway())
 
         fired = scheduler.run_due(now=at("2026-08-06T10:00:00"))
 
@@ -375,9 +373,7 @@ class TestRefetchScheduler:
                     raise RuntimeError("boom")
                 return captured(URL, "<html>b</html>", "sha-b")
 
-        scheduler = RefetchScheduler(
-            repository, database=database, gateway=PartlyFailingGateway()
-        )
+        scheduler = RefetchScheduler(repository, database=database, gateway=PartlyFailingGateway())
 
         fired = scheduler.run_due(now=at("2026-08-06T10:00:00"))
 
@@ -403,9 +399,7 @@ class TestRefetchScheduler:
         assert fired == 2
 
     def test_schedule_without_id_is_rejected(self) -> None:
-        unsaved = RefetchSchedule.create(
-            url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:00:00")
-        )
+        unsaved = RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:00:00"))
         repository = FakeScheduleRepository(unsaved)
         database = FakeDatabase()
         scheduler = RefetchScheduler(repository, database=database, gateway=FakeGateway())

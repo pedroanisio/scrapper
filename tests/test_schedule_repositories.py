@@ -56,7 +56,9 @@ class ScheduleRepositoryContract:
     # -- schedule CRUD ------------------------------------------------------
 
     def test_add_assigns_an_id_and_round_trips(self, repo) -> None:  # type: ignore[no-untyped-def]
-        schedule = RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+        schedule = RefetchSchedule.create(
+            url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00")
+        )
         saved = repo.add(schedule)
 
         assert saved.id is not None
@@ -72,7 +74,9 @@ class ScheduleRepositoryContract:
         assert repo.get(9999) is None
 
     def test_rejects_duplicate_url_and_cron_pair(self, repo) -> None:  # type: ignore[no-untyped-def]
-        schedule = RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+        schedule = RefetchSchedule.create(
+            url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00")
+        )
         repo.add(schedule)
         with pytest.raises(ValueError, match="already scheduled"):
             repo.add(schedule)
@@ -160,7 +164,7 @@ class ScheduleRepositoryContract:
             ScheduleRun.captured(
                 schedule_id=saved.id,
                 capture_id=1,
-                content_id=None or 1,
+                content_id=1,
                 started_at=at("2026-08-06T10:00:00"),
             )
         )
@@ -240,17 +244,13 @@ class TestSqliteScheduleRepository(ScheduleRepositoryContract):
 class TestSqliteRefetchLinking:
     """Content-addressed reuse: many captures, one HTML body."""
 
-    def test_find_content_by_hash_locates_a_stored_body(
-        self, sqlite_database: SQLiteDB
-    ) -> None:
+    def test_find_content_by_hash_locates_a_stored_body(self, sqlite_database: SQLiteDB) -> None:
         content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
         digest = sqlite_database.generate_content_hash("<html>a</html>")
 
         assert sqlite_database.find_content_by_hash(URL, digest) == content_id
 
-    def test_find_content_by_hash_is_scoped_to_the_url(
-        self, sqlite_database: SQLiteDB
-    ) -> None:
+    def test_find_content_by_hash_is_scoped_to_the_url(self, sqlite_database: SQLiteDB) -> None:
         sqlite_database.store_scrap(URL, "<html>a</html>")
         digest = sqlite_database.generate_content_hash("<html>a</html>")
 
@@ -295,9 +295,7 @@ class TestSqliteRefetchLinking:
         content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
         assert content_id is not None
         with pytest.raises(KeyError):
-            sqlite_database.attach_capture_content(
-                4242, content_id, observation("sha-a")
-            )
+            sqlite_database.attach_capture_content(4242, content_id, observation("sha-a"))
 
 
 # ---------------------------------------------------------------------------
