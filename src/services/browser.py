@@ -5,12 +5,14 @@ from typing import Any, Protocol, cast
 from selenium import webdriver
 from selenium.webdriver.remote.webdriver import WebDriver
 
-from src.services.network_policy import UnsafeDestination
+from src.services.network_policy import UnresolvableDestination, UnsafeDestination
 from src.services.user_agent import UserAgentProvider
 
 type DriverFactory = Callable[..., WebDriver]
 type RequestValidator = Callable[[str], object]
 type UserAgentFactory = Callable[[], str]
+
+MAX_RECORDED_UNRESOLVED = 20
 
 
 class DevToolsConnection(Protocol):
@@ -43,6 +45,13 @@ class Browser:
         self._user_agent_factory = user_agent_factory or UserAgentProvider().build
         self._devtools_connection: DevToolsConnection | None = None
         self.blocked_url: str | None = None
+        self.blocked_reason: str | None = None
+        self._unresolved: list[str] = []
+
+    @property
+    def unresolved_urls(self) -> tuple[str, ...]:
+        """Sub-resource URLs that failed DNS resolution during this capture."""
+        return tuple(self._unresolved)
 
     def setup(self) -> WebDriver:
         options = webdriver.ChromeOptions()
@@ -80,9 +89,23 @@ class Browser:
             try:
                 assert self._request_validator is not None
                 self._request_validator(request_url)
+            except UnresolvableDestination as exc:
+                # A sub-resource whose host does not resolve cannot reach a
+                # private network, so it fails alone instead of condemning
+                # the capture (dead trackers and ad hosts are routine).
+                if exc.url not in self._unresolved:
+                    if len(self._unresolved) < MAX_RECORDED_UNRESOLVED:
+                        self._unresolved.append(exc.url)
+                connection.execute(
+                    devtools.fetch.fail_request(
+                        event.request_id,
+                        devtools.network.ErrorReason.NAME_NOT_RESOLVED,
+                    )
+                )
             except UnsafeDestination as exc:
                 if self.blocked_url is None:
                     self.blocked_url = exc.url
+                    self.blocked_reason = exc.reason
                 connection.execute(
                     devtools.fetch.fail_request(
                         event.request_id,

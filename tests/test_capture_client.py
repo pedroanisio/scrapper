@@ -36,7 +36,48 @@ def test_local_capture_gateway_preserves_the_hard_process_deadline() -> None:
     observation = gateway.capture("https://example.com/")
 
     assert observation.outcome is CaptureOutcome.CAPTURED
-    capture.assert_called_once_with("https://example.com/", config, deadline_seconds=37)
+    assert capture.call_args.args == ("https://example.com/", config)
+    assert capture.call_args.kwargs["deadline_seconds"] == 37
+
+
+def test_local_capture_gateway_passes_the_configured_dual_track_engine_order() -> None:
+    capture = MagicMock(
+        return_value=CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED, requested_url="https://example.com/"
+        )
+    )
+    gateway = LocalCaptureGateway(
+        CaptureConfig(),
+        deadline_seconds=37,
+        engine_track="playwright",
+        capture=capture,
+    )
+
+    gateway.capture("https://example.com/")
+
+    assert [str(engine) for engine in capture.call_args.kwargs["engines"]] == [
+        "playwright",
+        "selenium",
+    ]
+
+
+def test_http_capture_gateway_preserves_engine_provenance_across_the_wire() -> None:
+    opener = MagicMock(
+        return_value=FakeResponse(
+            {
+                "outcome": "captured",
+                "requested_url": "https://example.com/",
+                "final_url": "https://example.com/",
+                "content": "<main>ok</main>",
+                "engine": "playwright",
+            }
+        )
+    )
+    gateway = HttpCaptureGateway("http://capture:5010", request_timeout=95, opener=opener)
+
+    observation = gateway.capture("https://example.com/")
+
+    assert observation.engine == "playwright"
 
 
 def test_http_capture_gateway_posts_url_and_reconstructs_observation() -> None:

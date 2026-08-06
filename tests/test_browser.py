@@ -5,7 +5,7 @@ from selenium.webdriver.common.devtools import v150
 from selenium.webdriver.common.devtools.v150 import fetch
 
 from src.services.browser import Browser
-from src.services.network_policy import UnsafeDestination
+from src.services.network_policy import UnresolvableDestination, UnsafeDestination
 
 
 def test_browser_builds_driver_lazily_with_modern_headless_options() -> None:
@@ -179,3 +179,69 @@ def test_browser_close_resets_driver_when_driver_quit_fails() -> None:
         browser.close()
 
     assert browser.driver is None
+
+
+def _guarded_browser(validator: object) -> tuple[Browser, MagicMock, MagicMock]:
+    driver = MagicMock()
+    connection = MagicMock()
+    driver.start_devtools.return_value = (v150, connection)
+    browser = Browser(driver_factory=MagicMock(return_value=driver), request_validator=validator)
+    browser.setup()
+    return browser, driver, connection
+
+
+def test_unresolvable_subresource_fails_the_request_without_condemning_the_capture() -> None:
+    """A dead tracker host must not turn the whole page capture into a policy block."""
+    dead = "https://globo-ab.globo.com/v2/selected-alternatives"
+    validator = MagicMock(side_effect=UnresolvableDestination(dead, "hostname could not be resolved"))
+    browser, _driver, connection = _guarded_browser(validator)
+    callback = connection.add_callback.call_args.args[1]
+
+    callback(MagicMock(request=MagicMock(url=dead), request_id="1"))
+
+    assert browser.blocked_url is None
+    assert browser.unresolved_urls == (dead,)
+    assert connection.execute.call_count == 2  # enable + fail_request
+
+
+def test_private_subresource_still_blocks_the_capture() -> None:
+    unsafe = "http://169.254.169.254/latest/meta-data"
+    validator = MagicMock(side_effect=UnsafeDestination(unsafe, "not public"))
+    browser, _driver, connection = _guarded_browser(validator)
+    callback = connection.add_callback.call_args.args[1]
+
+    callback(MagicMock(request=MagicMock(url=unsafe), request_id="2"))
+
+    assert browser.blocked_url == unsafe
+    assert browser.unresolved_urls == ()
+
+
+def test_blocked_destination_records_its_reason_for_operators() -> None:
+    unsafe = "http://127.0.0.1/admin"
+    validator = MagicMock(side_effect=UnsafeDestination(unsafe, "must resolve only to public addresses"))
+    browser, _driver, connection = _guarded_browser(validator)
+    callback = connection.add_callback.call_args.args[1]
+
+    callback(MagicMock(request=MagicMock(url=unsafe), request_id="3"))
+
+    assert browser.blocked_reason == "must resolve only to public addresses"
+
+
+def test_unresolved_urls_are_deduplicated_and_bounded() -> None:
+    dead = "https://tracker.example/beacon"
+    validator = MagicMock(
+        side_effect=lambda url: (_ for _ in ()).throw(
+            UnresolvableDestination(url, "hostname could not be resolved")
+        )
+    )
+    browser, _driver, connection = _guarded_browser(validator)
+    callback = connection.add_callback.call_args.args[1]
+
+    for index in range(30):
+        callback(MagicMock(request=MagicMock(url=dead), request_id=str(index)))
+    for index in range(30):
+        callback(MagicMock(request=MagicMock(url=f"{dead}/{index}"), request_id=f"u{index}"))
+
+    assert browser.unresolved_urls.count(dead) == 1
+    assert len(browser.unresolved_urls) <= 20
+    assert browser.blocked_url is None

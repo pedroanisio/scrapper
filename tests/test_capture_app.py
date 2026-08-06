@@ -41,7 +41,7 @@ def test_capture_service_returns_complete_observation(monkeypatch: pytest.Monkey
             content=content,
         )
     )
-    monkeypatch.setattr("src.capture_app.capture_with_deadline", capture)
+    monkeypatch.setattr("src.capture_app.capture_with_fallback", capture)
     settings = Settings(
         browser_capture_timeout=37,
         browser_page_load_timeout=12,
@@ -60,6 +60,50 @@ def test_capture_service_returns_complete_observation(monkeypatch: pytest.Monkey
     config = capture.call_args.args[1]
     assert config.page_load_timeout == 12
     assert config.navigation_retries == 2
+
+
+def test_capture_service_reports_the_dual_track_engine_and_attempt_trail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.services.capture_engines import CaptureEngine, EngineAttempt
+
+    capture = MagicMock(
+        return_value=CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://example.com/",
+            final_url="https://example.com/",
+            content="<main>ok</main>",
+            engine=CaptureEngine.PLAYWRIGHT,
+            attempts=(
+                EngineAttempt(
+                    engine=CaptureEngine.SELENIUM,
+                    outcome=CaptureOutcome.NAVIGATION_FAILED,
+                    error_code="navigation_failed",
+                    elapsed_seconds=1.5,
+                ),
+                EngineAttempt(
+                    engine=CaptureEngine.PLAYWRIGHT,
+                    outcome=CaptureOutcome.CAPTURED,
+                    error_code=None,
+                    elapsed_seconds=2.0,
+                ),
+            ),
+        )
+    )
+    monkeypatch.setattr("src.capture_app.capture_with_fallback", capture)
+    app = create_capture_app(Settings(capture_engine_track="playwright", _env_file=None))
+
+    response = request(app, "POST", "/capture", json={"url": "https://example.com"})
+
+    payload = response.json()
+    assert response.status_code == 200
+    assert payload["engine"] == "playwright"
+    assert [attempt["engine"] for attempt in payload["attempts"]] == ["selenium", "playwright"]
+    assert payload["attempts"][0]["error_code"] == "navigation_failed"
+    assert [str(engine) for engine in capture.call_args.kwargs["engines"]] == [
+        "playwright",
+        "selenium",
+    ]
 
 
 def test_capture_service_validates_public_request_shape() -> None:

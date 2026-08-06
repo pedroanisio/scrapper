@@ -21,10 +21,19 @@ CMD ["python", "-m", "uvicorn", "src.app:app", "--host", "0.0.0.0", "--port", "5
 
 FROM runtime AS capture
 
+# Dual-track capture needs both engines: Selenium drives system Chromium,
+# Playwright drives its own pinned Chromium build.
 USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends chromium chromium-driver chromium-sandbox \
     && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir ".[playwright]" \
+    && python -m playwright install-deps chromium
+# Not under /home/app/.cache: the hardened runtime mounts that path as a tmpfs,
+# which would discard the browser installed here at build time.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN python -m playwright install chromium \
+    && chmod -R a+rX /opt/ms-playwright
 USER app
 
 EXPOSE 5010

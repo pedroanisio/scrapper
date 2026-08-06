@@ -91,6 +91,15 @@ class Settings(BaseSettings):
             "Hard whole-capture deadline in seconds, including browser startup and teardown"
         ),
     )
+    capture_engine_track: Literal["selenium", "playwright", "selenium_only", "playwright_only"] = (
+        Field(
+            default="selenium",
+            description=(
+                "Dual-track capture order: `selenium` tries Selenium then falls back to "
+                "Playwright, `playwright` inverts it, and the `_only` tracks disable fallback"
+            ),
+        )
+    )
     navigation_retries: int = Field(default=3, ge=1, description="Maximum page-load attempts")
     navigation_retry_delay: float = Field(
         default=1.0, ge=0, description="Delay between navigation retries in seconds"

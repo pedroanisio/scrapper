@@ -18,4 +18,6 @@ docker run --rm \
   --volume "$PWD/tests:/app/tests:ro" \
   -e SCRAPPER_FINAL_IMAGE_TESTS=1 \
   "$image" \
-  python -m pytest -p no:cacheprovider --no-cov -q tests/integration/test_final_image_browser.py
+  python -m pytest -p no:cacheprovider --no-cov -q \
+    tests/integration/test_final_image_browser.py \
+    tests/integration/test_final_image_dual_track.py

@@ -13,8 +13,8 @@ from src.services.capture import (
     CaptureConfig,
     CaptureObservation,
     CaptureOutcome,
-    capture_with_deadline,
 )
+from src.services.capture_engines import capture_with_fallback, resolve_engine_order
 
 
 class CaptureGateway(Protocol):
@@ -28,21 +28,28 @@ type UrlOpener = Callable[..., Any]
 
 
 class LocalCaptureGateway:
-    """Run the existing child-process capture boundary in the current service."""
+    """Run the dual-track child-process capture boundary in the current service."""
 
     def __init__(
         self,
         config: CaptureConfig,
         *,
         deadline_seconds: float,
-        capture: CaptureFunction = capture_with_deadline,
+        engine_track: str = "selenium",
+        capture: CaptureFunction = capture_with_fallback,
     ) -> None:
         self.config = config
         self.deadline_seconds = deadline_seconds
+        self.engines = resolve_engine_order(engine_track)
         self._capture = capture
 
     def capture(self, url: str) -> CaptureObservation:
-        return self._capture(url, self.config, deadline_seconds=self.deadline_seconds)
+        return self._capture(
+            url,
+            self.config,
+            deadline_seconds=self.deadline_seconds,
+            engines=self.engines,
+        )
 
 
 class HttpCaptureGateway:
@@ -107,6 +114,7 @@ class HttpCaptureGateway:
                     str(payload["error_code"]) if payload.get("error_code") is not None else None
                 ),
                 message=(str(payload["message"]) if payload.get("message") is not None else None),
+                engine=(str(payload["engine"]) if payload.get("engine") is not None else None),
             )
         except (KeyError, TypeError, ValueError):
             return self._failure(url, invalid_response=True)
@@ -130,5 +138,7 @@ def build_capture_gateway(settings: Settings) -> CaptureGateway:
             request_timeout=settings.capture_service_request_timeout,
         )
     return LocalCaptureGateway(
-        capture_config(settings), deadline_seconds=settings.browser_capture_timeout
+        capture_config(settings),
+        deadline_seconds=settings.browser_capture_timeout,
+        engine_track=settings.capture_engine_track,
     )

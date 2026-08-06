@@ -242,6 +242,7 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `BROWSER_HEADLESS` | `true` | Run Chrome without a visible window |
 | `BROWSER_PAGE_LOAD_TIMEOUT` | `20` | Page-load timeout in seconds |
 | `BROWSER_CAPTURE_TIMEOUT` | `90` | Hard whole-capture deadline in seconds, including browser startup and teardown |
+| `CAPTURE_ENGINE_TRACK` | `selenium` | Dual-track capture order: `selenium` tries Selenium then falls back to Playwright, `playwright` inverts it, and the `_only` tracks disable fallback |
 | `NAVIGATION_RETRIES` | `3` | Maximum page-load attempts |
 | `NAVIGATION_RETRY_DELAY` | `1.0` | Delay between navigation retries in seconds |
 | `LOG_LEVEL` | `INFO` | Root log level for all processes |

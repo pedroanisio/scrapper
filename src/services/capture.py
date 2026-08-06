@@ -42,7 +42,12 @@ class CaptureConfig:
 
 @dataclass(frozen=True)
 class CaptureObservation:
-    """Bounded evidence retained from one terminal capture outcome."""
+    """Bounded evidence retained from one terminal capture outcome.
+
+    ``engine`` and ``attempts`` carry dual-track provenance: which rendering
+    engine produced this observation, and what every earlier engine returned.
+    Both default to empty so single-engine callers are unaffected.
+    """
 
     outcome: CaptureOutcome
     requested_url: str
@@ -53,6 +58,8 @@ class CaptureObservation:
     content: str | None = None
     error_code: str | None = None
     message: str | None = None
+    engine: str | None = None
+    attempts: tuple[Any, ...] = ()
 
 
 _CHALLENGE_TITLE_MARKERS = (

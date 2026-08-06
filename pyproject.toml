@@ -25,6 +25,9 @@ dependencies = [
 scrapper = "src.cli:main"
 
 [project.optional-dependencies]
+playwright = [
+  "playwright>=1.49,<2",
+]
 dev = [
   "httpx>=0.28,<1",
   "mypy>=1.14,<3",

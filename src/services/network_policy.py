@@ -35,6 +35,16 @@ class UnsafeDestination(ValueError):
         super().__init__(f"Unsafe destination: {reason}")
 
 
+class UnresolvableDestination(UnsafeDestination):
+    """A request target has no DNS answer at all.
+
+    This is a reachability failure, not an SSRF signal: a name that resolves
+    to nothing cannot reach a private network. Navigation targets still
+    refuse it (the capture cannot proceed), but sub-resource guards may let
+    the individual request fail without condemning the whole capture.
+    """
+
+
 class PublicNetworkPolicy:
     """Allow HTTP(S) requests only when every DNS answer is globally routable."""
 
@@ -62,9 +72,9 @@ class PublicNetworkPolicy:
                 type=socket.SOCK_STREAM,
             )
         except (socket.gaierror, UnicodeError) as exc:
-            raise UnsafeDestination(url, "hostname could not be resolved") from exc
+            raise UnresolvableDestination(url, "hostname could not be resolved") from exc
         if not answers:
-            raise UnsafeDestination(url, "hostname could not be resolved")
+            raise UnresolvableDestination(url, "hostname could not be resolved")
 
         addresses: list[str] = []
         for answer in answers:

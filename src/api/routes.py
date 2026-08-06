@@ -15,10 +15,10 @@ from src.api.schemas import (
     StoredScrapeResponse,
     TextContentResponse,
 )
+from src.application.capture_use_cases import capture_and_store
 from src.config import settings
 from src.db.database import IDatabase, ScrapRow
 from src.db.factory import DatabaseFactory
-from src.domain.capture_job import CaptureState
 from src.services.capture import CaptureOutcome
 from src.services.capture_client import CaptureGateway, build_capture_gateway
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
@@ -86,66 +86,32 @@ async def scrape(
     capture_gateway: CaptureGatewayDependency,
 ) -> ScrapeResponse:
     """Capture a URL and atomically persist its HTML plus extraction event."""
-    requested_url = str(request.url)
-    capture = await run_in_threadpool(database.create_capture, requested_url)
-    await run_in_threadpool(database.transition_capture, capture.id, CaptureState.NAVIGATING)
-    observation = await run_in_threadpool(
-        capture_gateway.capture,
-        requested_url,
+    result = await run_in_threadpool(
+        capture_and_store,
+        str(request.url),
+        database=database,
+        gateway=capture_gateway,
     )
-    if observation.outcome is not CaptureOutcome.CAPTURED:
-        terminal_state = (
-            CaptureState.CHALLENGE
-            if observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
-            else CaptureState.FAILED
-        )
-        capture = await run_in_threadpool(
-            database.transition_capture,
-            capture.id,
-            terminal_state,
-            outcome=observation.outcome,
-            final_url=observation.final_url,
-            title=observation.title,
-            elapsed_seconds=observation.elapsed_seconds,
-            content_sha256=observation.content_sha256,
-            error_code=observation.error_code,
-            message=observation.message,
-        )
-        detail = CaptureMetadataResponse.from_record(capture).model_dump(
+    if result.observation.outcome is not CaptureOutcome.CAPTURED:
+        detail = CaptureMetadataResponse.from_record(result.capture).model_dump(
             mode="json", exclude_none=True
         )
         raise HTTPException(
-            status_code=_CAPTURE_FAILURE_STATUS[observation.outcome],
+            status_code=_CAPTURE_FAILURE_STATUS[result.observation.outcome],
             detail=detail,
         )
-    assert observation.content is not None
-    content = observation.content
-
-    stored = await run_in_threadpool(database.complete_capture, capture.id, observation)
-    if stored is None:
-        await run_in_threadpool(
-            database.transition_capture,
-            capture.id,
-            CaptureState.FAILED,
-            outcome=observation.outcome,
-            final_url=observation.final_url,
-            title=observation.title,
-            elapsed_seconds=observation.elapsed_seconds,
-            content_sha256=observation.content_sha256,
-            error_code="duplicate_content",
-            message="Content already exists.",
-        )
+    if result.duplicate:
         raise HTTPException(status_code=409, detail="Content already exists")
-    stored_capture = await run_in_threadpool(database.get_capture, capture.id)
-    assert stored_capture is not None
+    assert result.observation.content is not None
+    assert result.content_id is not None
 
     return ScrapeResponse(
-        content_id=stored.content_id,
-        capture_id=stored_capture.id,
-        state=stored_capture.state,
+        content_id=result.content_id,
+        capture_id=result.capture.id,
+        state=result.capture.state,
         url=request.url,
-        content=content,
-        capture=CaptureMetadataResponse.from_record(stored_capture),
+        content=result.observation.content,
+        capture=CaptureMetadataResponse.from_record(result.capture),
     )
 
 
