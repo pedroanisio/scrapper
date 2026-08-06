@@ -12,7 +12,12 @@ class SQLiteDB(IDatabase, BaseDB):
 
     def __init__(self, db_name: str | Path = "scraped_data.db") -> None:
         self.db_name = Path(db_name)
-        self.connection = sqlite3.connect(self.db_name)
+        # API handlers run sync DB calls in a threadpool, so the connection must
+        # be usable off its creation thread. Safe only when the sqlite3 module is
+        # built serialized (threadsafety == 3, the CPython default).
+        self.connection = sqlite3.connect(
+            self.db_name, check_same_thread=sqlite3.threadsafety != 3
+        )
         self.connection.execute("PRAGMA foreign_keys = ON")
         self.create_table()
 

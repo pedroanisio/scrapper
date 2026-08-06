@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from src.api.extractor_routes import router as extractor_router
 from src.api.routes import router
 from src.api.schemas import HealthResponse
 from src.config import Settings, configure_logging
@@ -15,6 +16,7 @@ def create_app(settings: Settings = default_settings) -> FastAPI:
         description="Capture rendered pages and extract searchable text asynchronously.",
     )
     application.include_router(router, prefix="/api")
+    application.include_router(extractor_router, prefix="/api")
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:
