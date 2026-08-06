@@ -109,8 +109,8 @@ def _api_detail(value: object) -> str:
     return f"{message} [{outcome}]" if outcome else message
 
 
-def submit_scrape(url: str) -> tuple[int, str]:
-    """Ask the scraper API to queue a URL; return (status code, human detail)."""
+def submit_scrape(url: str) -> tuple[int, str, int | None]:
+    """Queue a URL and return status, human detail, and capture identifier."""
     api_request = urllib.request.Request(
         f"{settings.scraper_api_url}/scrape",
         data=json.dumps({"url": url}).encode(),
@@ -123,18 +123,62 @@ def submit_scrape(url: str) -> tuple[int, str]:
         with urllib.request.urlopen(api_request, timeout=15) as response:
             payload = json.loads(response.read().decode() or "{}")
             detail = payload.get("detail", "")
+            capture_id = payload.get("capture_id")
             if 200 <= response.status < 300 and not detail:
-                capture_id = payload.get("capture_id")
                 detail = f"Capture #{capture_id} queued — rendering in the background."
-            return response.status, _api_detail(detail)
+            return (
+                response.status,
+                _api_detail(detail),
+                (int(capture_id) if capture_id is not None else None),
+            )
     except urllib.error.HTTPError as error:
         try:
             detail = json.loads(error.read().decode()).get("detail", error.reason)
         except ValueError:
             detail = error.reason
-        return error.code, _api_detail(detail)
+        return error.code, _api_detail(detail), None
     except urllib.error.URLError as error:
-        return 502, f"Scraper API unreachable: {error.reason}"
+        return 502, f"Scraper API unreachable: {error.reason}", None
+
+
+def _interaction_api_request(path: str, *, method: str) -> tuple[int, dict[str, Any]]:
+    """Call an operator-only interaction endpoint with the configured token."""
+    api_request = urllib.request.Request(
+        f"{settings.scraper_api_url}{path}",
+        data=b"" if method == "POST" else None,
+        headers={
+            "Content-Type": "application/json",
+            "X-Interaction-Token": settings.interaction_operator_token.get_secret_value(),
+        },
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(api_request, timeout=35) as response:
+            payload = json.loads(response.read().decode() or "{}")
+            return response.status, payload if isinstance(payload, dict) else {}
+    except urllib.error.HTTPError as error:
+        try:
+            payload = json.loads(error.read().decode() or "{}")
+        except ValueError:
+            payload = {"detail": error.reason}
+        return error.code, payload if isinstance(payload, dict) else {"detail": error.reason}
+    except urllib.error.URLError:
+        return 502, {"detail": "Scraper API unreachable"}
+
+
+def request_capture_interaction(capture_id: int) -> tuple[int, dict[str, Any]]:
+    """Start a return-once noVNC handoff for one capture."""
+    return _interaction_api_request(f"/captures/{capture_id}/interaction-sessions", method="POST")
+
+
+def resolve_capture_interaction(session_id: str) -> tuple[int, dict[str, Any]]:
+    """Ask the API to import the current visible page."""
+    return _interaction_api_request(f"/interaction-sessions/{session_id}/resolve", method="POST")
+
+
+def cancel_capture_interaction(session_id: str) -> tuple[int, dict[str, Any]]:
+    """Cancel and tear down one visible-browser session."""
+    return _interaction_api_request(f"/interaction-sessions/{session_id}", method="DELETE")
 
 
 def _format_timestamp(value: object) -> str:
@@ -454,16 +498,66 @@ def create_app() -> Flask:
             if not url:
                 flash("A URL is required.", "error")
             else:
-                status, detail = submit_scrape(url)
+                status, detail, capture_id = submit_scrape(url)
                 if status < 300:
                     flash(detail, "success")
-                    # The capture renders in the worker, so send the operator to
-                    # the list where it will appear rather than back to an empty
-                    # form that cannot report the outcome.
+                    if capture_id is not None:
+                        return redirect(url_for("capture_status", capture_id=capture_id))
                     return redirect(url_for("scraps"))
                 flash(f"[{status}] {detail}", "error")
             return redirect(url_for("scrape_new"))
         return render_template("scrape_new.html")
+
+    @app.get("/captures/<int:capture_id>")
+    def capture_status(capture_id: int) -> str:
+        """Show queue progress and operator actions for one capture workflow."""
+        capture = get_db().get_capture(capture_id)
+        if capture is None:
+            abort(404)
+        interaction = get_db().get_open_interaction_session(capture_id)
+        return render_template(
+            "capture_status.html", capture=capture, interaction=interaction, viewer_url=None
+        )
+
+    @app.post("/captures/<int:capture_id>/interaction")
+    def capture_interaction_start(capture_id: int) -> str | Response:
+        """Provision noVNC and show its viewer URL exactly once."""
+        capture = get_db().get_capture(capture_id)
+        if capture is None:
+            abort(404)
+        status_code, payload = request_capture_interaction(capture_id)
+        if status_code >= 300:
+            flash(f"[{status_code}] {_api_detail(payload.get('detail'))}", "error")
+            return redirect(url_for("capture_status", capture_id=capture_id))
+        interaction = get_db().get_interaction_session(str(payload.get("session_id", "")))
+        return render_template(
+            "capture_status.html",
+            capture=get_db().get_capture(capture_id) or capture,
+            interaction=interaction or payload,
+            viewer_url=payload.get("viewer_url"),
+        )
+
+    @app.post("/captures/<int:capture_id>/interaction/<session_id>/resolve")
+    def capture_interaction_resolve(capture_id: int, session_id: str) -> Response:
+        status_code, payload = resolve_capture_interaction(session_id)
+        if status_code >= 300:
+            flash(f"[{status_code}] {_api_detail(payload.get('detail'))}", "error")
+            return redirect(url_for("capture_status", capture_id=capture_id))
+        flash("Visible page imported; extraction is queued.", "success")
+        content_id = payload.get("content_id")
+        if isinstance(content_id, int):
+            return redirect(url_for("scrap_detail", scrap_id=content_id))
+        return redirect(url_for("capture_status", capture_id=capture_id))
+
+    @app.post("/captures/<int:capture_id>/interaction/<session_id>/cancel")
+    def capture_interaction_cancel(capture_id: int, session_id: str) -> Response:
+        status_code, payload = cancel_capture_interaction(session_id)
+        category = "success" if status_code < 300 else "error"
+        detail = (
+            "Interaction cancelled." if status_code < 300 else _api_detail(payload.get("detail"))
+        )
+        flash(detail, category)
+        return redirect(url_for("capture_status", capture_id=capture_id))
 
     # -- refetch schedules --------------------------------------------------
 

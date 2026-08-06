@@ -39,6 +39,7 @@ def test_capture_service_returns_complete_observation(monkeypatch: pytest.Monkey
             elapsed_seconds=0.5,
             content_sha256=hashlib.sha256(content.encode()).hexdigest(),
             content=content,
+            unresolved_resources=("https://dead.example/asset.js",),
         )
     )
     monkeypatch.setattr("src.capture_app.capture_with_fallback", capture)
@@ -56,6 +57,7 @@ def test_capture_service_returns_complete_observation(monkeypatch: pytest.Monkey
     assert response.status_code == 200
     assert response.json()["outcome"] == "captured"
     assert response.json()["content"] == content
+    assert response.json()["unresolved_resources"] == ["https://dead.example/asset.js"]
     assert capture.call_args.kwargs["deadline_seconds"] == 37
     config = capture.call_args.args[1]
     assert config.page_load_timeout == 12

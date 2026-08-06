@@ -19,13 +19,15 @@ Scrapper captures rendered web pages, stores accepted HTML, and extracts searcha
 
 ## Lab posture
 
-In this lab scenario, we are **assessing alternatives** for acquiring authorized test data and **validating behavior** at anti-bot, network-policy, and timeout boundaries. Scrapper detects challenge pages and records a sanitized terminal outcome; it does not solve or bypass CAPTCHAs. Run experiments only against systems you own or are explicitly authorized to test.
+In this lab scenario, we are **assessing alternatives** for acquiring authorized test data and **validating behavior** at anti-bot, network-policy, and timeout boundaries. Scrapper detects challenge pages, discards their HTML, and can pause the durable workflow for an authorized operator using a visible noVNC browser. It does not solve or bypass CAPTCHAs. Run experiments only against systems you own or are explicitly authorized to test.
 
 ## What it provides
 
 - Rendered-page capture with Selenium, bounded navigation retries, and a killable whole-capture deadline.
 - Public-network enforcement before the initial request, on every browser HTTP(S) request, and on the final URL.
-- Typed terminal outcomes that prevent challenge, blocked, empty, timed-out, or failed captures from being stored.
+- Typed capture outcomes that prevent challenge, blocked, empty, timed-out, or failed HTML from being stored.
+- A bounded, operator-authenticated noVNC handoff for resolving an authorized challenge without an external solver — see [Human interaction over noVNC](./docs/novnc.md).
+- Shared per-registrable-domain crawl delay and concurrency leases for queued and scheduled captures, with crash recovery — see [Crawl politeness](./docs/crawl-politeness.md).
 - Persisted capture state and append-only transitions from submission through extraction.
 - Durable HTML storage in SQLite for local use or PostgreSQL for the full stack.
 - A transactional outbox that retains extraction work while RabbitMQ is unavailable.
@@ -51,6 +53,7 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 | --- | --- | --- |
 | FastAPI (`src.app`) | Owns the public REST contract, capture state, persistence, and outbox transaction | `5006` |
 | Capture service (`src.capture_app`) | Runs bounded Chromium capture without database or broker credentials | internal `5010` |
+| Interaction service (`src.interaction_app`) | Runs one visible browser plus noVNC using ephemeral session credentials and no database or broker credentials | internal `5020`; host-loopback `6080` |
 | Capture worker (`src.workers.capture_worker`) | Consumes durable capture jobs and calls the isolated browser service | — |
 | Scheduler worker (`src.workers.scheduler_worker`) | Runs one bounded sweep of due recurring captures | — |
 | Outbox worker (`src.workers.outbox_worker`) | Publishes committed extraction events with retry accounting | — |
@@ -72,7 +75,15 @@ fixture; it does not solve a challenge. The request guard enforces public-only
 destinations, and unresolvable third-party subresources are refused and stored
 in `unresolved_resources` without condemning an otherwise valid capture.
 
+Before either a queued capture or a scheduled refetch reaches Chromium, the
+worker reserves a per-domain turn and an expiring concurrency slot in a shared
+SQLite ledger. Compose mounts the same ledger into both worker processes, so
+REST, MCP, admin-triggered jobs, and schedules obey one pacing policy. The
+default is five seconds and one in-flight capture per registrable domain.
+
 For an accepted page, one database transaction stores the HTML, advances the job to `captured`, and inserts a versioned extraction event in `outbox_events`. The outbox worker publishes that event and marks it delivered only after broker acceptance. The extraction worker then advances `captured → extracting → ready`; a processing error ends at `failed`. Manual requeue uses the same state-plus-outbox transaction and never publishes directly from the admin request.
+
+When a supported full-page challenge is detected, its HTML is discarded and the capture pauses at `awaiting_human`. An authorized operator may create a linked `interaction_sessions` attempt from REST, MCP, or the admin capture page. The API returns a session-scoped noVNC viewer URL once; it is never persisted. After the operator acts, resolve reclassifies the rendered page: a valid page commits through the normal HTML-plus-outbox boundary, an unchanged challenge remains active, and expiry/cancellation/failure closes the interaction without inventing captured content.
 
 After visible-text extraction succeeds, the worker also runs every enabled [HXL extractor](./docs/extractors.md) whose scope matches the capture URL and upserts one structured-records row per (capture, extractor) pair. Extractor failures are logged and never block the text pipeline; requeue re-runs extractors idempotently.
 
@@ -80,14 +91,14 @@ See [Architecture](./docs/architecture.md) for the full boundary, state, failure
 
 ### Capture outcomes
 
-Submission returns `202 Accepted`; terminal evidence is read from
+Submission returns `202 Accepted`; durable evidence is read from
 `GET /api/captures/{capture_id}` or MCP `get_capture`.
 
 | Outcome | Persisted state | HTML stored? | Meaning |
 | --- | --- | --- | --- |
 | `captured` | `captured`, then `extracting`/`ready` | Yes | A rendered document passed policy and challenge classification. |
 | `blocked_by_policy` | `failed` | No | A navigation, subresource, redirect, or final destination resolved to a non-public address. |
-| `challenge_detected` | `challenge` | No | A supported full-page anti-bot challenge signature was detected. |
+| `challenge_detected` | `awaiting_human` | No | A supported full-page challenge was detected; an authorized operator may start a bounded noVNC interaction. |
 | `navigation_failed` | `failed` | No | Navigation was exhausted or the rendered document was empty. |
 | `deadline_exceeded` | `failed` | No | The process-group deadline expired and the browser tree was terminated. |
 | `capture_failed` | `failed` | No | An unexpected capture or child-process failure occurred. |
@@ -98,7 +109,7 @@ Prerequisites: Docker with Compose support.
 
 ```bash
 cp .env.example .env
-# Replace POSTGRES_PASSWORD and ADMIN_SECRET_KEY before shared deployment.
+# Replace POSTGRES_PASSWORD, ADMIN_SECRET_KEY, and both INTERACTION_*_TOKEN secrets.
 docker compose up --build
 ```
 
@@ -107,6 +118,7 @@ Then open:
 - API documentation: <http://localhost:5006/docs>
 - Health check: <http://localhost:5006/health>
 - Admin interface: <http://localhost:5007>
+- noVNC viewer: <http://localhost:6080/vnc.html> (session token required; normally opened from the admin/API return value)
 
 > [!IMPORTANT]
 > The bundled services are development defaults. Use unique credentials, restrict exposed ports, and add authentication before exposing the API or admin interface to an untrusted network.
@@ -148,6 +160,10 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `GET` | `/health` | Liveness and application version |
 | `POST` | `/api/scrape` | Queue a URL capture (`202 Accepted`) |
 | `GET` | `/api/captures/{capture_id}` | Read current persisted state and sanitized capture evidence |
+| `POST` | `/api/captures/{capture_id}/interaction-sessions` | Start a bounded visible-browser session and return its sensitive viewer URL once |
+| `GET` | `/api/interaction-sessions/{session_id}` | Read non-secret interaction metadata |
+| `POST` | `/api/interaction-sessions/{session_id}/resolve` | Reclassify the visible page and import it only when accepted |
+| `DELETE` | `/api/interaction-sessions/{session_id}` | Cancel an active interaction and fail the capture cleanly |
 | `GET` | `/api/search` | Search captures with pagination |
 | `GET` | `/api/text-content` | Retrieve extracted text by `url` or `content_id` |
 | `POST` | `/api/extractors` | Define an HXL extractor for a URL/domain/pattern scope |
@@ -207,12 +223,12 @@ curl -fsS http://localhost:5006/api/captures/17
 }
 ```
 
-Terminal challenge example returned by the status endpoint:
+Challenge handoff example returned by the status endpoint:
 
 ```json
 {
   "capture_id": 18,
-  "state": "challenge",
+  "state": "awaiting_human",
   "outcome": "challenge_detected",
   "requested_url": "https://example.com/",
   "final_url": "https://example.com/",
@@ -224,6 +240,22 @@ Terminal challenge example returned by the status endpoint:
   "message": "An anti-bot challenge blocked capture."
 }
 ```
+
+Start the visible session with the operator credential using `POST /api/captures/{capture_id}/interaction-sessions`. Treat `viewer_url` as a secret and do not log it:
+
+```bash
+curl -fsS -X POST http://localhost:5006/api/captures/18/interaction-sessions \
+  -H "X-Interaction-Token: $INTERACTION_OPERATOR_TOKEN"
+```
+
+After acting in the returned noVNC browser, request classification and import with `POST /api/interaction-sessions/{session_id}/resolve`:
+
+```bash
+curl -fsS -X POST http://localhost:5006/api/interaction-sessions/SESSION_ID/resolve \
+  -H "X-Interaction-Token: $INTERACTION_OPERATOR_TOKEN"
+```
+
+If the challenge is still present, the session remains active; no challenge HTML is stored. See [Human interaction over noVNC](./docs/novnc.md) for secure access, expiry, cancellation, REST, admin, and MCP examples.
 
 Timed-out captures use `state: failed`, `outcome: deadline_exceeded`, and
 `error_code: capture_deadline_exceeded`. Runtime OpenAPI is available at
@@ -238,11 +270,12 @@ failed attempt and retries the retained event on a later poll.
 
 ### Client surfaces
 
-- REST/OpenAPI exposes capture submission plus `GET /api/captures/{capture_id}`, scoped extractor CRUD, dry-run coverage, and stored structured results.
+- REST/OpenAPI exposes capture submission, polling, operator-authenticated interaction sessions, scoped extractor CRUD, dry-run coverage, and stored structured results.
 - The MCP server (`scrapper-mcp`) uses the same queue-first capture transaction
-  as REST and also mirrors schedule CRUD/run history; see
+  as REST, exposes `start_capture_interaction`, `get_interaction_session`,
+  `resolve_capture_interaction`, and `cancel_capture_interaction`, and also mirrors schedule CRUD/run history; see
   [MCP server](./docs/mcp.md).
-- The admin displays exact workflow state, transition history, sanitized errors, transactional requeue, extractor management/dry-run screens, and matching extractor result status with JSON copy/download actions.
+- The admin displays exact workflow state, transition history, sanitized errors, the noVNC start/resolve/cancel flow, transactional requeue, extractor management/dry-run screens, and matching extractor result status with JSON copy/download actions.
 - The CLI reads already stored content and is unaffected by capture submission changes.
 - No language SDK is shipped by this repository; REST and MCP are the two supported client surfaces and are kept in step.
 
@@ -280,6 +313,17 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `SCRAPER_API_URL` | `http://web:5006/api` | Base URL the admin UI uses to reach the scraper API |
 | `CAPTURE_SERVICE_URL` | `unset` | Private base URL for the isolated capture service; local capture when unset |
 | `CAPTURE_SERVICE_REQUEST_TIMEOUT` | `100` | HTTP timeout for isolated capture requests; keep above capture deadline |
+| `INTERACTION_SERVICE_URL` | `unset` | Private base URL for the isolated visible-browser controller |
+| `INTERACTION_SERVICE_TOKEN` | `change-me` | Bearer token shared only by the API and interaction controller |
+| `INTERACTION_OPERATOR_TOKEN` | `change-me` | Operator token required by public interaction-management endpoints |
+| `INTERACTION_SERVICE_REQUEST_TIMEOUT` | `30` | HTTP timeout for visible-browser controller requests |
+| `INTERACTION_SESSION_TTL_SECONDS` | `600` | Operator interaction lifetime in seconds (60 to 3600) |
+| `NOVNC_PUBLIC_URL` | `http://127.0.0.1:6080/vnc.html` | Operator-reachable noVNC viewer URL; publish only through a trusted channel |
+| `NOVNC_TOKEN_FILE` | `/run/scrapper/novnc.tokens` | Ephemeral websockify token-map file inside the interaction container |
+| `CRAWL_DELAY_SECONDS` | `5.0` | Minimum seconds between outbound captures of one registrable domain |
+| `MAX_CONCURRENT_PER_DOMAIN` | `1` | Maximum simultaneous captures per registrable domain; zero disables the cap |
+| `CRAWL_LEDGER_PATH` | `crawl-policy.db` | Shared SQLite ledger for cross-process crawl turns and slot leases |
+| `CRAWL_SLOT_LEASE_SECONDS` | `120.0` | Crash-recovery lifetime for a shared per-domain capture slot |
 | `ADMIN_SECRET_KEY` | `change-me` | Flask session signing secret |
 | `BROWSER_HEADLESS` | `true` | Run Chrome without a visible window |
 | `BROWSER_PAGE_LOAD_TIMEOUT` | `20` | Page-load timeout in seconds |
@@ -319,7 +363,7 @@ src/services/  Browser, navigation, extraction, and queue boundaries
 src/mcp_server/ Model Context Protocol server for AI agents
 src/application/ Use cases shared by the REST, admin, and MCP surfaces
 src/workers/   Capture, scheduler, outbox, and text-extraction workers
-docs/          Architecture, MCP, scheduler, network policy, OpenAPI, and migration guidance
+docs/          Architecture, noVNC, MCP, scheduler, network policy, OpenAPI, and migration guidance
 tests/         Unit and in-process integration tests
 ```
 
@@ -328,7 +372,10 @@ tests/         Unit and in-process integration tests
 - Chrome fails in a container: rebuild the `capture` target, confirm 2 GB shared memory and the tmpfs mounts, and verify `docker/chromium-seccomp.json` is applied. Do not switch to `seccomp=unconfined` or add `--no-sandbox`.
 - Capture remains `queued`: inspect the capture outbox event, `outbox_worker`, RabbitMQ, and `capture_worker` logs.
 - Capture becomes `failed` with `blocked_by_policy`: do not retry the same private/non-public target unchanged.
-- Capture becomes `challenge` with `challenge_detected`: stop the unchanged retry loop and assess an authorized alternative.
+- Capture becomes `awaiting_human` with `challenge_detected`: use the authorized noVNC flow or cancel; do not start an unchanged automated retry loop.
+- Crawl jobs pause before navigation: inspect the shared ledger volume and the `CRAWL_DELAY_SECONDS`, `MAX_CONCURRENT_PER_DOMAIN`, and `CRAWL_SLOT_LEASE_SECONDS` values; do not delete a live ledger to force a turn.
+- noVNC cannot connect: confirm `interaction` is healthy, port `6080` is bound only to localhost, the session has not expired, and the exact return-once viewer URL is being used through a local browser or SSH tunnel.
+- Resolve keeps the interaction active: the challenge may remain; continue only when authorized, or cancel the session. Scrapper never invokes an external solver.
 - Capture becomes `failed` with `capture_service_unavailable`: inspect the private `capture` service health and worker logs.
 - Capture becomes `failed` with `deadline_exceeded`: raise `BROWSER_CAPTURE_TIMEOUT` only after confirming the target is authorized and normally needs more time.
 - Extraction remains at `captured`: inspect `outbox_worker` delivery attempts and RabbitMQ health. The committed HTML and event remain in PostgreSQL for retry.

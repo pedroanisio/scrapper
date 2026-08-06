@@ -77,6 +77,61 @@ class Settings(BaseSettings):
         ge=1,
         description="HTTP timeout for isolated capture requests; keep above capture deadline",
     )
+    interaction_service_url: AnyHttpUrl | None = Field(
+        default=None,
+        description="Private base URL for the isolated visible-browser controller",
+    )
+    interaction_service_token: SecretStr = Field(
+        default=SecretStr("change-me"),
+        description="Bearer token shared only by the API and interaction controller",
+        json_schema_extra={"env_example": "replace-with-a-long-random-secret"},
+    )
+    interaction_operator_token: SecretStr = Field(
+        default=SecretStr("change-me"),
+        description="Operator token required by public interaction-management endpoints",
+        json_schema_extra={"env_example": "replace-with-a-different-random-secret"},
+    )
+    interaction_service_request_timeout: int = Field(
+        default=30,
+        ge=1,
+        description="HTTP timeout for visible-browser controller requests",
+    )
+    interaction_session_ttl_seconds: int = Field(
+        default=600,
+        ge=60,
+        le=3600,
+        description="Operator interaction lifetime in seconds (60 to 3600)",
+    )
+    novnc_public_url: AnyHttpUrl = Field(
+        default=AnyHttpUrl("http://127.0.0.1:6080/vnc.html"),
+        description="Operator-reachable noVNC viewer URL; publish only through a trusted channel",
+    )
+    novnc_token_file: Path = Field(
+        default=Path("/run/scrapper/novnc.tokens"),
+        description="Ephemeral websockify token-map file inside the interaction container",
+    )
+    crawl_delay_seconds: float = Field(
+        default=5.0,
+        ge=0,
+        le=3600,
+        description="Minimum seconds between outbound captures of one registrable domain",
+    )
+    max_concurrent_per_domain: int = Field(
+        default=1,
+        ge=0,
+        le=100,
+        description="Maximum simultaneous captures per registrable domain; zero disables the cap",
+    )
+    crawl_ledger_path: Path = Field(
+        default=Path("crawl-policy.db"),
+        description="Shared SQLite ledger for cross-process crawl turns and slot leases",
+    )
+    crawl_slot_lease_seconds: float = Field(
+        default=120.0,
+        ge=1,
+        le=3600,
+        description="Crash-recovery lifetime for a shared per-domain capture slot",
+    )
     admin_secret_key: SecretStr = Field(
         default=SecretStr("change-me"), description="Flask session signing secret"
     )

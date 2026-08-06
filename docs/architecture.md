@@ -29,6 +29,7 @@ AI agent ───► MCP ──────┘                         │
                                                    capture worker ─┐
                                                                   │
 scheduler worker ─► due schedule + run history ───────────────────┤
+                                        shared crawl turns + slots │
                                                                   ▼
                                              credential-free capture service
                                                    Selenium / Playwright
@@ -42,9 +43,28 @@ scheduler worker ─► due schedule + run history ─────────�
                                                                   │
                                                                   ▼
                                              text + HXL results + terminal state
+
+awaiting_human capture ─► web API / MCP / admin ─► interaction_sessions
+                                                        │
+                                                        ▼
+                                     credential-free interaction service
+                                      visible Chromium ─► Xvfb / x11vnc
+                                                        │
+                                                        ▼
+                                      localhost-only noVNC / websockify
+                                                        │
+                                                authorized operator
 ```
 
-The public `web` image contains no Chromium. The private capture service contains Chromium but receives no PostgreSQL or RabbitMQ credentials and exposes no host port. The database is the source of truth for workflow state, recurring schedules, run history, and pending work; RabbitMQ is a delivery mechanism, not the transaction boundary. `capture_worker` performs queue-driven interactive captures, while exactly one `scheduler_worker` performs due recurring captures.
+The public `web` image contains no Chromium. The private capture service contains Chromium but receives no PostgreSQL or RabbitMQ credentials and exposes no host port. A separate credential-free interaction service contains the visible browser stack; it receives only an internal service token and exposes no database or broker credentials. Its noVNC port is published on host loopback only. The database is the source of truth for workflow state, recurring schedules, run history, interaction metadata, and pending work; RabbitMQ is a delivery mechanism, not the transaction boundary. `capture_worker` performs queue-driven captures, while exactly one `scheduler_worker` performs due recurring captures.
+
+Both capture executors acquire the same per-registrable-domain controls before
+calling the isolated browser service. Atomic future-turn reservations enforce
+`CRAWL_DELAY_SECONDS`; expiring slot leases enforce
+`MAX_CONCURRENT_PER_DOMAIN` and recover capacity after a process crash. Compose
+mounts one `crawl_policy_data` SQLite ledger into both worker containers. This
+is cross-process on one Docker host; a multi-host deployment needs a
+distributed ledger.
 
 ## Capture and extraction state machine
 
@@ -53,12 +73,13 @@ The persisted success path is `queued → navigating → captured → extracting
 | Current state | Allowed next state | Meaning |
 | --- | --- | --- |
 | `queued` | `navigating` | A durable capture identifier exists. |
-| `navigating` | `captured`, `challenge`, `failed` | Browser execution is bounded and in progress. |
+| `navigating` | `captured`, `awaiting_human`, `challenge`, `failed` | Browser execution is bounded and in progress; `challenge` remains a legacy-readable edge. |
+| `awaiting_human` | `captured`, `failed` | Challenge HTML was discarded; a linked manual interaction may import a newly accepted page or close cleanly. |
 | `captured` | `extracting` | Accepted HTML and its extraction outbox event committed together. |
 | `extracting` | `ready`, `failed` | A worker owns the current extraction delivery. |
 | `ready` | `captured` | Text is available; an operator may durably requeue it. |
 | `failed` | `captured` | The sanitized error is retained; an operator may durably requeue it. |
-| `challenge` | none | Challenge HTML was rejected and no scrap exists to extract. |
+| `challenge` | `awaiting_human` | Legacy challenge records migrate into the operator flow when an interaction starts. |
 
 Every transition is appended to `capture_transitions`. Invalid skipped, reversed, or unsupported edges fail before persistence. `GET /api/captures/{capture_id}` and the admin interface read the same current record; the admin also renders its transition history.
 
@@ -83,11 +104,19 @@ The outbox worker reads unpublished events in ID order. It marks an event publis
 
 Manual admin requeue uses a second atomic state-plus-outbox transaction. The HTTP request does not contact RabbitMQ directly.
 
+Challenge classification instead advances the workflow to `awaiting_human` and persists no HTML. Starting a manual attempt creates one open `interaction_sessions` row, asks the isolated interaction controller to launch a visible browser, and then marks the session active. Only one requested/active session may exist for a capture. The viewer URL and its websockify token are returned once to the caller and never stored in PostgreSQL or SQLite.
+
+Resolution obtains a fresh classified snapshot from the interaction service. If a challenge remains, the session stays active and no content crosses the persistence boundary. If accepted, one adapter transaction inserts the new HTML, advances the capture to `captured`, appends both transitions, inserts the extraction outbox event, and resolves the session. A failure rolls all effects back. A timer revokes the websockify token and closes the browser at TTL even without a follow-up API call; resolution and cancellation perform the same cleanup immediately. A subsequent resolve reconciles expired session metadata and moves the capture to `failed` with sanitized evidence.
+
 After visible-text extraction succeeds, the worker loads every enabled HXL extractor whose exact-URL, domain, or regex scope matches the captured URL. Each result is upserted by capture/extractor pair with its rule hash and diagnostics. One rule failure is logged and skipped without blocking visible text, message acknowledgement, or other matching rules. The REST and admin dry-run operations execute the same domain model without persisting a result.
 
 ## Browser isolation and network policy
 
 The capture container runs as UID/GID `10001`, with a read-only root filesystem, all Linux capabilities dropped, `no-new-privileges`, a 256-process limit, 2 GB `/dev/shm`, and size-bounded tmpfs mounts for runtime profile data. It has no database or broker environment variables and no published host port.
+
+The interaction container applies the same non-root, read-only, capability-free, no-new-privileges, seccomp, PID, shared-memory, and bounded-tmpfs controls. It runs one visible Chromium session at a time behind Xvfb, x11vnc, and websockify/noVNC. Raw VNC is reachable only inside the container, while noVNC binds to `127.0.0.1:6080` on the host. Remote operators must use an SSH tunnel or an authenticated TLS reverse proxy. Separate internal-service and operator tokens prevent a viewer credential from authorizing controller or public API calls. Viewer credentials are random, session-scoped, short-lived, return-once, and removed on close/expiry.
+
+The visible browser reuses the same `PublicNetworkPolicy` before initial and final navigation. It does not automate the challenge, invoke an external solver, or guarantee acceptance; the challenge may remain after human action. Resolution always reclassifies before persistence, and challenge HTML never enters `scraps`, the extraction queue, REST responses, or MCP results. See [Human interaction over noVNC](./novnc.md).
 
 Chromium keeps its own Linux namespace sandbox enabled. The repository profile is derived from the [Moby `seccomp/v0.2.1` default profile](https://github.com/moby/profiles/blob/seccomp/v0.2.1/seccomp/default.json), retains `SCMP_ACT_ERRNO` as the default action, and adds only `chroot`, `clone`, `clone3`, and `unshare`. Those syscalls are required by Chromium's documented [user, PID, and network namespace launcher](https://chromium.googlesource.com/chromium/src/+/refs/tags/151.0.7922.71/sandbox/linux/services/namespace_sandbox.cc). The deployment does not use `seccomp=unconfined` or `--no-sandbox`.
 
@@ -99,7 +128,7 @@ The policy distinguishes two failure modes that carry different risk. A destinat
 
 ## Persistence and upgrades
 
-The durable workflow adds seven tables without deleting existing rows:
+The durable workflow adds eight tables without deleting existing rows:
 
 - `capture_jobs`: current state plus sanitized capture evidence and the optional scrap ID.
 - `capture_transitions`: append-only state history.
@@ -108,19 +137,20 @@ The durable workflow adds seven tables without deleting existing rows:
 - `extraction_results`: idempotent structured outputs and diagnostics per capture/extractor pair.
 - `refetch_schedules`: URL, five-field cron cadence, enabled state, and the next due instant.
 - `schedule_runs`: append-only capture history for each recurring schedule.
+- `interaction_sessions`: non-secret lifecycle metadata linking one bounded manual attempt to a capture; viewer URLs and access tokens are intentionally absent.
 
 Adapter initialization backfills one job and initial transition for each legacy scrap. Rows with extracted text become `ready`; other legacy scraps become `captured`. The operation is idempotent because each scrap can reference at most one capture job and backfill queries exclude already represented rows.
 
 ## API and client surfaces
 
-REST/OpenAPI and MCP are the two programmatic submission surfaces, and both call the database's atomic `enqueue_capture` boundary. A capture initiated over either transport therefore leaves identical queued state, capture-dispatch event, and transition history. `POST /api/scrape` returns `202 Accepted` with the `capture_id` and queued metadata; MCP `scrape_url` returns the same identifier with `status: accepted`. Clients poll `GET /api/captures/{capture_id}` or MCP `get_capture` for current state and terminal evidence, including `unresolved_resources`. `/api/extractors` exposes definition CRUD, `/api/extractors/{id}/test` performs a non-persisting dry run, and `/api/extractions` reads stored structured results. `/api/schedules` exposes recurring capture CRUD and append-only run history. The reviewed machine-readable contract is committed at `docs/api/openapi.json` and guarded by `make docs-check`.
+REST/OpenAPI and MCP are the two programmatic submission surfaces, and both call the database's atomic `enqueue_capture` boundary. A capture initiated over either transport therefore leaves identical queued state, capture-dispatch event, and transition history. `POST /api/scrape` returns `202 Accepted` with the `capture_id` and queued metadata; MCP `scrape_url` returns the same identifier with `status: accepted`. Clients poll `GET /api/captures/{capture_id}` or MCP `get_capture` for current state and durable evidence, including `unresolved_resources`. Operator-authenticated REST endpoints start an interaction for a capture, read non-secret session metadata, resolve after human action, and cancel; the corresponding four MCP tools invoke the same use cases. `/api/extractors` exposes definition CRUD, `/api/extractors/{id}/test` performs a non-persisting dry run, and `/api/extractions` reads stored structured results. `/api/schedules` exposes recurring capture CRUD and append-only run history. The reviewed machine-readable contract is committed at `docs/api/openapi.json` and guarded by `make docs-check`.
 
 The Flask admin reads the same repositories for state history, durable requeue, extractor management, enable/disable, deletion, and dry-run coverage previews. A scrap detail page also lists enabled extractors that currently match its URL, distinguishes stored from pending results, and exposes stored JSON for copy/download; producing a pending result still uses durable requeue. The admin does not define a separate data contract.
 
-The MCP server (`src/mcp_server/`) serves AI agents over stdio with thirteen tools covering capture, search, sliced text reads, extractor inspection, and schedule CRUD/run history. Three contracts distinguish it from REST: it never returns raw HTML (rendered pages routinely exceed a model's context window, so agents poll for a `content_id` and then request text); every terminal web-derived payload carries an untrusted-content provenance envelope, because scraped pages are an indirect prompt-injection vector; and extractor mutation is deliberately absent, since changing extraction rules is an operator action rather than an agent one. See [MCP server](./mcp.md).
+The MCP server (`src/mcp_server/`) serves AI agents over stdio with seventeen tools covering capture, human interaction, search, sliced text reads, extractor inspection, and schedule CRUD/run history. Four interaction tools expose the same start/status/resolve/cancel lifecycle as REST; the start result labels the return-once URL with `viewer_url_sensitive: true`. Three contracts distinguish MCP content reads from REST: it never returns raw HTML (rendered pages routinely exceed a model's context window, so agents poll for a `content_id` and then request text); every web-derived payload carries an untrusted-content provenance envelope, because scraped pages are an indirect prompt-injection vector; and extractor mutation is deliberately absent, since changing extraction rules is an operator action rather than an agent one. See [MCP server](./mcp.md).
 
 The CLI remains read-only over stored content. No language SDK is shipped. A future client must consume the saved OpenAPI document and preserve the state and error enums rather than inventing a parallel contract.
 
 ## Validation boundaries
 
-The normal suite covers transition legality, adapter parity, rollback, both outbox event types, capture-worker retry/idempotency, scheduler cadence/run history, legacy message compatibility, extractor domain/application/API/admin/worker/E2E behavior, user-agent fallback, both browser engines, API/MCP/OpenAPI shapes, and configuration/deployment contracts. `make test-final-image` separately builds the capture image and runs real Chromium through Selenium and Playwright against deterministic fixtures for JavaScript-rendered success, challenge classification, engine fallback, redirect-to-private blocking, and the hard process deadline under the exact container hardening profile.
+The normal suite covers capture and interaction transition legality, adapter parity, atomic resolution rollback, session expiry/cancellation, timer-driven viewer-token revocation, public/internal authentication, REST/MCP/admin interaction paths, atomic cross-process crawl turns and leases, both outbox event types, capture-worker retry/idempotency, scheduler cadence/run history, legacy message compatibility, extractor behavior, user-agent fallback, both browser engines, OpenAPI shapes, and deployment contracts. `make test-final-image` separately builds the capture image and runs real Chromium through Selenium and Playwright against deterministic fixtures for JavaScript-rendered success, challenge classification, engine fallback, redirect-to-private blocking, and the hard process deadline under the exact container hardening profile.

@@ -1,5 +1,7 @@
 """Tests for the refetch scheduler service and the per-run capture use case."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 
 import pytest
@@ -211,7 +213,7 @@ class TestRefetchAndStore:
         assert second.unchanged is True
         assert second.content_id == first.content_id
 
-    def test_challenge_lands_in_challenge_state(self) -> None:
+    def test_challenge_lands_in_awaiting_human_state(self) -> None:
         database = FakeDatabase()
         gateway = FakeGateway(
             CaptureObservation(
@@ -225,7 +227,7 @@ class TestRefetchAndStore:
 
         result = refetch_and_store(URL, database=database, gateway=gateway)
 
-        assert result.capture.state is CaptureState.CHALLENGE
+        assert result.capture.state is CaptureState.AWAITING_HUMAN
         assert result.content_id is None
         assert result.capture.unresolved_resources == ("https://dead.example/challenge.js",)
 
@@ -450,3 +452,43 @@ class TestRefetchScheduler:
 
         with pytest.raises(ValueError, match="persisted"):
             scheduler.run_due(now=at("2026-08-06T10:00:00"))
+
+    def test_scheduled_refetch_uses_the_same_domain_gates_as_queued_capture(self) -> None:
+        repository = FakeScheduleRepository(self.make())
+        database = FakeDatabase()
+        events: list[str] = []
+
+        class Policy:
+            def wait_for_turn(self, url: str) -> float:
+                events.append(f"delay:{url}")
+                return 0.0
+
+        class Limiter:
+            @contextmanager
+            def slot(self, url: str) -> Iterator[None]:
+                events.append(f"acquire:{url}")
+                try:
+                    yield
+                finally:
+                    events.append(f"release:{url}")
+
+        class Gateway(FakeGateway):
+            def capture(self, url: str) -> CaptureObservation:
+                events.append(f"render:{url}")
+                return super().capture(url)
+
+        scheduler = RefetchScheduler(
+            repository,
+            database=database,
+            gateway=Gateway(captured(URL, "<html>a</html>", "sha-a")),
+            crawl_policy=Policy(),
+            limiter=Limiter(),
+        )
+
+        assert scheduler.run_due(now=at("2026-08-06T10:00:00")) == 1
+        assert events == [
+            f"acquire:{URL}",
+            f"delay:{URL}",
+            f"render:{URL}",
+            f"release:{URL}",
+        ]

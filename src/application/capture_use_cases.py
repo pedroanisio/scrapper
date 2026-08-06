@@ -1,7 +1,7 @@
 """Capture-and-store use case shared by the REST API and the MCP server.
 
 Both surfaces must run the identical durable workflow — create the capture
-record, navigate, then land in exactly one terminal state — so the sequencing
+record, navigate, then land in a durable workflow state — so the sequencing
 lives here rather than in either transport layer.
 """
 
@@ -36,7 +36,10 @@ def capture_and_store(
     gateway: CapturePort,
     capture: CaptureRecord | None = None,
 ) -> CaptureAndStoreResult:
-    """Capture ``url`` and persist it, always leaving a terminal capture state.
+    """Capture ``url`` and persist it, always leaving a durable capture state.
+
+    A detected challenge pauses at ``awaiting_human`` so an authorized operator
+    can resolve it through the separate interaction workflow.
 
     Args:
         capture: An existing QUEUED record to advance. The asynchronous worker
@@ -51,7 +54,7 @@ def capture_and_store(
 
     if observation.outcome is not CaptureOutcome.CAPTURED:
         terminal_state = (
-            CaptureState.CHALLENGE
+            CaptureState.AWAITING_HUMAN
             if observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
             else CaptureState.FAILED
         )

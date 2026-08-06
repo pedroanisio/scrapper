@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -36,6 +37,14 @@ class CapturePort(Protocol):  # pragma: no cover - structural typing contract
     """The capture boundary: render one URL and return typed evidence."""
 
     def capture(self, url: str) -> CaptureObservation: ...
+
+
+class CrawlGate(Protocol):  # pragma: no cover - structural typing contract
+    def wait_for_turn(self, url: str) -> float: ...
+
+
+class ConcurrencyGate(Protocol):  # pragma: no cover - structural typing contract
+    def slot(self, url: str) -> AbstractContextManager[None]: ...
 
 
 class RefetchDatabase(Protocol):  # pragma: no cover - structural typing contract
@@ -101,7 +110,7 @@ def refetch_and_store(
 
     if observation.outcome is not CaptureOutcome.CAPTURED:
         terminal_state = (
-            CaptureState.CHALLENGE
+            CaptureState.AWAITING_HUMAN
             if observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
             else CaptureState.FAILED
         )
@@ -178,10 +187,14 @@ class RefetchScheduler:
         *,
         database: RefetchDatabase,
         gateway: CapturePort,
+        crawl_policy: CrawlGate | None = None,
+        limiter: ConcurrencyGate | None = None,
     ) -> None:
         self.repository = repository
         self.database = database
         self.gateway = gateway
+        self.crawl_policy = crawl_policy
+        self.limiter = limiter
 
     def run_due(self, *, now: datetime | None = None, limit: int = DEFAULT_BATCH_SIZE) -> int:
         """Run one bounded sweep; return how many schedules fired."""
@@ -200,7 +213,20 @@ class RefetchScheduler:
         """Fetch one schedule, record the run, and always advance the cadence."""
         assert schedule.id is not None
         try:
-            result = refetch_and_store(schedule.url, database=self.database, gateway=self.gateway)
+            with ExitStack() as stack:
+                if self.limiter is not None:
+                    stack.enter_context(self.limiter.slot(schedule.url))
+                if self.crawl_policy is not None:
+                    waited = self.crawl_policy.wait_for_turn(schedule.url)
+                    if waited > 0:
+                        logger.info(
+                            "Waited %.2fs for scheduled crawl turn on %s",
+                            waited,
+                            schedule.url,
+                        )
+                result = refetch_and_store(
+                    schedule.url, database=self.database, gateway=self.gateway
+                )
         except Exception as exc:  # noqa: BLE001 - one bad site must not stop the sweep
             error_code = type(exc).__name__
             logger.warning(

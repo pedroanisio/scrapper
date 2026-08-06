@@ -22,6 +22,11 @@ from src.config import configure_logging, settings
 from src.db.factory import DatabaseFactory
 from src.db.schedule_repositories import build_schedule_repository, ensure_schedule_schema
 from src.services.capture_client import build_capture_gateway
+from src.services.crawl_policy import (
+    CrawlPolicy,
+    DomainConcurrencyLimiter,
+    SqliteCrawlLedger,
+)
 from src.services.scheduler import RefetchScheduler
 
 logger = logging.getLogger(__name__)
@@ -80,10 +85,17 @@ async def main() -> None:  # pragma: no cover - process entrypoint
     logger.info("Scheduler worker started; polling for due refetch schedules")
     database = DatabaseFactory.from_settings(settings)
     ensure_schedule_schema(database)
+    crawl_ledger = SqliteCrawlLedger(settings.crawl_ledger_path)
     scheduler = RefetchScheduler(
         build_schedule_repository(database),
         database=database,  # type: ignore[arg-type]
         gateway=build_capture_gateway(settings),
+        crawl_policy=CrawlPolicy(ledger=crawl_ledger, default_delay=settings.crawl_delay_seconds),
+        limiter=DomainConcurrencyLimiter(
+            max_per_domain=settings.max_concurrent_per_domain,
+            ledger=crawl_ledger,
+            lease_ttl=settings.crawl_slot_lease_seconds,
+        ),
     )
     await run_scheduler_worker(scheduler, database=database)
 

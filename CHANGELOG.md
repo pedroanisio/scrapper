@@ -16,7 +16,7 @@ All notable changes to Scrapper are recorded here. Versions follow semantic vers
 
 ### Added
 
-- An MCP (Model Context Protocol) server, `scrapper-mcp` / `python -m src.mcp_server`, exposing thirteen tools to AI agents over stdio: queue-first capture and polling, search and sliced text, extractor inspection, plus recurring-schedule CRUD and run history. Documented in [docs/mcp.md](./docs/mcp.md).
+- An MCP (Model Context Protocol) server, `scrapper-mcp` / `python -m src.mcp_server`, exposing seventeen tools to AI agents over stdio: queue-first capture and polling, bounded human-interaction start/status/resolve/cancel, search and sliced text, extractor inspection, plus recurring-schedule CRUD and run history. Documented in [docs/mcp.md](./docs/mcp.md).
 - An untrusted-content provenance envelope (`trust: "untrusted-web-content"`, `source_url`, `content_sha256`) on every web-derived MCP payload. Scraped pages are an indirect prompt-injection vector; consuming agents must treat labelled payloads as data, never as instructions.
 - Context-window-aware text reads: the MCP `get_text_content` tool slices extracted text with `start`/`max_chars` (50 000 default) and reports `total_chars`/`truncated` so agents can page long documents instead of loading megabyte captures whole.
 - A queue-first capture path shared by REST and MCP: one transaction creates the `queued` capture and versioned `capture_queue` outbox event, while `capture_worker` performs browser work outside the request path.
@@ -25,12 +25,36 @@ All notable changes to Scrapper are recorded here. Versions follow semantic vers
 - `UnresolvableDestination`, a subclass of `UnsafeDestination` raised when a hostname has no DNS answer at all, distinguishing a reachability failure from an SSRF signal.
 - Persisted `unresolved_resources` on successful captures — the deduplicated third-party URLs (capped at 20) whose DNS lookups failed during rendering. REST `GET /api/captures/{capture_id}` and MCP `get_capture` expose the same always-present list.
 - [docs/network-policy.md](./docs/network-policy.md) documenting the SSRF guard, its two enforcement points, and the resolution-failure distinction.
+- A solver-free noVNC handoff for authorized operators: challenge captures pause at `awaiting_human`; one linked `interaction_sessions` attempt runs visible Chromium behind Xvfb/x11vnc/websockify; accepted content rejoins the atomic capture/extraction pipeline. REST, saved OpenAPI, MCP, and the admin UI expose the same start/status/resolve/cancel lifecycle. See [docs/novnc.md](./docs/novnc.md).
+- Per-registrable-domain crawl delay and concurrency controls shared by queued and scheduled captures. Atomic future-turn reservations prevent cross-process races; expiring SQLite slot leases recover after worker crashes. Compose mounts one ledger into both workers. See [docs/crawl-politeness.md](./docs/crawl-politeness.md).
+
+### Changed
+
+- `challenge_detected` is no longer a terminal workflow outcome. Challenge HTML is still discarded, but the capture now pauses at `awaiting_human`; legacy `challenge` rows migrate when an operator begins a session.
+- MCP tool count increased from thirteen to seventeen with `start_capture_interaction`, `get_interaction_session`, `resolve_capture_interaction`, and `cancel_capture_interaction`. The start result marks its return-once viewer URL as sensitive.
+
+### Security
+
+- The interaction service receives no database or broker credentials, publishes no raw VNC port, binds noVNC to host loopback, and uses separate internal-service, public-operator, and ephemeral viewer credentials.
+- Viewer URLs and websockify tokens are random, session-scoped, short-lived, returned once, never persisted, and revoked on resolve, cancel, timer-driven expiry, or failure. Resolution re-runs network policy and challenge classification before any HTML can be stored.
+- The visible browser never invokes an external solver and does not guarantee challenge acceptance; remote access requires an SSH tunnel or trusted authenticated TLS reverse proxy.
 
 ### Fixed
 
 - A single unresolvable third-party subresource no longer fails an entire capture. Pages loading dead trackers, ad hosts, or DNS-filtered beacons previously returned `blocked_by_policy` even though the document rendered correctly; `https://valor.globo.com/...` failed this way on `globo-ab.globo.com`. The subresource request is still refused (Chrome receives `NAME_NOT_RESOLVED` and fetches nothing) — only the verdict on the overall capture changed. Private, loopback, and mixed-answer destinations still hard-block at every enforcement point, and the navigation target itself still requires successful resolution.
 - Blocked-capture messages now name the destination that was refused and the specific rule it violated (`Navigation attempted a non-public destination: http://169.254.169.254/… (hostname must resolve only to public addresses).`) instead of a bare verdict, so an operator can tell which of a page's many requests tripped the guard. The message reaches the admin banner unchanged.
 - Selenium's Chrome DevTools request guard now disarms before connection teardown, ignores callbacks from superseded drivers, and tolerates an already-closed connection so a queued `RequestPaused` event cannot kill the listener thread or contaminate a later retry.
+- The isolated capture HTTP contract now carries `unresolved_resources` plus the full dual-engine attempt trail, and `HttpCaptureGateway` reconstructs both instead of silently dropping them before persistence.
+
+### Deployment
+
+- Rebuilt and deployed all ten Compose services to the local authorized lab, including dedicated `capture_worker`, single-replica `scheduler_worker`, and isolated `interaction` processes; API, admin, PostgreSQL, RabbitMQ, capture, and interaction health checks reached steady state.
+- Submitted a queue-first REST capture and observed `queued → navigating → captured → extracting → ready`; verified extracted text, a temporary exact-scope HXL result (`{"title":"Example Domain"}`), dry-run parity, and the corresponding admin pages.
+- Fired a real cron slot through the scheduler worker and recorded an independent capture/run with `unchanged: true` and content-addressed reuse, then verified pause/resume semantics.
+- Exercised all seventeen MCP tools against the deployed database: queue acceptance and polling reached `ready`, provenance remained `untrusted-web-content`, sliced text was readable, schedule create/read/list/update/history/delete shared REST behavior, and interaction start/status/resolve/cancel preserved the return-once viewer boundary.
+- Exercised the authenticated REST noVNC lifecycle with an authorized deterministic page: start returned an active tokenized localhost viewer, the viewer responded successfully, status did not replay `viewer_url`, resolve produced `resolved → captured → ready`, and the mode-`0600` websockify token map was empty afterward.
+- Confirmed loopback and unresolvable navigation targets were accepted durably then ended as `blocked_by_policy`; a deterministic public fixture with one `.invalid` subresource reached `ready` while persisting that refused URL in `unresolved_resources` through the isolated HTTP boundary.
+- Reconfirmed the capture and interaction containers' non-root, read-only, capability-free, no-new-privileges, seccomp, PID, shared-memory, and credential-isolation controls. Removed exactly nine validation captures, three interaction sessions, one schedule, one extractor, five scraps, and ten outbox events; all marker-residue counts returned zero.
 
 ### Known limitations
 

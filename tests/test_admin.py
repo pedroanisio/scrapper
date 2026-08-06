@@ -12,6 +12,7 @@ from flask.testing import FlaskClient
 import src.admin.app as admin_module
 from src.db.sqlite_db import SQLiteDB
 from src.domain.capture_job import CaptureState
+from src.services.capture import CaptureOutcome
 
 
 @pytest.fixture
@@ -129,12 +130,17 @@ def test_requeue_reports_transaction_failure(
     assert b"Could not persist the extraction request" in response.data
 
 
-def test_scrape_form_submits_to_api(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scrape_form_submits_to_api(
+    client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     submitted: list[str] = []
+    database = SQLiteDB(tmp_path / "admin.db")
+    capture = database.create_capture("https://example.com")
+    database.close()
 
-    def fake_submit(url: str) -> tuple[int, str]:
+    def fake_submit(url: str) -> tuple[int, str, int | None]:
         submitted.append(url)
-        return 202, "Capture #3 queued — rendering in the background."
+        return 202, f"Capture #{capture.id} queued — rendering in the background.", capture.id
 
     monkeypatch.setattr(admin_module, "submit_scrape", fake_submit)
 
@@ -143,29 +149,33 @@ def test_scrape_form_submits_to_api(client: FlaskClient, monkeypatch: pytest.Mon
     empty = client.post("/scrape", data={"url": "  "}, follow_redirects=True)
 
     assert form_page.status_code == 200
-    assert b"Capture #3 queued" in response.data
+    assert f"Capture #{capture.id} queued".encode() in response.data
     assert submitted == ["https://example.com"]
     assert b"A URL is required." in empty.data
 
 
-def test_queued_scrape_redirects_to_the_scraps_list(
+def test_queued_scrape_redirects_to_capture_status(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The form cannot report an outcome it no longer waits for."""
     monkeypatch.setattr(
-        admin_module, "submit_scrape", lambda url: (202, "Capture #3 queued — rendering.")
+        admin_module,
+        "submit_scrape",
+        lambda url: (202, "Capture #3 queued — rendering.", 3),
     )
 
     response = client.post("/scrape", data={"url": "https://example.com"})
 
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/scraps")
+    assert response.headers["Location"].endswith("/captures/3")
 
 
 def test_failed_scrape_submission_stays_on_the_form(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(admin_module, "submit_scrape", lambda url: (502, "Scraper API unreachable"))
+    monkeypatch.setattr(
+        admin_module, "submit_scrape", lambda url: (502, "Scraper API unreachable", None)
+    )
 
     response = client.post("/scrape", data={"url": "https://example.com"})
 
@@ -217,6 +227,7 @@ def test_submit_scrape_maps_api_responses(monkeypatch: pytest.MonkeyPatch) -> No
     assert admin_module.submit_scrape("https://example.com") == (
         202,
         "Capture #3 queued — rendering in the background.",
+        3,
     )
 
     monkeypatch.setattr(
@@ -227,6 +238,7 @@ def test_submit_scrape_maps_api_responses(monkeypatch: pytest.MonkeyPatch) -> No
     assert admin_module.submit_scrape("https://example.com") == (
         208,
         "Content already exists",
+        None,
     )
 
 
@@ -244,6 +256,7 @@ def test_submit_scrape_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     assert admin_module.submit_scrape("https://example.com") == (
         400,
         "Failed to navigate to the URL",
+        None,
     )
 
     def raise_challenge(*args: object, **kwargs: object) -> None:
@@ -269,15 +282,67 @@ def test_submit_scrape_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     assert admin_module.submit_scrape("https://example.com") == (
         502,
         "An anti-bot challenge blocked capture. [challenge_detected]",
+        None,
     )
 
     def raise_url_error(*args: object, **kwargs: object) -> None:
         raise urllib.error.URLError("connection refused")
 
     monkeypatch.setattr(admin_module.urllib.request, "urlopen", raise_url_error)
-    status, detail = admin_module.submit_scrape("https://example.com")
+    status, detail, capture_id = admin_module.submit_scrape("https://example.com")
     assert status == 502
     assert "unreachable" in detail
+    assert capture_id is None
+
+
+def test_capture_status_offers_manual_novnc_only_for_challenge(
+    client: FlaskClient, tmp_path: Path
+) -> None:
+    database = SQLiteDB(tmp_path / "admin.db")
+    capture = database.create_capture("https://example.com/challenge")
+    database.transition_capture(capture.id, CaptureState.NAVIGATING)
+    database.transition_capture(
+        capture.id,
+        CaptureState.AWAITING_HUMAN,
+        outcome=CaptureOutcome.CHALLENGE_DETECTED,
+        error_code="challenge_detected",
+        message="An anti-bot challenge blocked capture.",
+    )
+    database.close()
+
+    response = client.get(f"/captures/{capture.id}")
+
+    assert response.status_code == 200
+    assert b"Start noVNC session" in response.data
+    assert b"does not solve or bypass" in response.data
+
+
+def test_admin_start_interaction_renders_return_once_viewer_url(
+    client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = SQLiteDB(tmp_path / "admin.db")
+    capture = database.create_capture("https://example.com/challenge")
+    database.transition_capture(capture.id, CaptureState.NAVIGATING)
+    database.transition_capture(capture.id, CaptureState.AWAITING_HUMAN)
+    database.close()
+    monkeypatch.setattr(
+        admin_module,
+        "request_capture_interaction",
+        lambda capture_id: (
+            201,
+            {
+                "session_id": "session-1",
+                "state": "active",
+                "viewer_url": "http://127.0.0.1:6080/vnc.html?token=viewer-token",
+            },
+        ),
+    )
+
+    response = client.post(f"/captures/{capture.id}/interaction")
+
+    assert response.status_code == 200
+    assert b"token=viewer-token" in response.data
+    assert b"shown only on this response" in response.data
 
 
 def test_download_raw_html_and_text(client: FlaskClient, seeded_ids: tuple[int, int]) -> None:

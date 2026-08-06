@@ -58,7 +58,9 @@ def test_successful_capture_stores_content_and_reaches_ready(database: SQLiteDB)
     assert stored is not None and stored[1] == URL
 
 
-def test_challenge_outcome_transitions_to_challenge_state(database: SQLiteDB) -> None:
+def test_challenge_outcome_transitions_to_awaiting_human_without_persisting_body(
+    database: SQLiteDB,
+) -> None:
     gateway = MagicMock()
     gateway.capture.return_value = CaptureObservation(
         outcome=CaptureOutcome.CHALLENGE_DETECTED,
@@ -76,9 +78,10 @@ def test_challenge_outcome_transitions_to_challenge_state(database: SQLiteDB) ->
 
     assert result.content_id is None
     assert result.duplicate is False
-    assert result.capture.state is CaptureState.CHALLENGE
+    assert result.capture.state is CaptureState.AWAITING_HUMAN
     assert result.capture.error_code == "challenge_detected"
     assert result.capture.unresolved_resources == ("https://dead.example/challenge.js",)
+    assert result.observation.content is None
 
 
 def test_navigation_failure_transitions_to_failed_state(database: SQLiteDB) -> None:

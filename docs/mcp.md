@@ -10,7 +10,7 @@ disclaimer:
 
 # MCP Server
 
-Scrapper exposes its capture, search, text, extractor, and schedule surface to AI
+Scrapper exposes its capture, human-interaction, search, text, extractor, and schedule surface to AI
 agents through a [Model Context Protocol](https://modelcontextprotocol.io)
 server. MCP `scrape_url` and REST `POST /api/scrape` use the same atomic
 queue boundary: each commits a `queued` capture plus a `capture_queue` outbox
@@ -27,8 +27,9 @@ python -m src.mcp_server            # equivalent module form
 ```
 
 Configuration is identical to the API service: the server reads the same
-database environment variables (`DATABASE_TYPE`, `SQLITE_PATH`, `POSTGRES_*`)
-via `src/config.py`. No MCP-specific settings exist. The `outbox_worker`,
+database and interaction environment variables (`DATABASE_TYPE`, `SQLITE_PATH`,
+`POSTGRES_*`, `INTERACTION_SERVICE_URL`, `INTERACTION_SERVICE_TOKEN`, and
+`INTERACTION_SESSION_TTL_SECONDS`) via `src/config.py`. No MCP-specific settings exist. The `outbox_worker`,
 RabbitMQ, `capture_worker`, and isolated capture service must be running for
 accepted work to advance beyond `queued`.
 
@@ -58,6 +59,10 @@ or in `.mcp.json`:
 | --- | --- | --- |
 | `scrape_url` | `url` | `status: accepted`, queued metadata, and `capture_id` |
 | `get_capture` | `capture_id` | Durable workflow state and sanitized evidence |
+| `start_capture_interaction` | `capture_id` | Active session metadata, a return-once `viewer_url`, and `viewer_url_sensitive: true` |
+| `get_interaction_session` | `session_id` | Non-secret interaction metadata; never replays viewer access |
+| `resolve_capture_interaction` | `session_id` | Resolved session, captured metadata, and `content_id` when the visible page is accepted |
+| `cancel_capture_interaction` | `session_id` | Cancelled interaction metadata and closed browser lifecycle |
 | `search_captures` | `url_contains?`, `page?`, `per_page?` | Paginated capture summaries (no content) |
 | `get_text_content` | `content_id`, `start?`, `max_chars?` | Sliced extracted text in a provenance envelope |
 | `list_extractors` | — | Configured HXL extractors and their URL scopes |
@@ -87,10 +92,20 @@ or in `.mcp.json`:
   acceptance. `get_capture` later exposes `state`, `outcome`, `error_code`,
   `message`, and persisted `unresolved_resources`. Challenge content is
   discarded; the tool reports detection and does not solve or bypass a
-  challenge.
+  challenge. The capture worker takes the shared per-domain crawl turn and
+  concurrency lease before rendering; MCP submission cannot bypass the policy.
+- **Human, not agent, interaction.** A challenge-blocked capture pauses at
+  `awaiting_human`. `start_capture_interaction` returns a session-scoped viewer
+  URL once and labels it `viewer_url_sensitive: true`; an authorized operator,
+  not the model, must open it. The MCP server does not solve or bypass CAPTCHAs
+  and does not invoke an external solver. Resolve reclassifies the page before
+  atomically importing accepted HTML. If the challenge remains, no content is
+  stored and the session remains active. See [Human interaction over noVNC](novnc.md).
 - **Schedule parity.** Schedule create/read/list/update/delete and run history
-  use the same schemas and repositories as REST. Run exactly one
-  `scheduler_worker` replica; see [Scheduler](scheduler.md).
+  use the same schemas and repositories as REST. Scheduled refetches take the
+  same cross-process crawl gates as queued MCP captures. Run exactly one
+  `scheduler_worker` replica; see [Scheduler](scheduler.md) and [Crawl
+  politeness](crawl-politeness.md).
 
 ## Example session
 
@@ -110,10 +125,18 @@ or in `.mcp.json`:
 ← {"status": "accepted", "capture_id": 24, "state": "queued", …}
 
 → get_capture {"capture_id": 24}
-← {"state": "ready", "content_id": 16, …,
-   "unresolved_resources": ["https://globo-ab.globo.com/v2/selected-alternatives"]}
-   # the page captured; that third-party host simply does not resolve
-   # (see docs/network-policy.md)
+← {"state": "awaiting_human", "content_id": null,
+   "outcome": "challenge_detected", …}
+
+→ start_capture_interaction {"capture_id": 24}
+← {"session_id": "6d10…", "capture_id": 24, "state": "active",
+   "viewer_url": "http://127.0.0.1:6080/vnc.html?…",
+   "viewer_url_sensitive": true}
+   # deliver the URL only to an authorized human operator
+
+→ resolve_capture_interaction {"session_id": "6d10…"}
+← {"session": {"state": "resolved", …},
+   "capture": {"state": "captured", …}, "content_id": 16}
 
 → get_text_content {"content_id": 15, "max_chars": 4000}
 ← {"text": "Estadão | As Últimas Notícias…", "start": 0,
@@ -133,11 +156,13 @@ or in `.mcp.json`:
 
 ## Testing
 
-`tests/test_mcp_server.py` exercises all thirteen tools through
+`tests/test_mcp_server.py` exercises all seventeen tools through
 `FastMCP.call_tool` against a temporary SQLite database. Capture submission
 also asserts that an injected legacy synchronous gateway is never called.
-`tests/test_capture_worker.py` covers the asynchronous browser handoff, and
-the schedule repository/service suites cover recurring execution.
+Interaction tests cover start/status/resolve/cancel parity, return-once viewer
+credentials, challenge-still-present behavior, and atomic import. The capture
+worker suite covers the asynchronous browser handoff, and the schedule
+repository/service suites cover recurring execution.
 
 ## Relationship to the REST API
 
@@ -145,6 +170,7 @@ the schedule repository/service suites cover recurring execution.
 | --- | --- | --- |
 | Capture workflow | `POST /scrape` (`202`) | `scrape_url` (`status: accepted`) |
 | Capture state | `GET /captures/{id}` | `get_capture` |
+| Human interaction | start/status/resolve/cancel under `/interaction-sessions` | four matching interaction tools |
 | Search | `GET /search` (returns content) | `search_captures` (summaries only) |
 | Extracted text | `GET /text-content` (whole document) | `get_text_content` (sliced, enveloped) |
 | Extractors | `/extractors` CRUD + dry-run | read-only list, results, dry-run |
@@ -158,3 +184,5 @@ a human/operator action in the admin UI or REST API.
 
 - [Network policy (SSRF guard)](network-policy.md) — how capture targets and
   sub-resources are validated, and what `unresolved_resources` means.
+- [Human interaction over noVNC](novnc.md) — security boundaries, configuration,
+  REST/admin/MCP usage, remote access, and failure recovery.

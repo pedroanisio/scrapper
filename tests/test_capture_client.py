@@ -1,9 +1,13 @@
+import hashlib
 import io
 import json
 import urllib.error
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
+from src.application.capture_use_cases import capture_and_store
+from src.db.sqlite_db import SQLiteDB
 from src.services.capture import CaptureConfig, CaptureObservation, CaptureOutcome
 from src.services.capture_client import HttpCaptureGateway, LocalCaptureGateway
 
@@ -70,6 +74,21 @@ def test_http_capture_gateway_preserves_engine_provenance_across_the_wire() -> N
                 "final_url": "https://example.com/",
                 "content": "<main>ok</main>",
                 "engine": "playwright",
+                "unresolved_resources": ["https://dead.example/asset.js"],
+                "attempts": [
+                    {
+                        "engine": "selenium",
+                        "outcome": "navigation_failed",
+                        "error_code": "navigation_failed",
+                        "elapsed_seconds": 1.5,
+                    },
+                    {
+                        "engine": "playwright",
+                        "outcome": "captured",
+                        "error_code": None,
+                        "elapsed_seconds": 2.0,
+                    },
+                ],
             }
         )
     )
@@ -78,6 +97,12 @@ def test_http_capture_gateway_preserves_engine_provenance_across_the_wire() -> N
     observation = gateway.capture("https://example.com/")
 
     assert observation.engine == "playwright"
+    assert observation.unresolved_resources == ("https://dead.example/asset.js",)
+    assert [str(attempt.engine) for attempt in observation.attempts] == [
+        "selenium",
+        "playwright",
+    ]
+    assert observation.attempts[0].outcome is CaptureOutcome.NAVIGATION_FAILED
 
 
 def test_http_capture_gateway_posts_url_and_reconstructs_observation() -> None:
@@ -107,6 +132,45 @@ def test_http_capture_gateway_posts_url_and_reconstructs_observation() -> None:
     assert opener.call_args.kwargs["timeout"] == 95
     assert observation.outcome is CaptureOutcome.CAPTURED
     assert observation.content == "<main>ok</main>"
+
+
+def test_http_capture_evidence_survives_gateway_and_persistence(tmp_path: Path) -> None:
+    content = "<main>ok</main>"
+    dead_resource = "https://dead.example/asset.js"
+    gateway = HttpCaptureGateway(
+        "http://capture:5010",
+        request_timeout=95,
+        opener=MagicMock(
+            return_value=FakeResponse(
+                {
+                    "outcome": "captured",
+                    "requested_url": "https://example.com/",
+                    "final_url": "https://example.com/",
+                    "content": content,
+                    "content_sha256": hashlib.sha256(content.encode()).hexdigest(),
+                    "engine": "playwright",
+                    "attempts": [
+                        {
+                            "engine": "playwright",
+                            "outcome": "captured",
+                            "error_code": None,
+                            "elapsed_seconds": 0.5,
+                        }
+                    ],
+                    "unresolved_resources": [dead_resource],
+                }
+            )
+        ),
+    )
+    database = SQLiteDB(tmp_path / "wire-evidence.db")
+
+    result = capture_and_store("https://example.com/", database=database, gateway=gateway)
+    persisted = database.get_capture(result.capture.id)
+    database.close()
+
+    assert persisted is not None
+    assert persisted.unresolved_resources == (dead_resource,)
+    assert [str(attempt.engine) for attempt in result.observation.attempts] == ["playwright"]
 
 
 def test_http_capture_gateway_sanitizes_unreachable_service() -> None:

@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
@@ -123,7 +125,7 @@ def test_worker_reuses_the_queued_record_instead_of_creating_a_second() -> None:
 @pytest.mark.parametrize(
     ("outcome", "expected_state"),
     [
-        (CaptureOutcome.CHALLENGE_DETECTED, CaptureState.CHALLENGE),
+        (CaptureOutcome.CHALLENGE_DETECTED, CaptureState.AWAITING_HUMAN),
         (CaptureOutcome.DEADLINE_EXCEEDED, CaptureState.FAILED),
         (CaptureOutcome.NAVIGATION_FAILED, CaptureState.FAILED),
         (CaptureOutcome.CAPTURE_FAILED, CaptureState.FAILED),
@@ -281,6 +283,27 @@ def test_process_message_closes_the_connection_when_rendering_raises(
     assert database.closed is True
 
 
+def test_process_message_applies_configured_shared_politeness_gates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = FakeDatabase()
+    policy = RecordingPolicy()
+    limiter = RecordingLimiter()
+    monkeypatch.setattr("src.workers.capture_worker.get_database", lambda: database)
+    monkeypatch.setattr("src.workers.capture_worker.get_capture_gateway", lambda: make_gateway())
+    monkeypatch.setattr("src.workers.capture_worker.get_crawl_policy", lambda: policy)
+    monkeypatch.setattr("src.workers.capture_worker.get_domain_limiter", lambda: limiter)
+    payload = capture_job_payload(event_id=11, capture_id=3, requested_url="https://example.com/")
+
+    asyncio.run(process_message(FakeMessage(payload.encode())))  # type: ignore[arg-type]
+
+    assert policy.waited_for == ["https://example.com/"]
+    assert limiter.events == [
+        "acquire:https://example.com/",
+        "release:https://example.com/",
+    ]
+
+
 def test_run_worker_consumes_the_capture_topic_with_single_prefetch() -> None:
     """Browsers are heavy: prefetching would stall jobs behind one slow page."""
     channel = MagicMock()
@@ -319,3 +342,111 @@ def test_run_worker_consumes_the_capture_topic_with_single_prefetch() -> None:
     assert queue.declared_durable is True
     assert channel.qos == {"prefetch_count": 1}
     assert connection.closed is True
+
+
+# -- politeness: crawl delay (#1) and per-domain concurrency (#3) -------------
+
+
+class RecordingPolicy:
+    """Stands in for CrawlPolicy, recording the order of gate calls."""
+
+    def __init__(self) -> None:
+        self.waited_for: list[str] = []
+
+    def wait_for_turn(self, url: str) -> float:
+        self.waited_for.append(url)
+        return 0.0
+
+
+class RecordingLimiter:
+    """Stands in for DomainConcurrencyLimiter, recording slot lifetimes."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    @contextmanager
+    def slot(self, url: str) -> Iterator[None]:
+        self.events.append(f"acquire:{url}")
+        try:
+            yield
+        finally:
+            self.events.append(f"release:{url}")
+
+
+def test_worker_waits_for_its_crawl_turn_before_rendering() -> None:
+    """The delay must be taken before the browser touches the site."""
+    database = FakeDatabase()
+    gateway = make_gateway()
+    policy = RecordingPolicy()
+
+    process_capture_job(3, "https://example.com/", database, gateway, crawl_policy=policy)
+
+    assert policy.waited_for == ["https://example.com/"]
+    assert database.transitions == [CaptureState.NAVIGATING, CaptureState.CAPTURED]
+
+
+def test_worker_holds_a_domain_slot_for_the_whole_render() -> None:
+    database = FakeDatabase()
+    limiter = RecordingLimiter()
+    order: list[str] = []
+
+    def capturing(url: str) -> CaptureObservation:
+        order.append("render")
+        return captured_observation(url)
+
+    gateway = MagicMock()
+    gateway.capture.side_effect = capturing
+
+    process_capture_job(3, "https://example.com/", database, gateway, limiter=limiter)
+
+    assert limiter.events == [
+        "acquire:https://example.com/",
+        "release:https://example.com/",
+    ]
+    assert order == ["render"]
+
+
+def test_worker_releases_the_domain_slot_when_rendering_raises() -> None:
+    """A crash must not leak a slot and starve the domain permanently."""
+    database = FakeDatabase()
+    limiter = RecordingLimiter()
+    gateway = MagicMock()
+    gateway.capture.side_effect = RuntimeError("render exploded")
+
+    with pytest.raises(RuntimeError, match="render exploded"):
+        process_capture_job(3, "https://example.com/", database, gateway, limiter=limiter)
+
+    assert limiter.events[-1] == "release:https://example.com/"
+
+
+def test_worker_does_not_consume_a_crawl_turn_for_a_job_it_skips() -> None:
+    """A redelivered terminal job never touches the network, so it must not pace."""
+    database = FakeDatabase(state=CaptureState.READY)
+    policy = RecordingPolicy()
+    limiter = RecordingLimiter()
+
+    process_capture_job(
+        3, "https://example.com/", database, make_gateway(), crawl_policy=policy, limiter=limiter
+    )
+
+    assert policy.waited_for == []
+    assert limiter.events == []
+
+
+def test_worker_does_not_consume_a_crawl_turn_for_a_deleted_capture() -> None:
+    database = FakeDatabase()
+    database.capture = None
+    policy = RecordingPolicy()
+
+    process_capture_job(3, "https://example.com/", database, make_gateway(), crawl_policy=policy)
+
+    assert policy.waited_for == []
+
+
+def test_worker_runs_without_politeness_controls_when_none_are_supplied() -> None:
+    """Both gates are optional so existing callers keep working."""
+    database = FakeDatabase()
+
+    process_capture_job(3, "https://example.com/", database, make_gateway())
+
+    assert database.transitions == [CaptureState.NAVIGATING, CaptureState.CAPTURED]

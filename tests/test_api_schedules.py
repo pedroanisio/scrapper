@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from src.api import schedule_routes
 from src.api.routes import get_database
 from src.api.schedule_routes import router as schedule_router
 from src.db.schedule_repositories import ensure_schedule_schema
@@ -17,20 +20,55 @@ from src.db.sqlite_db import SQLiteDB
 URL = "https://www.estadao.com.br"
 
 
+class ASGIClient:
+    """Synchronous facade over HTTPX's in-loop ASGI transport."""
+
+    def __init__(self, application: FastAPI) -> None:
+        self.application = application
+
+    def request(self, method: str, path: str, **kwargs: object) -> httpx.Response:
+        async def send() -> httpx.Response:
+            transport = httpx.ASGITransport(app=self.application)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                return await client.request(method, path, **kwargs)
+
+        return asyncio.run(send())
+
+    def get(self, path: str, **kwargs: object) -> httpx.Response:
+        return self.request("GET", path, **kwargs)
+
+    def post(self, path: str, **kwargs: object) -> httpx.Response:
+        return self.request("POST", path, **kwargs)
+
+    def patch(self, path: str, **kwargs: object) -> httpx.Response:
+        return self.request("PATCH", path, **kwargs)
+
+    def delete(self, path: str, **kwargs: object) -> httpx.Response:
+        return self.request("DELETE", path, **kwargs)
+
+
 @pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ASGIClient]:
     database = SQLiteDB(tmp_path / "api.db")
     ensure_schedule_schema(database)
 
     application = FastAPI()
     application.include_router(schedule_router, prefix="/api")
+    repository = schedule_routes.get_schedule_repository(database)
 
-    def override() -> Iterator[SQLiteDB]:
-        yield database
+    async def inline(function: object, *args: object, **kwargs: object) -> object:
+        return function(*args, **kwargs)  # type: ignore[operator]
 
+    async def override() -> SQLiteDB:
+        return database
+
+    async def override_repository() -> object:
+        return repository
+
+    monkeypatch.setattr(schedule_routes, "run_in_threadpool", inline)
     application.dependency_overrides[get_database] = override
-    with TestClient(application) as test_client:
-        yield test_client
+    application.dependency_overrides[schedule_routes.get_schedule_repository] = override_repository
+    yield ASGIClient(application)
     database.close()
 
 

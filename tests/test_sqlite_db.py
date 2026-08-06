@@ -1,10 +1,12 @@
 import json
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from src.db.sqlite_db import SQLiteDB
 from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
+from src.domain.interaction_session import InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
 
 
@@ -458,3 +460,131 @@ def test_sqlite_schema_upgrade_adds_unresolved_resources_to_existing_capture_job
     assert "unresolved_resources" in columns
     assert capture.unresolved_resources == ()
     upgraded.close()
+
+
+def _awaiting_human_capture(database: SQLiteDB) -> int:
+    capture = database.create_capture("https://example.com/challenge")
+    database.transition_capture(capture.id, CaptureState.NAVIGATING)
+    database.transition_capture(
+        capture.id,
+        CaptureState.AWAITING_HUMAN,
+        outcome=CaptureOutcome.CHALLENGE_DETECTED,
+        error_code="challenge_detected",
+        message="An anti-bot challenge blocked capture.",
+    )
+    return capture.id
+
+
+def test_sqlite_interaction_session_round_trip_and_single_open_session(
+    sqlite_db: SQLiteDB,
+) -> None:
+    capture_id = _awaiting_human_capture(sqlite_db)
+    expires_at = datetime(2026, 8, 6, 19, 0, tzinfo=UTC)
+
+    requested = sqlite_db.create_interaction_session("session-1", capture_id, expires_at)
+    active = sqlite_db.transition_interaction_session(requested.id, InteractionState.ACTIVE)
+
+    assert requested.state is InteractionState.REQUESTED
+    assert active.state is InteractionState.ACTIVE
+    assert sqlite_db.get_interaction_session("session-1") == active
+    assert sqlite_db.get_open_interaction_session(capture_id) == active
+    with pytest.raises(ValueError, match="open interaction session"):
+        sqlite_db.create_interaction_session("session-2", capture_id, expires_at)
+
+
+def test_sqlite_interaction_schema_never_persists_viewer_credentials(
+    sqlite_db: SQLiteDB,
+) -> None:
+    columns = {
+        row[1] for row in sqlite_db.connection.execute("PRAGMA table_info(interaction_sessions)")
+    }
+
+    assert {"id", "capture_id", "state", "expires_at"} <= columns
+    assert "viewer_url" not in columns
+    assert "access_token" not in columns
+
+
+def test_sqlite_manual_resolution_commits_capture_outbox_and_session_atomically(
+    sqlite_db: SQLiteDB,
+) -> None:
+    capture_id = _awaiting_human_capture(sqlite_db)
+    expires_at = datetime.now(UTC) + timedelta(minutes=10)
+    sqlite_db.create_interaction_session("session-1", capture_id, expires_at)
+    sqlite_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
+    observation = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url="https://example.com/challenge",
+        final_url="https://example.com/article",
+        title="Article",
+        elapsed_seconds=3.5,
+        content_sha256="a" * 64,
+        content="<main>Human-authorized article</main>",
+    )
+
+    stored = sqlite_db.complete_interaction_session("session-1", observation)
+
+    assert stored is not None
+    capture = sqlite_db.get_capture(capture_id)
+    session = sqlite_db.get_interaction_session("session-1")
+    assert capture is not None and capture.state is CaptureState.CAPTURED
+    assert capture.scrap_id == stored.content_id
+    assert session is not None and session.state is InteractionState.RESOLVED
+    assert session.closed_at is not None
+    assert sqlite_db.get_html_content(stored.content_id) == observation.content
+    assert sqlite_db.list_pending_outbox_events(10)[-1].id == stored.outbox_event_id
+
+
+def test_sqlite_manual_resolution_rolls_back_every_record_when_outbox_fails(
+    sqlite_db: SQLiteDB,
+) -> None:
+    capture_id = _awaiting_human_capture(sqlite_db)
+    sqlite_db.create_interaction_session(
+        "session-1", capture_id, datetime.now(UTC) + timedelta(minutes=10)
+    )
+    sqlite_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
+    sqlite_db.connection.execute(
+        """
+        CREATE TRIGGER reject_manual_outbox BEFORE INSERT ON outbox_events
+        BEGIN SELECT RAISE(ABORT, 'manual outbox rejected'); END
+        """
+    )
+    observation = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url="https://example.com/challenge",
+        final_url="https://example.com/article",
+        content_sha256="b" * 64,
+        content="<main>Article</main>",
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="manual outbox rejected"):
+        sqlite_db.complete_interaction_session("session-1", observation)
+
+    capture = sqlite_db.get_capture(capture_id)
+    session = sqlite_db.get_interaction_session("session-1")
+    assert capture is not None and capture.state is CaptureState.AWAITING_HUMAN
+    assert session is not None and session.state is InteractionState.ACTIVE
+    assert sqlite_db.count_scraps() == 0
+
+
+@pytest.mark.parametrize("terminal_state", [InteractionState.EXPIRED, InteractionState.CANCELLED])
+def test_sqlite_terminal_interaction_failure_closes_session_and_capture(
+    sqlite_db: SQLiteDB, terminal_state: InteractionState
+) -> None:
+    capture_id = _awaiting_human_capture(sqlite_db)
+    sqlite_db.create_interaction_session(
+        "session-1", capture_id, datetime.now(UTC) + timedelta(minutes=10)
+    )
+    sqlite_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
+
+    session = sqlite_db.fail_interaction_session(
+        "session-1",
+        terminal_state,
+        error_code=f"interaction_{terminal_state.value}",
+        message=f"Interaction {terminal_state.value}.",
+    )
+
+    capture = sqlite_db.get_capture(capture_id)
+    assert session.state is terminal_state
+    assert session.closed_at is not None
+    assert capture is not None and capture.state is CaptureState.FAILED
+    assert capture.error_code == f"interaction_{terminal_state.value}"

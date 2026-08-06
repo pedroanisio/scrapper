@@ -14,7 +14,12 @@ from src.services.capture import (
     CaptureObservation,
     CaptureOutcome,
 )
-from src.services.capture_engines import capture_with_fallback, resolve_engine_order
+from src.services.capture_engines import (
+    CaptureEngine,
+    EngineAttempt,
+    capture_with_fallback,
+    resolve_engine_order,
+)
 
 
 class CaptureGateway(Protocol):
@@ -115,6 +120,22 @@ class HttpCaptureGateway:
                 ),
                 message=(str(payload["message"]) if payload.get("message") is not None else None),
                 engine=(str(payload["engine"]) if payload.get("engine") is not None else None),
+                attempts=tuple(
+                    EngineAttempt(
+                        engine=CaptureEngine(str(attempt["engine"])),
+                        outcome=CaptureOutcome(str(attempt["outcome"])),
+                        error_code=(
+                            str(attempt["error_code"])
+                            if attempt.get("error_code") is not None
+                            else None
+                        ),
+                        elapsed_seconds=float(attempt.get("elapsed_seconds", 0)),
+                    )
+                    for attempt in payload.get("attempts", [])
+                ),
+                unresolved_resources=tuple(
+                    str(url) for url in payload.get("unresolved_resources", [])
+                ),
             )
         except (KeyError, TypeError, ValueError):
             return self._failure(url, invalid_response=True)

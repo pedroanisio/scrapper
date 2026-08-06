@@ -34,7 +34,7 @@ class ScrapeAcceptedResponse(BaseModel):
 
 
 class CaptureMetadataResponse(BaseModel):
-    """Sanitized evidence describing one terminal capture attempt."""
+    """Sanitized evidence describing one durable capture attempt."""
 
     capture_id: int = Field(gt=0)
     state: CaptureState

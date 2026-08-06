@@ -25,12 +25,19 @@ from src.api.schedule_schemas import (
     ScheduleUpdateRequest,
 )
 from src.application.extraction import DatabaseCaptureReader, ExtractionService
+from src.application.interaction_use_cases import (
+    cancel_interaction,
+    resolve_interaction,
+    start_interaction,
+)
 from src.config import settings
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 from src.db.schedule_repositories import build_schedule_repository, ensure_schedule_schema
 from src.domain.capture_job import CaptureRecord
+from src.domain.interaction_session import InteractionSession
 from src.domain.schedule import RefetchSchedule
+from src.services.interaction_client import HttpInteractionGateway
 
 TRUST_LABEL = "untrusted-web-content"
 
@@ -74,6 +81,20 @@ def _capture_payload(capture: CaptureRecord) -> dict[str, Any]:
     }
 
 
+def _interaction_payload(session: InteractionSession) -> dict[str, Any]:
+    return {
+        "session_id": session.id,
+        "capture_id": session.capture_id,
+        "state": session.state.value,
+        "created_at": str(session.created_at),
+        "updated_at": str(session.updated_at),
+        "expires_at": str(session.expires_at),
+        "closed_at": str(session.closed_at) if session.closed_at is not None else None,
+        "error_code": session.error_code,
+        "message": session.message,
+    }
+
+
 def _extraction_service(database: IDatabase) -> ExtractionService:
     extractors, results = DatabaseFactory.extractor_repositories(database)
     return ExtractionService(
@@ -85,12 +106,24 @@ def build_server(
     *,
     database_provider: DatabaseProvider | None = None,
     gateway_provider: GatewayProvider | None = None,
+    interaction_gateway_provider: GatewayProvider | None = None,
 ) -> FastMCP:
     """Assemble the FastMCP server over an injectable database provider."""
     new_database = database_provider or (lambda: DatabaseFactory.from_settings(settings))
     # Retained for callers that injected the former synchronous capture port.
     # Queue-first submission deliberately never calls it.
     _ = gateway_provider
+
+    def default_interaction_gateway() -> HttpInteractionGateway:
+        if settings.interaction_service_url is None:
+            raise RuntimeError("Visible-browser interaction is not configured")
+        return HttpInteractionGateway(
+            str(settings.interaction_service_url),
+            service_token=settings.interaction_service_token.get_secret_value(),
+            request_timeout=settings.interaction_service_request_timeout,
+        )
+
+    new_interaction_gateway = interaction_gateway_provider or default_interaction_gateway
     server = FastMCP("scrapper", instructions=_INSTRUCTIONS)
 
     @server.tool()
@@ -128,6 +161,72 @@ def build_server(
                 captured_at=capture.updated_at,
             )
         return payload
+
+    @server.tool()
+    def start_capture_interaction(capture_id: int) -> dict[str, Any]:
+        """Start a bounded noVNC handoff for a challenge-blocked capture.
+
+        This never solves or bypasses a challenge. Give viewer_url only to an
+        authorized human operator; it is sensitive and returned only once.
+        """
+        database = new_database()
+        try:
+            result = start_interaction(
+                capture_id,
+                database=database,
+                gateway=new_interaction_gateway(),
+                ttl_seconds=settings.interaction_session_ttl_seconds,
+            )
+            payload = _interaction_payload(result.session)
+            payload["viewer_url"] = result.viewer_url
+            payload["viewer_url_sensitive"] = True
+            return payload
+        finally:
+            database.close()
+
+    @server.tool()
+    def get_interaction_session(session_id: str) -> dict[str, Any]:
+        """Inspect a human-interaction session without replaying viewer credentials."""
+        database = new_database()
+        try:
+            session = database.get_interaction_session(session_id)
+            if session is None:
+                raise LookupError(f"interaction session {session_id} not found")
+            return _interaction_payload(session)
+        finally:
+            database.close()
+
+    @server.tool()
+    def resolve_capture_interaction(session_id: str) -> dict[str, Any]:
+        """Import a human-cleared page into the normal capture/extraction pipeline."""
+        database = new_database()
+        try:
+            result = resolve_interaction(
+                session_id,
+                database=database,
+                gateway=new_interaction_gateway(),
+            )
+            return {
+                "session": _interaction_payload(result.session),
+                "capture": _capture_payload(result.capture),
+                "content_id": result.content_id,
+            }
+        finally:
+            database.close()
+
+    @server.tool()
+    def cancel_capture_interaction(session_id: str) -> dict[str, Any]:
+        """Cancel an active visible-browser session and terminate its capture."""
+        database = new_database()
+        try:
+            session = cancel_interaction(
+                session_id,
+                database=database,
+                gateway=new_interaction_gateway(),
+            )
+            return _interaction_payload(session)
+        finally:
+            database.close()
 
     @server.tool()
     def search_captures(

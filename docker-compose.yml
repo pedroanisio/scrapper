@@ -56,14 +56,59 @@ services:
       retries: 5
       start_period: 20s
 
+  interaction:
+    build:
+      context: .
+      target: interaction
+    restart: unless-stopped
+    environment:
+      BROWSER_PAGE_LOAD_TIMEOUT: ${BROWSER_PAGE_LOAD_TIMEOUT:-20}
+      INTERACTION_SERVICE_TOKEN: ${INTERACTION_SERVICE_TOKEN:?INTERACTION_SERVICE_TOKEN must be set}
+      INTERACTION_SESSION_TTL_SECONDS: ${INTERACTION_SESSION_TTL_SECONDS:-600}
+      NOVNC_PUBLIC_URL: ${NOVNC_PUBLIC_URL:-http://127.0.0.1:6080/vnc.html}
+      NOVNC_TOKEN_FILE: /run/scrapper/novnc.tokens
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    expose:
+      - "5020"
+    ports:
+      - "127.0.0.1:6080:6080"
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./docker/chromium-seccomp.json
+    pids_limit: 256
+    shm_size: 2gb
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /run/scrapper:size=1m,uid=10001,gid=10001,mode=0700
+      - /home/app/.cache:size=256m,uid=10001,gid=10001
+      - /home/app/.config:size=64m,uid=10001,gid=10001
+      - /home/app/.local:size=64m,uid=10001,gid=10001
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5020/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
   web:
     <<: *app-service
     command: ["python", "-m", "uvicorn", "src.app:app", "--host", "0.0.0.0", "--port", "5006"]
-    environment: *data-environment
+    environment:
+      <<: *data-environment
+      INTERACTION_SERVICE_URL: http://interaction:5020
+      INTERACTION_SERVICE_TOKEN: ${INTERACTION_SERVICE_TOKEN:?INTERACTION_SERVICE_TOKEN must be set}
+      INTERACTION_OPERATOR_TOKEN: ${INTERACTION_OPERATOR_TOKEN:?INTERACTION_OPERATOR_TOKEN must be set}
+      INTERACTION_SESSION_TTL_SECONDS: ${INTERACTION_SESSION_TTL_SECONDS:-600}
     ports:
       - "127.0.0.1:5006:5006"
     depends_on:
       db:
+        condition: service_healthy
+      interaction:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5006/health', timeout=2)"]
@@ -79,6 +124,12 @@ services:
       <<: *data-environment
       CAPTURE_SERVICE_URL: http://capture:5010
       CAPTURE_SERVICE_REQUEST_TIMEOUT: ${CAPTURE_SERVICE_REQUEST_TIMEOUT:-100}
+      CRAWL_DELAY_SECONDS: ${CRAWL_DELAY_SECONDS:-5.0}
+      MAX_CONCURRENT_PER_DOMAIN: ${MAX_CONCURRENT_PER_DOMAIN:-1}
+      CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db
+      CRAWL_SLOT_LEASE_SECONDS: ${CRAWL_SLOT_LEASE_SECONDS:-120.0}
+    volumes:
+      - crawl_policy_data:/var/lib/scrapper
     depends_on:
       capture:
         condition: service_healthy
@@ -94,6 +145,12 @@ services:
       <<: *data-environment
       CAPTURE_SERVICE_URL: http://capture:5010
       CAPTURE_SERVICE_REQUEST_TIMEOUT: ${CAPTURE_SERVICE_REQUEST_TIMEOUT:-100}
+      CRAWL_DELAY_SECONDS: ${CRAWL_DELAY_SECONDS:-5.0}
+      MAX_CONCURRENT_PER_DOMAIN: ${MAX_CONCURRENT_PER_DOMAIN:-1}
+      CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db
+      CRAWL_SLOT_LEASE_SECONDS: ${CRAWL_SLOT_LEASE_SECONDS:-120.0}
+    volumes:
+      - crawl_policy_data:/var/lib/scrapper
     depends_on:
       capture:
         condition: service_healthy
@@ -129,6 +186,7 @@ services:
       <<: *data-environment
       ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:?ADMIN_SECRET_KEY must be set}
       SCRAPER_API_URL: http://web:5006/api
+      INTERACTION_OPERATOR_TOKEN: ${INTERACTION_OPERATOR_TOKEN:?INTERACTION_OPERATOR_TOKEN must be set}
     depends_on:
       web:
         condition: service_healthy
@@ -161,3 +219,4 @@ services:
 
 volumes:
   postgres_data:
+  crawl_policy_data:

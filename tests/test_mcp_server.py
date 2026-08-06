@@ -8,6 +8,7 @@ text it hands to agents.
 
 import asyncio
 import hashlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -17,10 +18,11 @@ import pytest
 from src.application.capture_use_cases import capture_and_store
 from src.db.factory import DatabaseFactory
 from src.db.sqlite_db import SQLiteDB
-from src.domain.capture_job import CAPTURE_QUEUE_TOPIC
+from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
 from src.domain.extraction.model import ExtractorDefinition, HxlRule, ScopeKind, UrlScope
 from src.mcp_server.server import TRUST_LABEL, build_server
 from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.interaction_client import ProvisionedInteraction
 
 URL = "https://estadao.com.br/x"
 HTML = "<html><h1>  A   Title </h1><p>Body</p></html>"
@@ -40,6 +42,10 @@ EXPECTED_TOOLS = {
     "update_schedule",
     "delete_schedule",
     "list_schedule_runs",
+    "start_capture_interaction",
+    "get_interaction_session",
+    "resolve_capture_interaction",
+    "cancel_capture_interaction",
 }
 
 
@@ -64,10 +70,22 @@ def gateway() -> MagicMock:
 
 
 @pytest.fixture
-def server(db_path: Path, gateway: MagicMock) -> Any:
+def interaction_gateway() -> MagicMock:
+    gateway = MagicMock()
+    gateway.start.side_effect = lambda session_id, _url, **_options: ProvisionedInteraction(
+        session_id=session_id,
+        viewer_url="http://127.0.0.1:6080/vnc.html?token=viewer-token",
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+    )
+    return gateway
+
+
+@pytest.fixture
+def server(db_path: Path, gateway: MagicMock, interaction_gateway: MagicMock) -> Any:
     return build_server(
         database_provider=lambda: SQLiteDB(db_path),
         gateway_provider=lambda: gateway,
+        interaction_gateway_provider=lambda: interaction_gateway,
     )
 
 
@@ -295,6 +313,66 @@ def test_get_capture_returns_empty_unresolved_list_before_rendering(server: Any)
     result = call(server, "get_capture", {"capture_id": accepted["capture_id"]})
 
     assert result["unresolved_resources"] == []
+
+
+def seed_challenged_capture(db_path: Path) -> int:
+    database = SQLiteDB(db_path)
+    capture = database.create_capture(URL)
+    database.transition_capture(capture.id, CaptureState.NAVIGATING)
+    database.transition_capture(
+        capture.id,
+        CaptureState.AWAITING_HUMAN,
+        outcome=CaptureOutcome.CHALLENGE_DETECTED,
+        error_code="challenge_detected",
+        message="An anti-bot challenge blocked capture.",
+    )
+    database.close()
+    return capture.id
+
+
+def test_mcp_interaction_tools_start_and_inspect_without_replaying_viewer_url(
+    server: Any, db_path: Path
+) -> None:
+    capture_id = seed_challenged_capture(db_path)
+
+    started = call(server, "start_capture_interaction", {"capture_id": capture_id})
+    inspected = call(server, "get_interaction_session", {"session_id": started["session_id"]})
+
+    assert started["state"] == "active"
+    assert started["viewer_url"].endswith("token=viewer-token")
+    assert inspected["state"] == "active"
+    assert "viewer_url" not in inspected
+
+
+def test_mcp_resolve_interaction_enters_capture_pipeline(
+    server: Any, db_path: Path, interaction_gateway: MagicMock
+) -> None:
+    capture_id = seed_challenged_capture(db_path)
+    session_id = call(server, "start_capture_interaction", {"capture_id": capture_id})["session_id"]
+    interaction_gateway.snapshot.return_value = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url=URL,
+        final_url=URL,
+        title="Article",
+        elapsed_seconds=4.0,
+        content_sha256="a" * 64,
+        content="<main>Article</main>",
+    )
+
+    resolved = call(server, "resolve_capture_interaction", {"session_id": session_id})
+
+    assert resolved["session"]["state"] == "resolved"
+    assert resolved["capture"]["state"] == "captured"
+    assert resolved["content_id"] > 0
+
+
+def test_mcp_cancel_interaction_closes_workflow(server: Any, db_path: Path) -> None:
+    capture_id = seed_challenged_capture(db_path)
+    session_id = call(server, "start_capture_interaction", {"capture_id": capture_id})["session_id"]
+
+    cancelled = call(server, "cancel_capture_interaction", {"session_id": session_id})
+
+    assert cancelled["state"] == "cancelled"
 
 
 def test_schedule_tools_cover_crud_and_run_history(server: Any) -> None:

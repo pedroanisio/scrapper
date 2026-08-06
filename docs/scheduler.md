@@ -228,6 +228,8 @@ python -m src.workers.scheduler_worker
 It reuses the configured persistence backend and capture gateway. The Compose
 deployment points it at the isolated capture service through
 `CAPTURE_SERVICE_URL`; local development may use the in-process browser gateway.
+Before every direct refetch it acquires the same shared per-domain slot and
+crawl turn as `capture_worker`, so scheduled traffic cannot bypass pacing.
 
 The repository's `docker-compose.yml` already includes this service:
 
@@ -239,6 +241,12 @@ The repository's `docker-compose.yml` already includes this service:
       <<: *data-environment
       CAPTURE_SERVICE_URL: http://capture:5010
       CAPTURE_SERVICE_REQUEST_TIMEOUT: ${CAPTURE_SERVICE_REQUEST_TIMEOUT:-100}
+      CRAWL_DELAY_SECONDS: ${CRAWL_DELAY_SECONDS:-5.0}
+      MAX_CONCURRENT_PER_DOMAIN: ${MAX_CONCURRENT_PER_DOMAIN:-1}
+      CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db
+      CRAWL_SLOT_LEASE_SECONDS: ${CRAWL_SLOT_LEASE_SECONDS:-120.0}
+    volumes:
+      - crawl_policy_data:/var/lib/scrapper
     depends_on:
       capture:
         condition: service_healthy
@@ -256,6 +264,9 @@ Text extraction for fresh bodies is enqueued through the existing outbox, so
 `outbox_worker` and `scraper_worker` must be running for scheduled captures to
 become searchable. Reused (`unchanged`) bodies are not re-enqueued — their text
 already exists.
+
+See [Crawl politeness](crawl-politeness.md) for atomic turn reservation,
+cross-process slot leases, crash recovery, and multi-host limits.
 
 ---
 

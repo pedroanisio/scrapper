@@ -16,6 +16,7 @@ class CaptureState(StrEnum):
     QUEUED = "queued"
     NAVIGATING = "navigating"
     CAPTURED = "captured"
+    AWAITING_HUMAN = "awaiting_human"
     CHALLENGE = "challenge"
     EXTRACTING = "extracting"
     READY = "ready"
@@ -29,10 +30,19 @@ class InvalidCaptureTransition(ValueError):
 _ALLOWED_TRANSITIONS: dict[CaptureState, frozenset[CaptureState]] = {
     CaptureState.QUEUED: frozenset({CaptureState.NAVIGATING}),
     CaptureState.NAVIGATING: frozenset(
-        {CaptureState.CAPTURED, CaptureState.CHALLENGE, CaptureState.FAILED}
+        {
+            CaptureState.CAPTURED,
+            CaptureState.AWAITING_HUMAN,
+            CaptureState.CHALLENGE,
+            CaptureState.FAILED,
+        }
     ),
     CaptureState.CAPTURED: frozenset({CaptureState.EXTRACTING}),
-    CaptureState.CHALLENGE: frozenset(),
+    # CHALLENGE is retained for persisted 2.1/2.2 rows. New challenge
+    # observations enter AWAITING_HUMAN directly; operators can migrate a
+    # legacy row by requesting an interaction session.
+    CaptureState.CHALLENGE: frozenset({CaptureState.AWAITING_HUMAN}),
+    CaptureState.AWAITING_HUMAN: frozenset({CaptureState.CAPTURED, CaptureState.FAILED}),
     CaptureState.EXTRACTING: frozenset({CaptureState.READY, CaptureState.FAILED}),
     CaptureState.READY: frozenset({CaptureState.CAPTURED}),
     CaptureState.FAILED: frozenset({CaptureState.CAPTURED}),

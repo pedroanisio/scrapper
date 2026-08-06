@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Capture #{{ capture.id }} · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Capture workflow</p>
+<h1>Capture #{{ capture.id }}</h1>
+
+<dl class="meta">
+  <div><dt>State</dt><dd><span class="badge {{ 'yes' if capture.state.value in ('captured', 'ready') else 'no' }}">{{ capture.state.value }}</span></dd></div>
+  <div><dt>Requested URL</dt><dd class="mono">{{ capture.requested_url }}</dd></div>
+  <div><dt>Outcome</dt><dd>{{ capture.outcome.value if capture.outcome else 'pending' }}</dd></div>
+  <div><dt>Updated</dt><dd>{{ capture.updated_at }}</dd></div>
+</dl>
+
+{% if capture.message %}<p>{{ capture.message }}{% if capture.error_code %} <span class="mono">[{{ capture.error_code }}]</span>{% endif %}</p>{% endif %}
+
+{% if viewer_url %}
+<div class="card warn">
+  <p class="kicker">Return-once viewer access</p>
+  <p><a class="mono" href="{{ viewer_url }}" target="_blank" rel="noopener noreferrer">Open the noVNC browser ↗</a></p>
+  <p class="muted">This credential-bearing URL is shown only on this response. Keep the browser tab open until you resolve or cancel the session.</p>
+</div>
+{% endif %}
+
+{% if capture.state.value in ('awaiting_human', 'challenge') %}
+  <p class="muted">This flow gives an authorized human a visible browser. It does not solve or bypass CAPTCHAs, and acceptance is not guaranteed.</p>
+  {% if interaction and (interaction.state.value if interaction.state is defined and interaction.state.value is defined else interaction.state) in ('requested', 'active') %}
+    {% set session_id = interaction.id if interaction.id is defined else interaction.session_id %}
+    <div class="actions">
+      <form method="post" action="{{ url_for('capture_interaction_resolve', capture_id=capture.id, session_id=session_id) }}" class="inline">
+        <button class="primary" type="submit">Import cleared page</button>
+      </form>
+      <form method="post" action="{{ url_for('capture_interaction_cancel', capture_id=capture.id, session_id=session_id) }}" class="inline">
+        <button class="danger" type="submit">Cancel session</button>
+      </form>
+    </div>
+  {% else %}
+    <form method="post" action="{{ url_for('capture_interaction_start', capture_id=capture.id) }}">
+      <button class="primary" type="submit">Start noVNC session</button>
+    </form>
+  {% endif %}
+{% elif capture.scrap_id %}
+  <p><a href="{{ url_for('scrap_detail', scrap_id=capture.scrap_id) }}">Open stored capture →</a></p>
+{% elif capture.state.value in ('queued', 'navigating') %}
+  <p class="muted">The worker is still processing this capture. This page refreshes automatically.</p>
+  <script>setTimeout(() => window.location.reload(), 3000);</script>
+{% endif %}
+{% endblock %}

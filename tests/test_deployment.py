@@ -70,7 +70,7 @@ def test_compose_propagates_bounded_capture_configuration() -> None:
 
 def test_capture_service_is_isolated_from_credentials_and_hardened() -> None:
     compose = (ROOT / "docker-compose.yml").read_text()
-    capture = compose.split("  capture:\n", 1)[1].split("\n  web:\n", 1)[0]
+    capture = compose.split("  capture:\n", 1)[1].split("\n  interaction:\n", 1)[0]
 
     assert "target: capture" in capture
     assert "POSTGRES_" not in capture
@@ -118,6 +118,47 @@ def test_async_capture_and_scheduler_workers_are_wired() -> None:
     assert "CAPTURE_SERVICE_URL: http://capture:5010" in scheduler_worker
     assert "outbox_worker:" in compose
     assert "src.workers.outbox_worker" in compose
+
+
+def test_interaction_image_contains_visible_browser_stack_without_solver() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    entrypoint = (ROOT / "docker/interaction-entrypoint.sh").read_text()
+
+    assert "FROM capture AS interaction" in dockerfile
+    for package in ("xvfb", "x11vnc", "novnc", "websockify", "openbox"):
+        assert package in dockerfile
+    assert "COPY docker/interaction-entrypoint.sh" in dockerfile
+    assert "Xvfb :99" in entrypoint
+    assert "x11vnc" in entrypoint and "-localhost" in entrypoint
+    assert "--token-plugin=TokenFile" in entrypoint
+    assert "--token-source=" in entrypoint
+    assert "src.interaction_app:app" in entrypoint
+    assert "captcha-solver" not in (dockerfile + entrypoint).lower()
+
+
+def test_compose_wires_hardened_localhost_only_novnc_service() -> None:
+    compose = (ROOT / "docker-compose.yml").read_text()
+    interaction = compose.split("  interaction:\n", 1)[1].split("\n  web:\n", 1)[0]
+    web = compose.split("  web:\n", 1)[1].split("\n  capture_worker:\n", 1)[0]
+    admin = compose.split("  admin:\n", 1)[1].split("\n  db:\n", 1)[0]
+
+    assert "target: interaction" in interaction
+    assert '"127.0.0.1:6080:6080"' in interaction
+    assert '"5020"' in interaction
+    assert "POSTGRES_" not in interaction
+    assert "DATABASE_TYPE" not in interaction
+    assert "RABBITMQ_URL" not in interaction
+    assert "INTERACTION_SERVICE_TOKEN" in interaction
+    assert "NOVNC_PUBLIC_URL" in interaction
+    assert "NOVNC_TOKEN_FILE" in interaction
+    assert "read_only: true" in interaction
+    assert "cap_drop:\n      - ALL" in interaction
+    assert "no-new-privileges:true" in interaction
+    assert "INTERACTION_SERVICE_URL: http://interaction:5020" in web
+    assert "INTERACTION_SERVICE_TOKEN" in web
+    assert "INTERACTION_OPERATOR_TOKEN" in web
+    assert "INTERACTION_OPERATOR_TOKEN" in admin
+    assert "interaction:\n        condition: service_healthy" in web
 
 
 def test_final_image_test_runner_targets_real_capture_image() -> None:
@@ -176,6 +217,29 @@ def test_generated_config_examples_cover_p1_runtime_controls() -> None:
     assert "CAPTURE_SERVICE_URL=" in env_example
     assert "CAPTURE_SERVICE_URL=None" not in env_example
     assert "CAPTURE_SERVICE_REQUEST_TIMEOUT=100" in env_example
+    assert "CRAWL_DELAY_SECONDS=5.0" in env_example
+    assert "MAX_CONCURRENT_PER_DOMAIN=1" in env_example
+    assert "CRAWL_LEDGER_PATH=crawl-policy.db" in env_example
+    assert "CRAWL_SLOT_LEASE_SECONDS=120.0" in env_example
+
+
+def test_capture_and_scheduler_share_persistent_crawl_policy_state() -> None:
+    compose = (ROOT / "docker-compose.yml").read_text()
+    capture_worker = compose.split("  capture_worker:\n", 1)[1].split("\n  scheduler_worker:\n", 1)[
+        0
+    ]
+    scheduler_worker = compose.split("  scheduler_worker:\n", 1)[1].split(
+        "\n  scraper_worker:\n", 1
+    )[0]
+
+    for service in (capture_worker, scheduler_worker):
+        assert "CRAWL_DELAY_SECONDS" in service
+        assert "MAX_CONCURRENT_PER_DOMAIN" in service
+        assert "CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db" in service
+        assert "CRAWL_SLOT_LEASE_SECONDS" in service
+        assert "crawl_policy_data:/var/lib/scrapper" in service
+    assert "crawl_policy_data:" in compose.split("volumes:\n", 1)[1]
+    assert "install -d -o app -g app /var/lib/scrapper" in (ROOT / "Dockerfile").read_text()
 
 
 def test_saved_openapi_exposes_capture_status_and_2_2_0_contract() -> None:
@@ -192,6 +256,12 @@ def test_saved_openapi_exposes_capture_status_and_2_2_0_contract() -> None:
         "unresolved_resources",
     } <= set(schema["required"])
     assert "/api/schedules" in document["paths"]
+    for path in (
+        "/api/captures/{capture_id}/interaction-sessions",
+        "/api/interaction-sessions/{session_id}",
+        "/api/interaction-sessions/{session_id}/resolve",
+    ):
+        assert path in document["paths"]
 
 
 def test_docs_gate_covers_config_and_saved_openapi() -> None:
@@ -215,12 +285,72 @@ def test_release_records_have_disclaimer_metadata_and_migration_contract() -> No
         "capture_jobs",
         "capture_transitions",
         "outbox_events",
+        "interaction_sessions",
         "GET /api/captures/{capture_id}",
         "CAPTURE_SERVICE_URL",
+        "INTERACTION_SERVICE_URL",
+        "INTERACTION_OPERATOR_TOKEN",
+        "awaiting_human",
+        "noVNC",
         "No language SDK is shipped",
         "MCP",
     ):
         assert term in migration
     assert "queued → navigating → captured" in architecture
     assert "credential-free capture service" in architecture
+    assert "credential-free interaction service" in architecture
+    assert "interaction_sessions" in architecture
+    assert "awaiting_human" in architecture
     assert "chroot" in architecture and "clone3" in architecture
+
+
+def test_readme_documents_end_to_end_human_interaction_flow() -> None:
+    readme = (ROOT / "README.md").read_text()
+
+    for term in (
+        "awaiting_human",
+        "X-Interaction-Token",
+        "POST /api/captures/{capture_id}/interaction-sessions",
+        "POST /api/interaction-sessions/{session_id}/resolve",
+        "start_capture_interaction",
+        "docs/novnc.md",
+    ):
+        assert term in readme
+    assert "challenge_detected` | `challenge`" not in readme
+    assert "does not solve or bypass CAPTCHAs" in readme
+
+
+def test_novnc_operator_guide_covers_security_usage_and_failure_modes() -> None:
+    guide = (ROOT / "docs/novnc.md").read_text()
+
+    for term in (
+        "X-Interaction-Token",
+        "INTERACTION_SERVICE_TOKEN",
+        "INTERACTION_OPERATOR_TOKEN",
+        "NOVNC_PUBLIC_URL",
+        "start_capture_interaction",
+        "resolve_capture_interaction",
+        "cancel_capture_interaction",
+        "localhost:6080",
+        "SSH tunnel",
+        "return-once",
+        "session-scoped",
+        "does not solve or bypass CAPTCHAs",
+        "challenge may remain",
+    ):
+        assert term in guide
+    assert "external solver" in guide
+
+
+def test_mcp_reference_exposes_all_human_interaction_tools() -> None:
+    mcp = (ROOT / "docs/mcp.md").read_text()
+
+    for tool in (
+        "start_capture_interaction",
+        "get_interaction_session",
+        "resolve_capture_interaction",
+        "cancel_capture_interaction",
+    ):
+        assert tool in mcp
+    assert "seventeen tools" in mcp
+    assert "viewer_url_sensitive" in mcp

@@ -9,6 +9,10 @@ returns immediately; this worker consumes those events and runs the same
 import asyncio
 import logging
 from collections.abc import Awaitable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, ExitStack
+from functools import lru_cache, partial
+from typing import Protocol
 
 import aio_pika
 from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
@@ -19,12 +23,30 @@ from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 from src.domain.capture_job import (
     CAPTURE_QUEUE_TOPIC,
+    CaptureRecord,
     CaptureState,
     parse_capture_job,
 )
 from src.services.capture_client import CaptureGateway, build_capture_gateway
+from src.services.crawl_policy import (
+    CrawlPolicy,
+    DomainConcurrencyLimiter,
+    SqliteCrawlLedger,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class CrawlGate(Protocol):  # pragma: no cover - structural typing contract
+    """Blocks until this URL's domain may be fetched; returns seconds waited."""
+
+    def wait_for_turn(self, url: str) -> float: ...
+
+
+class ConcurrencyGate(Protocol):  # pragma: no cover - structural typing contract
+    """Holds one per-domain slot for the duration of a render."""
+
+    def slot(self, url: str) -> AbstractContextManager[None]: ...
 
 
 def get_database() -> IDatabase:
@@ -37,16 +59,45 @@ def get_capture_gateway() -> CaptureGateway:
     return build_capture_gateway(settings)
 
 
+@lru_cache(maxsize=1)
+def get_crawl_ledger() -> SqliteCrawlLedger:
+    """Open the process-local handle to the deployment-shared policy ledger."""
+    return SqliteCrawlLedger(settings.crawl_ledger_path)
+
+
+@lru_cache(maxsize=1)
+def get_crawl_policy() -> CrawlPolicy:
+    """Build the configured cross-process per-domain crawl delay."""
+    return CrawlPolicy(ledger=get_crawl_ledger(), default_delay=settings.crawl_delay_seconds)
+
+
+@lru_cache(maxsize=1)
+def get_domain_limiter() -> DomainConcurrencyLimiter:
+    """Build the configured shared per-domain slot limiter."""
+    return DomainConcurrencyLimiter(
+        max_per_domain=settings.max_concurrent_per_domain,
+        ledger=get_crawl_ledger(),
+        lease_ttl=settings.crawl_slot_lease_seconds,
+    )
+
+
 def process_capture_job(
     capture_id: int,
     requested_url: str,
     database: IDatabase,
     gateway: CaptureGateway,
+    *,
+    crawl_policy: CrawlGate | None = None,
+    limiter: ConcurrencyGate | None = None,
 ) -> None:
     """Render one queued capture, always leaving it in a terminal state.
 
     The capture row already exists in QUEUED, so this reuses it rather than
     creating a second record for the same request.
+
+    Politeness gates are applied here rather than in each submission surface,
+    because this is the one point every capture passes through: REST, MCP,
+    the scheduler, and admin requeue all arrive as jobs on this queue.
     """
     capture = database.get_capture(capture_id)
     if capture is None:
@@ -60,6 +111,25 @@ def process_capture_job(
         )
         return
 
+    # Gates are taken only once the job is confirmed renderable: a skipped or
+    # deleted job never reaches the network and must not consume a crawl turn.
+    with ExitStack() as stack:
+        if limiter is not None:
+            stack.enter_context(limiter.slot(requested_url))
+        if crawl_policy is not None:
+            waited = crawl_policy.wait_for_turn(requested_url)
+            if waited > 0:
+                logger.info("Waited %.2fs for the crawl turn on capture %s", waited, capture_id)
+        _render(capture_id, requested_url, database, gateway, capture)
+
+
+def _render(
+    capture_id: int,
+    requested_url: str,
+    database: IDatabase,
+    gateway: CaptureGateway,
+    capture: CaptureRecord,
+) -> None:
     try:
         capture_and_store(requested_url, database=database, gateway=gateway, capture=capture)
     except Exception as exc:
@@ -84,13 +154,27 @@ async def process_message(message: AbstractIncomingMessage) -> None:
         database = get_database()
         gateway = get_capture_gateway()
         try:
-            await asyncio.to_thread(
+            work = partial(
                 process_capture_job,
                 job.capture_id,
                 job.requested_url,
                 database,
                 gateway,
+                crawl_policy=get_crawl_policy(),
+                limiter=get_domain_limiter(),
             )
+            # A per-delivery executor keeps browser work off the AMQP loop while
+            # giving the coroutine an explicit shutdown boundary. Relying on the
+            # event loop's implicit default executor can strand short-lived loops
+            # (including tests and graceful worker restarts) during shutdown.
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="capture-job") as executor:
+                future = executor.submit(work)
+                # Polling avoids depending on a cross-thread event-loop wakeup,
+                # which can be unavailable in restricted runtimes. The AMQP
+                # loop still runs often enough to maintain heartbeats.
+                while not future.done():  # noqa: ASYNC110 - intentional executor polling
+                    await asyncio.sleep(0.05)
+                future.result()
         finally:
             database.close()
 

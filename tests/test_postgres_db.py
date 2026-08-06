@@ -1,8 +1,10 @@
 import json
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
+from src.domain.interaction_session import InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
 
 
@@ -40,6 +42,8 @@ def test_postgres_connects_and_creates_schema() -> None:
     assert any("CREATE TABLE IF NOT EXISTS capture_jobs" in sql for sql in statements)
     assert any("CREATE TABLE IF NOT EXISTS capture_transitions" in sql for sql in statements)
     assert any("CREATE TABLE IF NOT EXISTS outbox_events" in sql for sql in statements)
+    assert any("CREATE TABLE IF NOT EXISTS interaction_sessions" in sql for sql in statements)
+    assert any("one_open_interaction_per_capture" in sql for sql in statements)
     assert any("INSERT INTO capture_jobs" in sql and "SELECT" in sql for sql in statements)
     assert any("ADD COLUMN IF NOT EXISTS unresolved_resources" in sql for sql in statements)
 
@@ -249,6 +253,98 @@ def test_postgres_enqueue_capture_commits_job_and_dispatch_event_together() -> N
         "capture_id": 3,
         "requested_url": "https://example.com/article",
     }
+
+
+def interaction_row(state: InteractionState) -> tuple[object, ...]:
+    now = datetime(2026, 8, 6, 18, 0, tzinfo=UTC)
+    return (
+        "session-1",
+        3,
+        state,
+        now,
+        now,
+        now + timedelta(minutes=10),
+        now if state not in {InteractionState.REQUESTED, InteractionState.ACTIVE} else None,
+        None,
+        None,
+    )
+
+
+def test_postgres_interaction_session_round_trip_and_transition() -> None:
+    database, connection, cursor = make_database()
+    expires_at = datetime(2026, 8, 6, 18, 10, tzinfo=UTC)
+    cursor.fetchone.side_effect = [
+        capture_row(CaptureState.AWAITING_HUMAN),
+        interaction_row(InteractionState.REQUESTED),
+        interaction_row(InteractionState.REQUESTED),
+        interaction_row(InteractionState.ACTIVE),
+    ]
+
+    requested = database.create_interaction_session("session-1", 3, expires_at)
+    active = database.transition_interaction_session("session-1", InteractionState.ACTIVE)
+
+    assert requested.state is InteractionState.REQUESTED
+    assert active.state is InteractionState.ACTIVE
+    assert connection.transaction.call_count == 2
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("INSERT INTO interaction_sessions" in sql for sql in statements)
+    assert any("UPDATE interaction_sessions" in sql for sql in statements)
+
+
+def test_postgres_manual_resolution_is_one_transaction() -> None:
+    database, connection, cursor = make_database()
+    cursor.fetchone.side_effect = [
+        interaction_row(InteractionState.ACTIVE),
+        capture_row(CaptureState.AWAITING_HUMAN),
+        (7,),
+        (11,),
+    ]
+    observation = CaptureObservation(
+        outcome=CaptureOutcome.CAPTURED,
+        requested_url="https://example.com/article",
+        final_url="https://example.com/article",
+        title="Article",
+        elapsed_seconds=2.5,
+        content_sha256="c" * 64,
+        content="<main>Human-authorized article</main>",
+    )
+
+    stored = database.complete_interaction_session("session-1", observation)
+
+    assert stored is not None and (stored.content_id, stored.outbox_event_id) == (7, 11)
+    assert connection.transaction.call_count == 1
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("UPDATE capture_jobs" in sql for sql in statements)
+    resolved = next(
+        call
+        for call in cursor.execute.call_args_list
+        if "UPDATE interaction_sessions" in call.args[0]
+    )
+    assert InteractionState.RESOLVED in resolved.args[1]
+    assert any("INSERT INTO outbox_events" in sql for sql in statements)
+
+
+def test_postgres_expiry_closes_session_and_capture_in_one_transaction() -> None:
+    database, connection, cursor = make_database()
+    cursor.fetchone.side_effect = [
+        interaction_row(InteractionState.ACTIVE),
+        capture_row(CaptureState.AWAITING_HUMAN),
+        interaction_row(InteractionState.EXPIRED),
+    ]
+
+    session = database.fail_interaction_session(
+        "session-1",
+        InteractionState.EXPIRED,
+        error_code="interaction_expired",
+        message="Interaction expired.",
+    )
+
+    assert session.state is InteractionState.EXPIRED
+    assert connection.transaction.call_count == 1
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert any("UPDATE interaction_sessions" in sql for sql in statements)
+    assert any("UPDATE capture_jobs" in sql for sql in statements)
+    assert any("INSERT INTO capture_transitions" in sql for sql in statements)
 
 
 def test_postgres_outbox_queries_and_delivery_updates() -> None:

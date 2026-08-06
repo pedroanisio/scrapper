@@ -3,7 +3,7 @@
 from asyncio import to_thread
 
 from fastapi import FastAPI
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl
 
 from src.api.schemas import HealthResponse
 from src.config import Settings, configure_logging
@@ -41,7 +41,8 @@ class CaptureServiceResponse(BaseModel):
     error_code: str | None = None
     message: str | None = None
     engine: str | None = None
-    attempts: list[EngineAttemptResponse] = []
+    attempts: list[EngineAttemptResponse] = Field(default_factory=list)
+    unresolved_resources: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_observation(cls, observation: CaptureObservation) -> "CaptureServiceResponse":

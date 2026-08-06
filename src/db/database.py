@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Protocol
 
 from src.domain.capture_job import (
@@ -7,6 +8,7 @@ from src.domain.capture_job import (
     OutboxEvent,
     StoredCapture,
 )
+from src.domain.interaction_session import InteractionSession, InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
 
 type ScrapRow = tuple[int, str, str, object, int, str]
@@ -46,6 +48,30 @@ class IDatabase(Protocol):  # pragma: no cover - structural typing contract
     ) -> CaptureRecord | None: ...
     def enqueue_extraction(self, content_id: int) -> int | None: ...
     def enqueue_capture(self, requested_url: str) -> tuple[CaptureRecord, int]: ...
+    def create_interaction_session(
+        self, session_id: str, capture_id: int, expires_at: datetime
+    ) -> InteractionSession: ...
+    def get_interaction_session(self, session_id: str) -> InteractionSession | None: ...
+    def get_open_interaction_session(self, capture_id: int) -> InteractionSession | None: ...
+    def transition_interaction_session(
+        self,
+        session_id: str,
+        state: InteractionState,
+        *,
+        error_code: str | None = None,
+        message: str | None = None,
+    ) -> InteractionSession: ...
+    def complete_interaction_session(
+        self, session_id: str, observation: CaptureObservation
+    ) -> StoredCapture | None: ...
+    def fail_interaction_session(
+        self,
+        session_id: str,
+        state: InteractionState,
+        *,
+        error_code: str,
+        message: str,
+    ) -> InteractionSession: ...
     def list_pending_outbox_events(self, limit: int) -> list[OutboxEvent]: ...
     def mark_outbox_published(self, event_id: int) -> None: ...
     def mark_outbox_failed(self, event_id: int, error_code: str) -> None: ...

@@ -21,6 +21,16 @@ def test_settings_defaults_are_safe_for_local_development() -> None:
     assert settings.outbox_batch_size == 100
     assert settings.capture_service_url is None
     assert settings.capture_service_request_timeout == 100
+    assert settings.interaction_service_url is None
+    assert settings.interaction_service_request_timeout == 30
+    assert settings.interaction_session_ttl_seconds == 600
+    assert settings.interaction_operator_token.get_secret_value() == "change-me"
+    assert str(settings.novnc_public_url) == "http://127.0.0.1:6080/vnc.html"
+    assert str(settings.novnc_token_file) == "/run/scrapper/novnc.tokens"
+    assert settings.crawl_delay_seconds == 5.0
+    assert settings.max_concurrent_per_domain == 1
+    assert str(settings.crawl_ledger_path) == "crawl-policy.db"
+    assert settings.crawl_slot_lease_seconds == 120.0
 
 
 def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -33,6 +43,17 @@ def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("OUTBOX_BATCH_SIZE", "25")
     monkeypatch.setenv("CAPTURE_SERVICE_URL", "http://capture:5010")
     monkeypatch.setenv("CAPTURE_SERVICE_REQUEST_TIMEOUT", "50")
+    monkeypatch.setenv("INTERACTION_SERVICE_URL", "http://interaction:5020")
+    monkeypatch.setenv("INTERACTION_SERVICE_TOKEN", "internal-secret")
+    monkeypatch.setenv("INTERACTION_SERVICE_REQUEST_TIMEOUT", "25")
+    monkeypatch.setenv("INTERACTION_SESSION_TTL_SECONDS", "900")
+    monkeypatch.setenv("INTERACTION_OPERATOR_TOKEN", "operator-secret")
+    monkeypatch.setenv("NOVNC_PUBLIC_URL", "https://ops.example/vnc.html")
+    monkeypatch.setenv("NOVNC_TOKEN_FILE", "/tmp/scrapper-novnc.tokens")
+    monkeypatch.setenv("CRAWL_DELAY_SECONDS", "7.5")
+    monkeypatch.setenv("MAX_CONCURRENT_PER_DOMAIN", "3")
+    monkeypatch.setenv("CRAWL_LEDGER_PATH", "/tmp/shared-crawl.db")
+    monkeypatch.setenv("CRAWL_SLOT_LEASE_SECONDS", "180")
 
     settings = Settings(_env_file=None)
 
@@ -46,6 +67,17 @@ def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     assert settings.outbox_batch_size == 25
     assert str(settings.capture_service_url) == "http://capture:5010/"
     assert settings.capture_service_request_timeout == 50
+    assert str(settings.interaction_service_url) == "http://interaction:5020/"
+    assert settings.interaction_service_token.get_secret_value() == "internal-secret"
+    assert settings.interaction_service_request_timeout == 25
+    assert settings.interaction_session_ttl_seconds == 900
+    assert settings.interaction_operator_token.get_secret_value() == "operator-secret"
+    assert str(settings.novnc_public_url) == "https://ops.example/vnc.html"
+    assert str(settings.novnc_token_file) == "/tmp/scrapper-novnc.tokens"
+    assert settings.crawl_delay_seconds == 7.5
+    assert settings.max_concurrent_per_domain == 3
+    assert str(settings.crawl_ledger_path) == "/tmp/shared-crawl.db"
+    assert settings.crawl_slot_lease_seconds == 180.0
 
 
 def test_settings_reject_non_positive_capture_deadline() -> None:
@@ -65,6 +97,12 @@ def test_settings_reject_invalid_outbox_controls(values: dict[str, int]) -> None
 def test_settings_reject_unknown_database_type() -> None:
     with pytest.raises(ValidationError):
         Settings(database_type="oracle", _env_file=None)
+
+
+@pytest.mark.parametrize("ttl", [59, 3601])
+def test_settings_reject_interaction_ttl_outside_bounded_window(ttl: int) -> None:
+    with pytest.raises(ValidationError):
+        Settings(interaction_session_ttl_seconds=ttl, _env_file=None)
 
 
 def test_app_version_comes_from_package_metadata() -> None:

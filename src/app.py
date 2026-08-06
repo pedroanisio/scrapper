@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 
 from src.api.extractor_routes import router as extractor_router
+from src.api.interaction_routes import get_interaction_settings
+from src.api.interaction_routes import router as interaction_router
 from src.api.routes import router
 from src.api.schedule_routes import router as schedule_router
 from src.api.schemas import HealthResponse
@@ -18,7 +20,13 @@ def create_app(settings: Settings = default_settings) -> FastAPI:
     )
     application.include_router(router, prefix="/api")
     application.include_router(extractor_router, prefix="/api")
+    application.include_router(interaction_router, prefix="/api")
     application.include_router(schedule_router, prefix="/api")
+
+    async def interaction_settings_dependency() -> Settings:
+        return settings
+
+    application.dependency_overrides[get_interaction_settings] = interaction_settings_dependency
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:

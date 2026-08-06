@@ -5,7 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app \
     HOME=/home/app
 
-RUN useradd --create-home --uid 10001 app
+RUN useradd --create-home --uid 10001 app \
+    && install -d -o app -g app /var/lib/scrapper
 
 WORKDIR /app
 
@@ -45,5 +46,20 @@ FROM capture AS capture-test
 USER root
 RUN pip install --no-cache-dir ".[dev]"
 USER app
+
+FROM capture AS interaction
+
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends novnc openbox websockify x11vnc xvfb \
+    && rm -rf /var/lib/apt/lists/*
+COPY docker/interaction-entrypoint.sh /usr/local/bin/interaction-entrypoint
+RUN chmod 0555 /usr/local/bin/interaction-entrypoint
+ENV DISPLAY=:99
+USER app
+
+EXPOSE 5020 6080
+
+ENTRYPOINT ["/usr/local/bin/interaction-entrypoint"]
 
 FROM runtime AS final

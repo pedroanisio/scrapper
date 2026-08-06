@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "CaptureMetadataResponse": {
-        "description": "Sanitized evidence describing one terminal capture attempt.",
+        "description": "Sanitized evidence describing one durable capture attempt.",
         "properties": {
           "capture_id": {
             "exclusiveMinimum": 0.0,
@@ -137,6 +137,7 @@
           "queued",
           "navigating",
           "captured",
+          "awaiting_human",
           "challenge",
           "extracting",
           "ready",
@@ -504,6 +505,202 @@
         ],
         "title": "HealthResponse",
         "type": "object"
+      },
+      "InteractionMetadataResponse": {
+        "description": "Persisted session metadata without any viewer credential.",
+        "properties": {
+          "capture_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Capture Id",
+            "type": "integer"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/InteractionState"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "capture_id",
+          "state",
+          "created_at",
+          "updated_at",
+          "expires_at"
+        ],
+        "title": "InteractionMetadataResponse",
+        "type": "object"
+      },
+      "InteractionResolveResponse": {
+        "description": "Resolved session and its capture-pipeline result.",
+        "properties": {
+          "capture": {
+            "$ref": "#/components/schemas/CaptureMetadataResponse"
+          },
+          "content_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Content Id",
+            "type": "integer"
+          },
+          "session": {
+            "$ref": "#/components/schemas/InteractionMetadataResponse"
+          }
+        },
+        "required": [
+          "session",
+          "capture",
+          "content_id"
+        ],
+        "title": "InteractionResolveResponse",
+        "type": "object"
+      },
+      "InteractionStartResponse": {
+        "description": "Fresh session metadata plus the return-once operator viewer URL.",
+        "properties": {
+          "capture_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Capture Id",
+            "type": "integer"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/InteractionState"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "viewer_url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Viewer Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "capture_id",
+          "state",
+          "created_at",
+          "updated_at",
+          "expires_at",
+          "viewer_url"
+        ],
+        "title": "InteractionStartResponse",
+        "type": "object"
+      },
+      "InteractionState": {
+        "description": "Persisted lifecycle of one operator-visible browser session.",
+        "enum": [
+          "requested",
+          "active",
+          "resolved",
+          "expired",
+          "cancelled",
+          "failed"
+        ],
+        "title": "InteractionState",
+        "type": "string"
       },
       "ScheduleCreateRequest": {
         "description": "Schedule one URL for recurring recapture.",
@@ -977,6 +1174,66 @@
         ]
       }
     },
+    "/api/captures/{capture_id}/interaction-sessions": {
+      "post": {
+        "description": "Provision a short-lived noVNC session for a challenge-blocked capture.",
+        "operationId": "create_interaction_session_api_captures__capture_id__interaction_sessions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Capture Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Interaction-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Interaction-Token"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteractionStartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Interaction Session",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
     "/api/extractions": {
       "get": {
         "description": "List stored extraction results for a capture.",
@@ -1261,6 +1518,181 @@
         "summary": "Test Extractor",
         "tags": [
           "extractors"
+        ]
+      }
+    },
+    "/api/interaction-sessions/{session_id}": {
+      "delete": {
+        "description": "Cancel an active session and terminate its capture workflow.",
+        "operationId": "delete_interaction_session_api_interaction_sessions__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Interaction-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Interaction-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteractionMetadataResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Interaction Session",
+        "tags": [
+          "interaction"
+        ]
+      },
+      "get": {
+        "description": "Return sanitized lifecycle metadata; viewer access is never replayed.",
+        "operationId": "get_interaction_session_api_interaction_sessions__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Interaction-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Interaction-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteractionMetadataResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Interaction Session",
+        "tags": [
+          "interaction"
+        ]
+      }
+    },
+    "/api/interaction-sessions/{session_id}/resolve": {
+      "post": {
+        "description": "Snapshot a cleared page and enter the normal extraction pipeline.",
+        "operationId": "resolve_interaction_session_api_interaction_sessions__session_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Interaction-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Interaction-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteractionResolveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Interaction Session",
+        "tags": [
+          "interaction"
         ]
       }
     },

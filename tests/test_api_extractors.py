@@ -8,6 +8,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from src.api import extractor_routes
 from src.api.routes import get_database
 from src.app import create_app
 from src.db.factory import DatabaseFactory
@@ -33,14 +34,24 @@ class ASGIClient:
 
 
 @pytest.fixture
-def harness(tmp_path: Path) -> Iterator[tuple[ASGIClient, SQLiteDB]]:
+def harness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[ASGIClient, SQLiteDB]]:
     database = SQLiteDB(tmp_path / "api.db")
     app = create_app()
+
+    async def inline(function: object, *args: object, **kwargs: object) -> object:
+        return function(*args, **kwargs)  # type: ignore[operator]
 
     async def override_database() -> SQLiteDB:
         return database
 
+    async def override_service() -> object:
+        return extractor_routes.get_extraction_service(database)
+
+    monkeypatch.setattr(extractor_routes, "run_in_threadpool", inline)
     app.dependency_overrides[get_database] = override_database
+    app.dependency_overrides[extractor_routes.get_extraction_service] = override_service
     yield ASGIClient(app), database
     database.close()
 
