@@ -66,11 +66,24 @@ class CrawlExpansion:
     children_enqueued: int
     truncated: bool
     robots_blocked: int = 0
+    links_discovered: int = 0
+    expanded: bool = False
 
     @classmethod
     def none(cls) -> CrawlExpansion:
         """A page that is not part of any expandable crawl."""
         return cls(crawl_id=None, children_enqueued=0, truncated=False)
+
+    @property
+    def is_dead_end(self) -> bool:
+        """The page was expanded and contained no hyperlinks whatsoever.
+
+        Distinct from enqueuing nothing: a page whose links were all out of
+        scope or robots-blocked made a real decision, whereas a page with zero
+        links is usually evidence the stored body is not the document we wanted
+        (a bot interstitial, an error page, or a client-rendered shell).
+        """
+        return self.expanded and self.links_discovered == 0
 
 
 def resolve_crawl_request(
@@ -176,7 +189,8 @@ def expand_crawl(
     enqueued = 0
     robots_blocked = 0
     truncated = False
-    for link in discover_links(html, base_url):
+    links = discover_links(html, base_url)
+    for link in links:
         if not crawl.scope.matches(link):
             continue
         if gate is not None and not gate.can_fetch(link):
@@ -196,4 +210,6 @@ def expand_crawl(
         children_enqueued=enqueued,
         truncated=truncated,
         robots_blocked=robots_blocked,
+        links_discovered=len(links),
+        expanded=True,
     )

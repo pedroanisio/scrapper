@@ -33,7 +33,16 @@ class ExtractionApplicationError(Exception):
 
 
 class ExtractorNotFound(ExtractionApplicationError):
-    """No extractor exists with the requested id."""
+    """No extractor exists with the requested id.
+
+    The message is self-describing ("extractor 7 not found") because boundaries
+    differ in how much context they add: the HTTP and admin layers wrap it in
+    their own prefix, while the MCP tool layer surfaces `str(exc)` verbatim. A
+    bare id would read there as "Error executing tool dry_run_extractor: 1".
+    """
+
+    def __init__(self, extractor_id: int | str) -> None:
+        super().__init__(f"extractor {extractor_id} not found")
 
 
 class UnsupportedBundleFormat(ExtractionApplicationError):
@@ -45,7 +54,13 @@ class ImportConflictError(ExtractionApplicationError):
 
 
 class CaptureNotFound(ExtractionApplicationError):
-    """No stored capture exists with the requested content id."""
+    """No stored capture exists with the requested content id.
+
+    Self-describing for the same reason as :class:`ExtractorNotFound`.
+    """
+
+    def __init__(self, content_id: int | str) -> None:
+        super().__init__(f"capture {content_id} not found")
 
 
 BUNDLE_FORMAT = "scrapper.extractors/v1"
@@ -97,7 +112,7 @@ class ExtractionService:
     def get_extractor(self, extractor_id: int) -> ExtractorDefinition:
         definition = self.extractors.get(extractor_id)
         if definition is None:
-            raise ExtractorNotFound(str(extractor_id))
+            raise ExtractorNotFound(extractor_id)
         return definition
 
     def list_extractors(self) -> list[ExtractorDefinition]:
@@ -131,12 +146,12 @@ class ExtractionService:
         elif enabled is False:
             definition.disable()
         if not self.extractors.update(definition):
-            raise ExtractorNotFound(str(extractor_id))
+            raise ExtractorNotFound(extractor_id)
         return definition
 
     def delete_extractor(self, extractor_id: int) -> None:
         if not self.extractors.delete(extractor_id):
-            raise ExtractorNotFound(str(extractor_id))
+            raise ExtractorNotFound(extractor_id)
 
     # -- Portability ----------------------------------------------------------
 
@@ -313,7 +328,7 @@ class ExtractionService:
         url = self.captures.get_url(content_id)
         html = self.captures.get_html(content_id)
         if url is None or html is None:
-            raise CaptureNotFound(str(content_id))
+            raise CaptureNotFound(content_id)
         return url, html
 
     def test_extractor(self, extractor_id: int, *, content_id: int) -> ExtractionOutcome:

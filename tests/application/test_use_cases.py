@@ -260,3 +260,43 @@ class TestRunForCapture:
         monkeypatch.setattr(ExtractorDefinition, "execute", explode)
         stored = service.run_extractors_for_capture(1)
         assert [r.extractor_id for r in stored] == [2]
+
+
+class TestNotFoundDiagnostics:
+    """A missing id must say WHAT was missing, not just echo the number.
+
+    Regression guard: these exceptions previously carried `str(id)` as their
+    entire message, so the MCP boundary — which has no context prefix of its
+    own — surfaced `Error executing tool dry_run_extractor: 1`, which names
+    neither the entity nor the operation. Asserting the type alone (as the
+    CRUD tests above do) cannot catch that, so the message is pinned here.
+    """
+
+    def test_missing_extractor_message_names_entity_and_id(
+        self, service: ExtractionService
+    ) -> None:
+        with pytest.raises(ExtractorNotFound) as caught:
+            service.get_extractor(7)
+        assert str(caught.value) == "extractor 7 not found"
+
+    def test_missing_capture_message_names_entity_and_id(self, service: ExtractionService) -> None:
+        with pytest.raises(CaptureNotFound) as caught:
+            service.test_extractor(
+                service.create_extractor(
+                    name="e", scope_kind="domain", scope_value="e.com", rule_source=RULE
+                ).id
+                or 0,
+                content_id=99,
+            )
+        assert str(caught.value) == "capture 99 not found"
+
+    def test_update_missing_extractor_message(self, service: ExtractionService) -> None:
+        with pytest.raises(ExtractorNotFound) as caught:
+            service.update_extractor(404, name="x")
+        assert str(caught.value) == "extractor 404 not found"
+
+    def test_message_is_not_a_bare_number(self, service: ExtractionService) -> None:
+        """The exact failure mode observed at the MCP boundary."""
+        with pytest.raises(ExtractorNotFound) as caught:
+            service.get_extractor(1)
+        assert str(caught.value).strip() != "1"
