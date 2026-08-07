@@ -225,9 +225,14 @@
     }
     input[type="text"]::placeholder, input[type="url"]::placeholder { color: var(--muted); }
     input[type="text"]:focus, input[type="url"]:focus { border-color: var(--accent); outline: none; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 1.1rem 0 1rem; }
     .toolbar .spacer { flex: 1; }
-    .count-chip { font-family: var(--mono); font-size: 0.74rem; color: var(--muted); }
+    .count-chip {
+      font-family: var(--mono); font-size: 0.72rem; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.08em;
+      border: 1px solid var(--line); border-radius: 999px; padding: 0.28rem 0.7rem;
+      background: var(--panel);
+    }
     .actions { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; margin: 1.1rem 0 1.4rem; }
     .actions .spacer { flex: 1; }
 
