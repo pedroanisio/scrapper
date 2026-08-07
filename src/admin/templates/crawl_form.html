@@ -48,6 +48,11 @@
     a bare hostname (domain), a full URL (exact), or a regex (pattern).
   </p>
 
+  <label style="display: flex; align-items: center; gap: 0.5rem; margin-top: 1rem; font-size: 0.82rem;">
+    <input type="checkbox" name="respect_robots" {{ 'checked' if values.respect_robots }}>
+    Respect robots.txt (honor Disallow rules and Crawl-delay for discovered links)
+  </label>
+
   <div class="toolbar" style="margin-top: 1.25rem;">
     <button class="primary" type="submit">Start crawl</button>
     <a href="{{ url_for('crawls_list') }}" style="margin-left: 0.75rem; font-size: 0.8rem;">Cancel</a>

@@ -78,7 +78,7 @@ entrypoint resolves.
 | `update_schedule` | `schedule_id`, `cron?`, `enabled?` | Updated schedule |
 | `delete_schedule` | `schedule_id` | Deletion confirmation |
 | `list_schedule_runs` | `schedule_id`, `limit?` | Recent append-only run history |
-| `start_crawl` | `seed_url`, `max_depth`, `scope_kind?`, `scope_value?`, `max_pages?` | Started crawl and its seed `capture_id` |
+| `start_crawl` | `seed_url`, `max_depth`, `scope_kind?`, `scope_value?`, `max_pages?`, `respect_robots?` | Started crawl and its seed `capture_id` |
 | `get_crawl` | `crawl_id` | Crawl config plus `urls_total` and `state_counts` |
 | `list_crawl_captures` | `crawl_id`, `page?`, `per_page?` | Admitted URLs and their capture state, by depth |
 | `cancel_crawl` | `crawl_id` | Cancelled crawl metadata |

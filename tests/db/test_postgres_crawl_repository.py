@@ -29,7 +29,7 @@ def make_mocks() -> tuple[MagicMock, MagicMock]:
 
 
 def crawl_row(state: str = "running") -> tuple[object, ...]:
-    return (1, "https://example.com/", 2, "domain", "example.com", 50, state, _TS, _TS)
+    return (1, "https://example.com/", 2, "domain", "example.com", 50, state, _TS, _TS, True)
 
 
 def test_create_schema_issues_table_and_index_ddl() -> None:

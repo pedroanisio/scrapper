@@ -279,6 +279,18 @@
             ],
             "title": "Max Pages"
           },
+          "respect_robots": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Honor robots.txt Disallow rules and Crawl-delay; defaults to server config",
+            "title": "Respect Robots"
+          },
           "scope_kind": {
             "anyOf": [
               {
@@ -393,6 +405,10 @@
             "title": "Max Pages",
             "type": "integer"
           },
+          "respect_robots": {
+            "title": "Respect Robots",
+            "type": "boolean"
+          },
           "scope_kind": {
             "enum": [
               "exact",
@@ -429,6 +445,7 @@
           "scope_kind",
           "scope_value",
           "max_pages",
+          "respect_robots",
           "state",
           "created_at",
           "updated_at"

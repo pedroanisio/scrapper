@@ -67,8 +67,24 @@ def get_crawl_ledger() -> SqliteCrawlLedger:
 
 @lru_cache(maxsize=1)
 def get_crawl_policy() -> CrawlPolicy:
-    """Build the configured cross-process per-domain crawl delay."""
-    return CrawlPolicy(ledger=get_crawl_ledger(), default_delay=settings.crawl_delay_seconds)
+    """Build the configured cross-process per-domain crawl delay.
+
+    A domain's robots.txt ``Crawl-delay`` — recorded in the shared ledger by
+    the extraction worker while expanding a crawl — slows that domain to the
+    stricter of the configured default and the site's request, so honoring
+    robots can only make the crawler more polite, never less.
+    """
+    ledger = get_crawl_ledger()
+
+    def robots_delay(domain: str) -> float | None:
+        recorded = ledger.get_crawl_delay(domain)
+        return None if recorded is None else max(settings.crawl_delay_seconds, recorded)
+
+    return CrawlPolicy(
+        ledger=ledger,
+        default_delay=settings.crawl_delay_seconds,
+        delay_for_domain=robots_delay,
+    )
 
 
 @lru_cache(maxsize=1)

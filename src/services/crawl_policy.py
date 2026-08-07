@@ -89,6 +89,10 @@ class SqliteCrawlLedger:
                 "CREATE INDEX IF NOT EXISTS ix_crawl_leases_expiry "
                 "ON crawl_leases(domain, expires_at)"
             )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS domain_directives ("
+                "domain TEXT PRIMARY KEY, crawl_delay REAL, updated_at REAL NOT NULL)"
+            )
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -131,6 +135,30 @@ class SqliteCrawlLedger:
                 (domain, reserved_at),
             )
         return reserved_at
+
+    def set_crawl_delay(self, domain: str, delay: float) -> None:
+        """Persist a domain's robots.txt Crawl-delay for the capture worker.
+
+        The extraction worker discovers the directive while expanding a page;
+        the capture worker reads it back through ``get_crawl_delay`` to pace
+        that domain. Sharing it through the ledger is what carries the value
+        across the two processes.
+        """
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO domain_directives (domain, crawl_delay, updated_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(domain) DO UPDATE SET "
+                "crawl_delay = excluded.crawl_delay, updated_at = excluded.updated_at",
+                (domain, delay, time.time()),
+            )
+
+    def get_crawl_delay(self, domain: str) -> float | None:
+        """Return a domain's recorded robots.txt Crawl-delay, if any."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT crawl_delay FROM domain_directives WHERE domain = ?", (domain,)
+            ).fetchone()
+        return None if row is None or row[0] is None else float(row[0])
 
     def try_acquire_slot(
         self,

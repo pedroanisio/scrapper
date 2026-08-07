@@ -194,6 +194,48 @@ def test_atomic_reservations_assign_distinct_turns_across_policy_instances(
     assert second_turn == pytest.approx(1005.0)
 
 
+# -- robots Crawl-delay directive channel ------------------------------------
+
+
+def test_crawl_delay_directive_absent_by_default(ledger: SqliteCrawlLedger) -> None:
+    assert ledger.get_crawl_delay("example.com") is None
+
+
+def test_crawl_delay_directive_roundtrips_and_upserts(ledger: SqliteCrawlLedger) -> None:
+    ledger.set_crawl_delay("example.com", 7.0)
+    assert ledger.get_crawl_delay("example.com") == pytest.approx(7.0)
+    ledger.set_crawl_delay("example.com", 3.0)
+    assert ledger.get_crawl_delay("example.com") == pytest.approx(3.0)
+
+
+def test_crawl_delay_directive_is_shared_across_ledger_instances(tmp_path: Path) -> None:
+    path = tmp_path / "shared.db"
+    SqliteCrawlLedger(path).set_crawl_delay("example.com", 4.0)
+    assert SqliteCrawlLedger(path).get_crawl_delay("example.com") == pytest.approx(4.0)
+
+
+def test_capture_worker_policy_honors_the_stricter_of_default_and_robots_delay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The capture worker slows a domain to its robots Crawl-delay, never below."""
+    from src.workers import capture_worker
+
+    monkeypatch.setattr(capture_worker.settings, "crawl_ledger_path", tmp_path / "ledger.db")
+    monkeypatch.setattr(capture_worker.settings, "crawl_delay_seconds", 5.0)
+    capture_worker.get_crawl_ledger.cache_clear()
+    capture_worker.get_crawl_policy.cache_clear()
+    try:
+        capture_worker.get_crawl_ledger().set_crawl_delay("slow.org", 30.0)
+        capture_worker.get_crawl_ledger().set_crawl_delay("fast.org", 1.0)
+        policy = capture_worker.get_crawl_policy()
+        assert policy.delay_for("slow.org") == pytest.approx(30.0)  # robots is stricter
+        assert policy.delay_for("fast.org") == pytest.approx(5.0)  # our floor is stricter
+        assert policy.delay_for("unknown.org") == pytest.approx(5.0)  # no directive
+    finally:
+        capture_worker.get_crawl_ledger.cache_clear()
+        capture_worker.get_crawl_policy.cache_clear()
+
+
 # -- #3 concurrency limit ----------------------------------------------------
 
 

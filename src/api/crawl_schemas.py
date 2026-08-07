@@ -30,6 +30,10 @@ class CrawlCreateRequest(BaseModel):
     scope_kind: ScopeKindLiteral | None = None
     scope_value: str | None = None
     max_pages: int | None = Field(default=None, gt=0)
+    respect_robots: bool | None = Field(
+        default=None,
+        description="Honor robots.txt Disallow rules and Crawl-delay; defaults to server config",
+    )
 
 
 class CrawlResponse(BaseModel):
@@ -41,6 +45,7 @@ class CrawlResponse(BaseModel):
     scope_kind: ScopeKindLiteral
     scope_value: str
     max_pages: int = Field(gt=0)
+    respect_robots: bool
     state: str
     created_at: str
     updated_at: str
@@ -54,6 +59,7 @@ class CrawlResponse(BaseModel):
             scope_kind=crawl.scope.kind.value,
             scope_value=crawl.scope.value,
             max_pages=crawl.max_pages,
+            respect_robots=crawl.respect_robots,
             state=crawl.state.value,
             created_at=str(crawl.created_at),
             updated_at=str(crawl.updated_at),

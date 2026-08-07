@@ -56,6 +56,66 @@ def _capture_page(db: SQLiteDB, crawl_id: int, url: str, html: str, depth: int) 
 # -- start_crawl -------------------------------------------------------------
 
 
+class _FakeRobots:
+    """A robots gate that blocks any URL whose path starts with a prefix."""
+
+    def __init__(self, blocked_prefix: str) -> None:
+        self.blocked_prefix = blocked_prefix
+
+    def can_fetch(self, url: str) -> bool:
+        from urllib.parse import urlsplit
+
+        return not urlsplit(url).path.startswith(self.blocked_prefix)
+
+
+def test_start_crawl_persists_respect_robots(db: SQLiteDB) -> None:
+    crawl, _ = start_crawl(
+        seed_url="https://example.com/",
+        max_depth=1,
+        scope=SCOPE,
+        max_pages=10,
+        database=db,
+        crawl_repo=_repo(db),
+        respect_robots=False,
+    )
+    loaded = _repo(db).get(crawl.id)
+    assert loaded is not None and loaded.respect_robots is False
+
+
+def test_robots_disallowed_links_are_skipped(db: SQLiteDB) -> None:
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
+    html = '<a href="/public/a">a</a><a href="/private/b">b</a>'
+    content_id = _capture_page(db, crawl.id, "https://example.com/", html, depth=0)
+
+    result = expand_crawl(
+        content_id, database=db, crawl_repo=_repo(db), robots=_FakeRobots("/private")
+    )
+
+    assert result.children_enqueued == 1
+    assert result.robots_blocked == 1
+    urls = {r.url for r in _repo(db).list_captures(crawl.id, 1, 50) if r.depth == 1}
+    assert urls == {"https://example.com/public/a"}
+
+
+def test_robots_ignored_when_crawl_opts_out(db: SQLiteDB) -> None:
+    crawl = _repo(db).add(
+        seed_url="https://example.com/",
+        max_depth=2,
+        scope=SCOPE,
+        max_pages=50,
+        respect_robots=False,
+    )
+    html = '<a href="/public/a">a</a><a href="/private/b">b</a>'
+    content_id = _capture_page(db, crawl.id, "https://example.com/", html, depth=0)
+
+    result = expand_crawl(
+        content_id, database=db, crawl_repo=_repo(db), robots=_FakeRobots("/private")
+    )
+
+    assert result.children_enqueued == 2
+    assert result.robots_blocked == 0
+
+
 def test_start_crawl_enqueues_seed_at_depth_zero(db: SQLiteDB) -> None:
     crawl, capture = start_crawl(
         seed_url="https://example.com/",

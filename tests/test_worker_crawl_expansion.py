@@ -26,23 +26,40 @@ def test_hook_swallows_and_logs_expansion_errors() -> None:
     with (
         patch("src.workers.scrape_worker.crawl_schema_exists", return_value=True),
         patch("src.workers.scrape_worker.build_crawl_repository", return_value=MagicMock()),
+        patch("src.workers.scrape_worker.get_robots_policy", return_value=MagicMock()),
         patch("src.workers.scrape_worker.expand_crawl", side_effect=RuntimeError("boom")),
     ):
         # Must not raise: text extraction and message ack are never affected.
         run_crawl_expansion(1, database)
 
 
-def test_hook_runs_expansion_when_schema_present() -> None:
+def test_hook_runs_expansion_with_a_robots_gate() -> None:
     from src.application.crawl import CrawlExpansion
 
     database = MagicMock()
+    robots = MagicMock()
     with (
         patch("src.workers.scrape_worker.crawl_schema_exists", return_value=True),
         patch("src.workers.scrape_worker.build_crawl_repository", return_value=MagicMock()),
+        patch("src.workers.scrape_worker.get_robots_policy", return_value=robots),
         patch(
             "src.workers.scrape_worker.expand_crawl",
-            return_value=CrawlExpansion(crawl_id=3, children_enqueued=2, truncated=True),
+            return_value=CrawlExpansion(
+                crawl_id=3, children_enqueued=2, truncated=True, robots_blocked=1
+            ),
         ) as expand,
     ):
         run_crawl_expansion(7, database)
     expand.assert_called_once()
+    assert expand.call_args.kwargs["robots"] is robots
+
+
+def test_get_robots_policy_builds_a_policy() -> None:
+    from src.services.robots import RobotsPolicy
+    from src.workers import scrape_worker
+
+    scrape_worker.get_robots_policy.cache_clear()
+    try:
+        assert isinstance(scrape_worker.get_robots_policy(), RobotsPolicy)
+    finally:
+        scrape_worker.get_robots_policy.cache_clear()

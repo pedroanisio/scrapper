@@ -80,6 +80,16 @@ class TestCreateCrawl:
         assert body["crawl"]["scope_value"] == "example.com"
         assert body["seed_capture_id"] > 0
 
+    def test_defaults_respect_robots_to_true(self, client: ASGIClient) -> None:
+        body = client.post("/api/crawls", json={"seed_url": SEED, "max_depth": 1}).json()
+        assert body["crawl"]["respect_robots"] is True
+
+    def test_accepts_respect_robots_false(self, client: ASGIClient) -> None:
+        body = client.post(
+            "/api/crawls", json={"seed_url": SEED, "max_depth": 1, "respect_robots": False}
+        ).json()
+        assert body["crawl"]["respect_robots"] is False
+
     def test_accepts_an_explicit_scope(self, client: ASGIClient) -> None:
         response = client.post(
             "/api/crawls",

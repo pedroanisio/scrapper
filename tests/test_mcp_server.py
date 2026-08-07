@@ -449,6 +449,18 @@ def test_crawl_tools_cover_read_and_cancel(server: Any) -> None:
     assert cancelled["state"] == "cancelled"
 
 
+def test_start_crawl_defaults_and_accepts_respect_robots(server: Any) -> None:
+    default = call(server, "start_crawl", {"seed_url": "https://example.com/", "max_depth": 1})
+    assert default["crawl"]["respect_robots"] is True
+
+    opted_out = call(
+        server,
+        "start_crawl",
+        {"seed_url": "https://example.com/", "max_depth": 1, "respect_robots": False},
+    )
+    assert opted_out["crawl"]["respect_robots"] is False
+
+
 def test_start_crawl_rejects_depth_over_limit(server: Any) -> None:
     with pytest.raises(Exception, match="max_depth"):
         call(server, "start_crawl", {"seed_url": "https://example.com/", "max_depth": 999})

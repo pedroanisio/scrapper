@@ -25,6 +25,45 @@ class TestNormalizeUrl:
         assert normalize_url("https://example.com/A/") == "https://example.com/A/"
         assert normalize_url("https://example.com/A") == "https://example.com/A"
 
+
+class TestCanonicalizeQuery:
+    def test_strips_utm_parameters(self) -> None:
+        url = "https://example.com/p?utm_source=news&utm_medium=email&utm_campaign=fall"
+        assert normalize_url(url) == "https://example.com/p"
+
+    def test_strips_any_utm_prefixed_key(self) -> None:
+        assert normalize_url("https://example.com/p?utm_anything=x") == "https://example.com/p"
+
+    def test_strips_known_click_ids(self) -> None:
+        for key in ("gclid", "fbclid", "msclkid", "mc_cid", "igshid", "yclid"):
+            assert normalize_url(f"https://example.com/p?{key}=abc123") == "https://example.com/p"
+
+    def test_tracking_param_match_is_case_insensitive(self) -> None:
+        assert (
+            normalize_url("https://example.com/p?UTM_Source=x&FBCLID=y") == "https://example.com/p"
+        )
+
+    def test_keeps_meaningful_params(self) -> None:
+        assert normalize_url("https://example.com/p?id=5") == "https://example.com/p?id=5"
+
+    def test_drops_only_tracking_and_keeps_the_rest(self) -> None:
+        url = "https://example.com/p?id=5&utm_source=news&page=2"
+        assert normalize_url(url) == "https://example.com/p?id=5&page=2"
+
+    def test_sorts_remaining_query_keys(self) -> None:
+        # Order-independent so ?b=2&a=1 and ?a=1&b=2 dedupe to one key.
+        assert normalize_url("https://example.com/p?b=2&a=1") == "https://example.com/p?a=1&b=2"
+        assert normalize_url("https://example.com/p?a=1&b=2") == "https://example.com/p?a=1&b=2"
+
+    def test_empty_query_after_stripping_drops_the_question_mark(self) -> None:
+        assert normalize_url("https://example.com/p?utm_source=x") == "https://example.com/p"
+
+    def test_preserves_repeated_meaningful_keys(self) -> None:
+        assert normalize_url("https://example.com/p?t=b&t=a") == "https://example.com/p?t=a&t=b"
+
+    def test_blank_valued_meaningful_param_is_kept(self) -> None:
+        assert normalize_url("https://example.com/p?flag=") == "https://example.com/p?flag="
+
     @pytest.mark.parametrize(
         "url",
         ["mailto:a@b.com", "javascript:void(0)", "tel:+15551234", "ftp://example.com/x", ""],
@@ -75,3 +114,9 @@ class TestDiscoverLinks:
 
     def test_empty_document_yields_no_links(self) -> None:
         assert discover_links("<html><body>hi</body></html>", "https://example.com/") == []
+
+    def test_tracking_param_variants_of_one_page_dedupe_to_one(self) -> None:
+        # The book's UTM example: two links to the same page must not become two
+        # frontier entries (Getting Structured Data from the Internet, ord 336).
+        html = '<a href="/p?utm_source=newsletter">a</a><a href="/p?utm_source=google">b</a>'
+        assert discover_links(html, "https://example.com/") == ["https://example.com/p"]

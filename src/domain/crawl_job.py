@@ -88,6 +88,7 @@ class CrawlJob:
     state: CrawlState
     created_at: datetime | str
     updated_at: datetime | str
+    respect_robots: bool = True
 
     def __post_init__(self) -> None:
         if self.max_depth < 0:

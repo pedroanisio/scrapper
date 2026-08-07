@@ -37,7 +37,8 @@ from src.domain.crawl_job import CrawlJob, CrawlState, validate_crawl_transition
 from src.domain.scoping import ScopeKind, UrlScope
 
 _CRAWL_COLUMNS = (
-    "id, seed_url, max_depth, scope_kind, scope_value, max_pages, state, created_at, updated_at"
+    "id, seed_url, max_depth, scope_kind, scope_value, max_pages, "
+    "state, created_at, updated_at, respect_robots"
 )
 
 
@@ -74,6 +75,7 @@ def _crawl_from_row(row: tuple[Any, ...]) -> CrawlJob:
         state=CrawlState(str(row[6])),
         created_at=str(row[7]),
         updated_at=str(row[8]),
+        respect_robots=bool(row[9]),
     )
 
 
@@ -132,10 +134,18 @@ class SqliteCrawlRepository:
                     max_pages INTEGER NOT NULL,
                     state TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    respect_robots INTEGER NOT NULL DEFAULT 1
                 )
                 """
             )
+            crawl_columns = {
+                row[1] for row in self.connection.execute("PRAGMA table_info(crawl_jobs)")
+            }
+            if "respect_robots" not in crawl_columns:
+                self.connection.execute(
+                    "ALTER TABLE crawl_jobs ADD COLUMN respect_robots INTEGER NOT NULL DEFAULT 1"
+                )
             self.connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS crawl_urls (
@@ -157,15 +167,23 @@ class SqliteCrawlRepository:
                 "CREATE INDEX IF NOT EXISTS idx_crawl_urls_capture ON crawl_urls(capture_id)"
             )
 
-    def add(self, *, seed_url: str, max_depth: int, scope: UrlScope, max_pages: int) -> CrawlJob:
+    def add(
+        self,
+        *,
+        seed_url: str,
+        max_depth: int,
+        scope: UrlScope,
+        max_pages: int,
+        respect_robots: bool = True,
+    ) -> CrawlJob:
         now = datetime.now(UTC).isoformat()
         with self.connection:
             cursor = self.connection.execute(
                 """
                 INSERT INTO crawl_jobs
                     (seed_url, max_depth, scope_kind, scope_value, max_pages,
-                     state, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     state, created_at, updated_at, respect_robots)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     seed_url,
@@ -176,6 +194,7 @@ class SqliteCrawlRepository:
                     CrawlState.RUNNING.value,
                     now,
                     now,
+                    int(respect_robots),
                 ),
             )
         assert cursor.lastrowid is not None
@@ -294,9 +313,14 @@ class PostgresCrawlRepository:
                     max_pages INTEGER NOT NULL,
                     state TEXT NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL
+                    updated_at TIMESTAMPTZ NOT NULL,
+                    respect_robots BOOLEAN NOT NULL DEFAULT TRUE
                 )
                 """
+            )
+            cursor.execute(
+                "ALTER TABLE crawl_jobs ADD COLUMN IF NOT EXISTS "
+                "respect_robots BOOLEAN NOT NULL DEFAULT TRUE"
             )
             cursor.execute(
                 """
@@ -319,15 +343,23 @@ class PostgresCrawlRepository:
                 "CREATE INDEX IF NOT EXISTS idx_crawl_urls_capture ON crawl_urls(capture_id)"
             )
 
-    def add(self, *, seed_url: str, max_depth: int, scope: UrlScope, max_pages: int) -> CrawlJob:
+    def add(
+        self,
+        *,
+        seed_url: str,
+        max_depth: int,
+        scope: UrlScope,
+        max_pages: int,
+        respect_robots: bool = True,
+    ) -> CrawlJob:
         now = datetime.now(UTC)
         with self.connection.cursor() as cursor:
             cursor.execute(
                 """
                 INSERT INTO crawl_jobs
                     (seed_url, max_depth, scope_kind, scope_value, max_pages,
-                     state, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                     state, created_at, updated_at, respect_robots)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (
@@ -339,6 +371,7 @@ class PostgresCrawlRepository:
                     CrawlState.RUNNING.value,
                     now,
                     now,
+                    respect_robots,
                 ),
             )
             row = cursor.fetchone()
