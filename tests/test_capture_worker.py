@@ -19,6 +19,7 @@ from src.domain.capture_job import (
     parse_capture_job,
 )
 from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.telemetry import current_capture_id, metrics
 from src.workers.capture_worker import process_capture_job, process_message, run_worker
 
 
@@ -99,7 +100,7 @@ def captured_observation(url: str = "https://example.com/") -> CaptureObservatio
 
 def make_gateway(observation: CaptureObservation | None = None) -> MagicMock:
     gateway = MagicMock()
-    gateway.capture.side_effect = lambda url: observation or captured_observation(url)
+    gateway.capture.side_effect = lambda url, **_kwargs: observation or captured_observation(url)
     return gateway
 
 
@@ -111,6 +112,22 @@ def test_worker_renders_a_queued_job_to_captured() -> None:
 
     assert database.transitions == [CaptureState.NAVIGATING, CaptureState.CAPTURED]
     assert database.stored == [("https://example.com/", "<p>Hello</p>")]
+
+
+def test_worker_scopes_rendering_to_capture_id_and_passes_it_to_gateway() -> None:
+    observed: list[int | None] = []
+    gateway = MagicMock()
+
+    def capture(url: str, **kwargs: object) -> CaptureObservation:
+        observed.append(current_capture_id())
+        assert kwargs["capture_id"] == 3
+        return captured_observation(url)
+
+    gateway.capture.side_effect = capture
+
+    process_capture_job(3, "https://example.com/", FakeDatabase(), gateway)
+
+    assert observed == [3]
 
 
 def test_worker_reuses_the_queued_record_instead_of_creating_a_second() -> None:
@@ -390,7 +407,7 @@ def test_worker_holds_a_domain_slot_for_the_whole_render() -> None:
     limiter = RecordingLimiter()
     order: list[str] = []
 
-    def capturing(url: str) -> CaptureObservation:
+    def capturing(url: str, **_kwargs: object) -> CaptureObservation:
         order.append("render")
         return captured_observation(url)
 
@@ -431,6 +448,28 @@ def test_worker_does_not_consume_a_crawl_turn_for_a_job_it_skips() -> None:
 
     assert policy.waited_for == []
     assert limiter.events == []
+
+
+def test_worker_records_nonzero_crawl_wait_and_capture_duration() -> None:
+    class WaitingPolicy(RecordingPolicy):
+        def wait_for_turn(self, url: str) -> float:
+            super().wait_for_turn(url)
+            return 2.5
+
+    metrics.reset()
+    try:
+        process_capture_job(
+            3,
+            "https://example.com/",
+            FakeDatabase(),
+            make_gateway(),
+            crawl_policy=WaitingPolicy(),
+        )
+
+        rendered = metrics.render_prometheus()
+        assert 'capture_render_seconds_count{outcome="captured"} 1' in rendered
+    finally:
+        metrics.reset()
 
 
 def test_worker_does_not_consume_a_crawl_turn_for_a_deleted_capture() -> None:

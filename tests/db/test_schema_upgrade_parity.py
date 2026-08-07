@@ -36,7 +36,7 @@ import pytest
 
 from src.db.sqlite_db import SQLiteDB
 
-POSTGRES_SOURCE = Path("src/db/postgres_db.py")
+POSTGRES_SOURCES = (Path("src/db/postgres_db.py"), Path("src/db/migrations.py"))
 
 #: Columns present in the first released shape of ``capture_jobs``, taken from
 #: the commit that introduced the table (``e6a54c8``) rather than assumed.
@@ -192,10 +192,13 @@ def test_postgres_late_columns_have_add_column_backfills() -> None:
     must also appear in an ``ADD COLUMN IF NOT EXISTS`` statement, or deployed
     Postgres databases will never receive it.
     """
-    source = POSTGRES_SOURCE.read_text(encoding="utf-8")
+    adapter_source = POSTGRES_SOURCES[0].read_text(encoding="utf-8")
+    migration_source = POSTGRES_SOURCES[1].read_text(encoding="utf-8")
 
     create_match = re.search(
-        r"CREATE TABLE IF NOT EXISTS capture_jobs\s*\((.*?)\n\s*\)", source, re.DOTALL
+        r"CREATE TABLE IF NOT EXISTS capture_jobs\s*\((.*?)\n\s*\)",
+        adapter_source,
+        re.DOTALL,
     )
     assert create_match, "could not locate the capture_jobs CREATE TABLE in the Postgres adapter"
 
@@ -210,7 +213,11 @@ def test_postgres_late_columns_have_add_column_backfills() -> None:
 
     backfilled = {
         name.lower()
-        for name in re.findall(r"ADD COLUMN IF NOT EXISTS\s+(\w+)", source, re.IGNORECASE)
+        for name in re.findall(
+            r"ADD COLUMN IF NOT EXISTS\s+(\w+)",
+            adapter_source + migration_source,
+            re.IGNORECASE,
+        )
     }
     late_columns = declared - _BASELINE_CAPTURE_JOB_COLUMNS
     unbackfilled = sorted(late_columns - backfilled)
@@ -221,26 +228,68 @@ def test_postgres_late_columns_have_add_column_backfills() -> None:
     )
 
 
-def test_no_migration_framework_is_a_known_accepted_gap() -> None:
-    """Document the residual risk these tests do *not* close.
+def test_migration_ladders_are_identical_across_dialects() -> None:
+    """The SQLite and Postgres migration ladders must agree, version for version.
 
-    The tests above prove convergence for ``capture_jobs`` — the one table with a
-    real upgrade history. They are not a migration framework: they cannot cover
-    destructive changes (type narrowing, column drops, constraint changes), and
-    they say nothing about downgrade. Finding #4's structural recommendation
-    (Alembic or a versioned-SQL runner with a ``schema_version`` table) remains
-    open, and is an architectural decision rather than a test-only fix.
+    Finding #4's structural fix has landed: ``src/db/migrations.py`` applies
+    versioned migrations recorded in a ``schema_version`` table, replacing the
+    ad-hoc startup backfills. This test covers the invariant the runner itself
+    does **not** enforce.
 
-    This test asserts the gap is still real, so it fails loudly — prompting an
-    update here — once a framework is adopted.
+    ``_validate_history`` checks a *database's* applied history against the
+    ladder for its own dialect. Nothing checks the two ladders against each
+    other. A migration added to SQLite only would pass every existing test
+    (SQLite is the test default) and leave deployed Postgres — the production
+    backend — permanently a version behind, which is exactly the manual-mirror
+    class of defect finding #1 describes, relocated into the migration layer.
     """
-    tracked = list(Path("src/db").glob("*.py"))
-    assert tracked, "src/db contains no modules; layout changed"
-    combined = "\n".join(path.read_text(encoding="utf-8") for path in tracked)
-    assert "schema_version" not in combined and "alembic" not in combined.lower(), (
-        "a migration framework appears to have been introduced — replace this "
-        "placeholder with real migration coverage and update finding #4."
+    from src.db.migrations import CORE_POSTGRES_MIGRATIONS, CORE_SQLITE_MIGRATIONS
+
+    sqlite_ladder = [(item.version, item.name) for item in CORE_SQLITE_MIGRATIONS]
+    postgres_ladder = [(item.version, item.name) for item in CORE_POSTGRES_MIGRATIONS]
+
+    assert sqlite_ladder, "the SQLite migration ladder is empty"
+    assert sqlite_ladder == postgres_ladder, (
+        "migration ladders diverge between dialects; a database on the shorter "
+        "ladder will never receive the missing migration.\n"
+        f"  sqlite-only:   {sorted(set(sqlite_ladder) - set(postgres_ladder))}\n"
+        f"  postgres-only: {sorted(set(postgres_ladder) - set(sqlite_ladder))}"
     )
+
+
+def test_migration_versions_are_contiguous_and_unique() -> None:
+    """Versions must form 1..N with no gaps or repeats, in both ladders.
+
+    ``_validate_history`` rejects a database whose *applied* history is
+    out-of-order, so a ladder with a gap or a duplicate version would make every
+    real database fail validation at startup — a deploy-time outage. Asserting
+    the ladder's shape here catches it at test time instead.
+    """
+    from src.db.migrations import CORE_POSTGRES_MIGRATIONS, CORE_SQLITE_MIGRATIONS
+
+    for label, ladder in (
+        ("sqlite", CORE_SQLITE_MIGRATIONS),
+        ("postgres", CORE_POSTGRES_MIGRATIONS),
+    ):
+        versions = [item.version for item in ladder]
+        assert versions == sorted(versions), f"{label} migrations are not in ascending order"
+        assert len(versions) == len(set(versions)), (
+            f"{label} migrations contain duplicate versions: {versions}"
+        )
+        assert versions == list(range(1, len(versions) + 1)), (
+            f"{label} migration versions are not contiguous from 1: {versions}"
+        )
+
+
+def test_postgres_migration_runner_serializes_parallel_service_startup() -> None:
+    """Compose starts several database users together; only one may migrate at a time."""
+    source = Path("src/db/migrations.py").read_text()
+
+    lock = source.index("SELECT pg_advisory_lock")
+    history = source.index("CREATE TABLE IF NOT EXISTS schema_version", lock)
+    unlock = source.index("SELECT pg_advisory_unlock", history)
+
+    assert lock < history < unlock
 
 
 @pytest.mark.parametrize("table", ["capture_jobs", "scraps", "capture_transitions"])

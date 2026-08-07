@@ -31,6 +31,13 @@ services:
       context: .
       target: capture
     restart: unless-stopped
+    # PID 1 must reap orphaned children. Chromium leaves ~2 unreaped
+    # chromium/chromedriver/crash_pad processes behind per launch, and uvicorn
+    # (as PID 1) does not reap them. They accumulate as zombies until
+    # pids_limit is exhausted, after which every capture fails to fork with
+    # BlockingIOError: [Errno 11]. Verified by A/B on this image: without init
+    # zombies grew 2, 4, 6 per launch; with init they stayed at 0.
+    init: true
     command: ["python", "-m", "uvicorn", "src.capture_app:app", "--host", "0.0.0.0", "--port", "5010"]
     environment: *capture-environment
     expose:
@@ -104,6 +111,9 @@ services:
       INTERACTION_SERVICE_TOKEN: ${INTERACTION_SERVICE_TOKEN:?INTERACTION_SERVICE_TOKEN must be set}
       INTERACTION_OPERATOR_TOKEN: ${INTERACTION_OPERATOR_TOKEN:?INTERACTION_OPERATOR_TOKEN must be set}
       INTERACTION_SESSION_TTL_SECONDS: ${INTERACTION_SESSION_TTL_SECONDS:-600}
+      METRICS_PATH: /var/lib/scrapper/metrics.db
+    volumes:
+      - crawl_policy_data:/var/lib/scrapper
     ports:
       - "127.0.0.1:5006:5006"
     depends_on:
@@ -128,6 +138,7 @@ services:
       CRAWL_DELAY_SECONDS: ${CRAWL_DELAY_SECONDS:-5.0}
       MAX_CONCURRENT_PER_DOMAIN: ${MAX_CONCURRENT_PER_DOMAIN:-1}
       CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db
+      METRICS_PATH: /var/lib/scrapper/metrics.db
       CRAWL_SLOT_LEASE_SECONDS: ${CRAWL_SLOT_LEASE_SECONDS:-120.0}
     volumes:
       - crawl_policy_data:/var/lib/scrapper
@@ -149,6 +160,7 @@ services:
       CRAWL_DELAY_SECONDS: ${CRAWL_DELAY_SECONDS:-5.0}
       MAX_CONCURRENT_PER_DOMAIN: ${MAX_CONCURRENT_PER_DOMAIN:-1}
       CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db
+      METRICS_PATH: /var/lib/scrapper/metrics.db
       CRAWL_SLOT_LEASE_SECONDS: ${CRAWL_SLOT_LEASE_SECONDS:-120.0}
     volumes:
       - crawl_policy_data:/var/lib/scrapper
@@ -163,6 +175,11 @@ services:
   scraper_worker:
     <<: *app-service
     command: ["python", "-m", "src.workers.scrape_worker"]
+    environment:
+      <<: *data-environment
+      CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db
+    volumes:
+      - crawl_policy_data:/var/lib/scrapper
     depends_on:
       db:
         condition: service_healthy

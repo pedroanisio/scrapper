@@ -35,7 +35,7 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - Paginated API search and text lookup by URL or capture ID.
 - Custom HXL extractors scoped to an exact URL, a domain, or a URL pattern that turn
   matching captures into typed JSON records with per-field coverage diagnostics —
-  see [Extractors](./docs/extractors.md).
+  see [Extractors](./docs/extractors.md) and [Extractor export/import](./docs/extractor-portability.md).
 - Admin dashboard, capture browser, deletion, re-queue, scrape submission, and
   extractor management (create/edit/toggle/delete plus dry-run preview with
   per-field coverage) at `/extractors`.
@@ -72,8 +72,9 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 For each REST or MCP submission, one transaction persists `queued` plus a
 `capture_queue` outbox event and returns immediately. The outbox dispatcher
 publishes that event, and `capture_worker` advances the same record to
-`navigating` before calling the private capture service. Scheduled captures run
-in the separate single-replica scheduler worker. The capture service has no
+`navigating` before calling the private capture service. Scheduled captures run in scheduler workers. PostgreSQL uses leased row claims
+with `FOR UPDATE SKIP LOCKED`, so multiple workers may sweep safely; SQLite
+intentionally supports exactly one scheduler worker. The capture service has no
 database or RabbitMQ credentials. Browser startup rotates through a sampled
 pool of Chrome-on-Linux user-agents, rejects headless markers, and falls back to
 a fixed compatible value if necessary. This normalizes the authorized lab
@@ -110,7 +111,7 @@ Submission returns `202 Accepted`; durable evidence is read from
 | `navigation_failed` | `failed` | No | Navigation was exhausted or the rendered document was empty. |
 | `deadline_exceeded` | `failed` | No | The process-group deadline expired and the browser tree was terminated. |
 | `capture_failed` | `failed` | No | An unexpected capture or child-process failure occurred. |
-| `not_modified` | `captured` when prior content is reused; `failed` otherwise | Reuses the prior capture's HTML | A scheduled refetch sent conditional headers and the server answered `304`. The prior content is re-attached and the run is reported unchanged. With no prior content to reuse, the capture fails with `not_modified_without_prior_content`. |
+| `not_modified` | `captured` when prior content is reused; `failed` otherwise | Reuses the prior capture's HTML | A scheduled refetch sent conditional headers and the server answered `304`. The prior content is re-attached and the run is reported unchanged. With no prior content to reuse, the capture fails with `not_modified_without_prior`. |
 
 ## Quick start with Docker
 
@@ -150,7 +151,7 @@ make worker
 make admin
 .venv/bin/python -m src.workers.outbox_worker
 .venv/bin/python -m src.workers.capture_worker
-.venv/bin/python -m src.workers.scheduler_worker  # run one replica
+.venv/bin/python -m src.workers.scheduler_worker  # one for SQLite; leased workers on PostgreSQL
 ```
 
 The MCP server runs on stdio and is started by an MCP client rather than kept
@@ -166,7 +167,8 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/health` | Liveness and application version |
+| `GET` | `/health` | Bounded dependency readiness and application version |
+| `GET` | `/metrics` | Prometheus-format aggregate boundary timings |
 | `POST` | `/api/scrape` | Queue a URL capture (`202 Accepted`) |
 | `GET` | `/api/captures/{capture_id}` | Read current persisted state and sanitized capture evidence |
 | `POST` | `/api/captures/{capture_id}/interaction-sessions` | Start a bounded visible-browser session and return its sensitive viewer URL once |
@@ -181,6 +183,9 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `PUT` | `/api/extractors/{extractor_id}` | Update an extractor in place (rule re-validated) |
 | `DELETE` | `/api/extractors/{extractor_id}` | Delete an extractor and its stored results |
 | `POST` | `/api/extractors/{extractor_id}/test` | Dry-run an extractor against a stored capture |
+| `GET` | `/api/extractors/export` | Export every extractor as one portable bundle |
+| `GET` | `/api/extractors/{extractor_id}/export` | Export one extractor as a portable bundle |
+| `POST` | `/api/extractors/import` | Import a bundle (conflict policy, dry-run, per-item report) |
 | `GET` | `/api/extractions` | List structured records stored for a capture (`content_id`) |
 | `POST` | `/api/schedules` | Create a recurring URL capture schedule |
 | `GET` | `/api/schedules` | List recurring capture schedules |
@@ -194,6 +199,7 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `GET` | `/api/crawls/{crawl_id}` | Read crawl config plus derived progress counts |
 | `GET` | `/api/crawls/{crawl_id}/captures` | Read a crawl's admitted URLs, ordered by depth |
 | `DELETE` | `/api/crawls/{crawl_id}` | Cancel a running crawl |
+`GET /health` performs bounded database, broker, and capture-service dependency readiness checks and returns `503` with sanitized dependency status when degraded. Runtime logs are structured JSON and propagate `capture_id` across API, outbox, worker, scheduler, and extraction boundaries. `GET /metrics` publishes aggregate `capture_render_seconds`, `crawl_delay_wait_seconds`, and `concurrency_slot_wait_seconds` measurements without capture content or secrets. In Compose, `METRICS_PATH` points every producer and the endpoint at a shared SQLite aggregate store on the crawl-policy volume, so worker observations remain visible across process boundaries.
 
 Accepted submission example (`202 Accepted`):
 
@@ -236,6 +242,9 @@ curl -fsS http://localhost:5006/api/captures/17
   "title": "Example Domain",
   "elapsed_seconds": 0.81,
   "content_sha256": "31cbda82ae6aaca6662eb6555637185cc8c40a4e6ec197f5f1ef73d9d7a20b24",
+  "http_status": 200,
+  "etag": "\"abc123\"",
+  "last_modified": "Wed, 06 Aug 2026 15:20:00 GMT",
   "unresolved_resources": []
 }
 ```
@@ -296,7 +305,7 @@ failed attempt and retries the retained event on a later poll.
 - The CLI reads already stored content and is unaffected by capture submission changes.
 - No language SDK is shipped by this repository; REST and MCP are the two supported client surfaces and are kept in step.
 
-See [CHANGELOG.md](./CHANGELOG.md) and the [2.2.0 migration guide](./docs/migrations/2.2.0-durable-capture.md) before upgrading an existing client.
+See [CHANGELOG.md](./CHANGELOG.md), the [2.2.0 migration guide](./docs/migrations/2.2.0-durable-capture.md), and the [unreleased HTTP revalidation and scheduler-lease migration guide](./docs/migrations/unreleased-http-revalidation-and-leases.md) before upgrading an existing client or database.
 
 ## Operational CLI
 
@@ -340,6 +349,7 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `CRAWL_DELAY_SECONDS` | `5.0` | Minimum seconds between outbound captures of one registrable domain |
 | `MAX_CONCURRENT_PER_DOMAIN` | `1` | Maximum simultaneous captures per registrable domain; zero disables the cap |
 | `CRAWL_LEDGER_PATH` | `crawl-policy.db` | Shared SQLite ledger for cross-process crawl turns and slot leases |
+| `METRICS_PATH` | `unset` | Optional shared SQLite path for cross-process Prometheus metric aggregates |
 | `CRAWL_SLOT_LEASE_SECONDS` | `120.0` | Crash-recovery lifetime for a shared per-domain capture slot |
 | `SCHEDULER_CLAIM_LEASE_SECONDS` | `7200.0` | Crash-recovery lifetime for a claimed scheduled refetch; keep above the maximum crawl wait plus capture deadline |
 | `CRAWL_MAX_DEPTH_LIMIT` | `5` | Hard ceiling on a crawl's requested link-following depth |

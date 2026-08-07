@@ -19,6 +19,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from src.api.crawl_schemas import CrawlCaptureResponse, CrawlResponse
+from src.api.extractor_schemas import ExtractorResponse
 from src.api.schedule_schemas import (
     ScheduleCreateRequest,
     ScheduleResponse,
@@ -83,6 +84,9 @@ def _capture_payload(capture: CaptureRecord) -> dict[str, Any]:
         "message": capture.message,
         "content_id": capture.scrap_id,
         "unresolved_resources": list(capture.unresolved_resources),
+        "http_status": capture.http_status,
+        "etag": capture.etag,
+        "last_modified": capture.last_modified,
     }
 
 
@@ -107,29 +111,22 @@ def _extraction_service(database: IDatabase) -> ExtractionService:
     )
 
 
-def build_server(
-    *,
-    database_provider: DatabaseProvider | None = None,
-    gateway_provider: GatewayProvider | None = None,
-    interaction_gateway_provider: GatewayProvider | None = None,
-) -> FastMCP:
-    """Assemble the FastMCP server over an injectable database provider."""
-    new_database = database_provider or (lambda: DatabaseFactory.from_settings(settings))
-    # Retained for callers that injected the former synchronous capture port.
-    # Queue-first submission deliberately never calls it.
-    _ = gateway_provider
+def _default_interaction_gateway() -> HttpInteractionGateway:
+    if settings.interaction_service_url is None:
+        raise RuntimeError("Visible-browser interaction is not configured")
+    return HttpInteractionGateway(
+        str(settings.interaction_service_url),
+        service_token=settings.interaction_service_token.get_secret_value(),
+        request_timeout=settings.interaction_service_request_timeout,
+    )
 
-    def default_interaction_gateway() -> HttpInteractionGateway:
-        if settings.interaction_service_url is None:
-            raise RuntimeError("Visible-browser interaction is not configured")
-        return HttpInteractionGateway(
-            str(settings.interaction_service_url),
-            service_token=settings.interaction_service_token.get_secret_value(),
-            request_timeout=settings.interaction_service_request_timeout,
-        )
 
-    new_interaction_gateway = interaction_gateway_provider or default_interaction_gateway
-    server = FastMCP("scrapper", instructions=_INSTRUCTIONS)
+def _register_capture_tools(
+    server: FastMCP,
+    new_database: DatabaseProvider,
+    new_interaction_gateway: GatewayProvider,
+) -> None:
+    """Register capture, interaction, search, and text-reading tools."""
 
     @server.tool()
     def scrape_url(url: str) -> dict[str, Any]:
@@ -291,6 +288,64 @@ def build_server(
             "provenance": _provenance(source_url=url),
         }
 
+
+def _register_extractor_tools(server: FastMCP, new_database: DatabaseProvider) -> None:
+    """Register extractor CRUD, portability, result, and dry-run tools."""
+
+    @server.tool()
+    def create_extractor(
+        name: str,
+        scope_kind: str,
+        scope_value: str,
+        rule_source: str,
+    ) -> dict[str, Any]:
+        """Create and compile-validate an HXL extractor before persisting it."""
+        database = new_database()
+        try:
+            definition = _extraction_service(database).create_extractor(
+                name=name,
+                scope_kind=scope_kind,
+                scope_value=scope_value,
+                rule_source=rule_source,
+            )
+            return ExtractorResponse.from_definition(definition).model_dump(mode="json")
+        finally:
+            database.close()
+
+    @server.tool()
+    def update_extractor(
+        extractor_id: int,
+        name: str | None = None,
+        scope_kind: str | None = None,
+        scope_value: str | None = None,
+        rule_source: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        """Update supplied extractor fields in place, revalidating rules and scope."""
+        database = new_database()
+        try:
+            definition = _extraction_service(database).update_extractor(
+                extractor_id,
+                name=name,
+                scope_kind=scope_kind,
+                scope_value=scope_value,
+                rule_source=rule_source,
+                enabled=enabled,
+            )
+            return ExtractorResponse.from_definition(definition).model_dump(mode="json")
+        finally:
+            database.close()
+
+    @server.tool()
+    def delete_extractor(extractor_id: int) -> dict[str, Any]:
+        """Delete an extractor and its cascading stored extraction results."""
+        database = new_database()
+        try:
+            _extraction_service(database).delete_extractor(extractor_id)
+            return {"deleted": True, "extractor_id": extractor_id}
+        finally:
+            database.close()
+
     @server.tool()
     def list_extractors() -> dict[str, Any]:
         """List the configured HXL extractors and the URL scope each one matches."""
@@ -311,6 +366,46 @@ def build_server(
                 for definition in definitions
             ]
         }
+
+    @server.tool()
+    def export_extractor(extractor_id: int) -> dict[str, Any]:
+        """Export one extractor as a portable bundle.
+
+        The result is a bundle of length 1 and can be handed straight to
+        import_extractors, on this instance or another one.
+        """
+        database = new_database()
+        try:
+            return _extraction_service(database).export_extractor(extractor_id)
+        finally:
+            database.close()
+
+    @server.tool()
+    def export_extractors() -> dict[str, Any]:
+        """Export every extractor, ordered by name, as one portable bundle."""
+        database = new_database()
+        try:
+            return _extraction_service(database).export_all_extractors()
+        finally:
+            database.close()
+
+    @server.tool()
+    def import_extractors(
+        bundle: dict[str, Any], on_conflict: str = "skip", dry_run: bool = False
+    ) -> dict[str, Any]:
+        """Import a bundle of extractors produced by export_extractor(s).
+
+        on_conflict is skip (default), replace, or fail, matched on name.
+        Validation is all-or-nothing: if any rule fails to compile, nothing is
+        persisted. Pass dry_run=true to preview the actions first.
+        """
+        database = new_database()
+        try:
+            return _extraction_service(database).import_extractors(
+                bundle, on_conflict=on_conflict, dry_run=dry_run
+            )
+        finally:
+            database.close()
 
     @server.tool()
     def get_extraction_results(content_id: int) -> dict[str, Any]:
@@ -357,6 +452,10 @@ def build_server(
             "rule_hash": outcome.rule_hash,
             "coverage_report": outcome.coverage_report,
         }
+
+
+def _register_schedule_tools(server: FastMCP, new_database: DatabaseProvider) -> None:
+    """Register recurring-refetch schedule tools."""
 
     @server.tool()
     def create_schedule(url: str, cron: str) -> dict[str, Any]:
@@ -456,6 +555,10 @@ def build_server(
             return {"runs": rows, "total": len(rows)}
         finally:
             database.close()
+
+
+def _register_crawl_tools(server: FastMCP, new_database: DatabaseProvider) -> None:
+    """Register depth-bounded crawl tools."""
 
     @server.tool()
     def start_crawl(
@@ -564,4 +667,23 @@ def build_server(
         finally:
             database.close()
 
+
+def build_server(
+    *,
+    database_provider: DatabaseProvider | None = None,
+    gateway_provider: GatewayProvider | None = None,
+    interaction_gateway_provider: GatewayProvider | None = None,
+) -> FastMCP:
+    """Assemble the FastMCP server while preserving tool registration order."""
+    new_database = database_provider or (lambda: DatabaseFactory.from_settings(settings))
+    # Retained for callers that injected the former synchronous capture port.
+    # Queue-first submission deliberately never calls it.
+    _ = gateway_provider
+    new_interaction_gateway = interaction_gateway_provider or _default_interaction_gateway
+    server = FastMCP("scrapper", instructions=_INSTRUCTIONS)
+
+    _register_capture_tools(server, new_database, new_interaction_gateway)
+    _register_extractor_tools(server, new_database)
+    _register_schedule_tools(server, new_database)
+    _register_crawl_tools(server, new_database)
     return server

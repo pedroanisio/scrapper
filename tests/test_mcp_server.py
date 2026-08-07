@@ -34,6 +34,9 @@ EXPECTED_TOOLS = {
     "search_captures",
     "get_text_content",
     "list_extractors",
+    "export_extractor",
+    "export_extractors",
+    "import_extractors",
     "get_extraction_results",
     "dry_run_extractor",
     "create_schedule",
@@ -227,6 +230,53 @@ def test_get_text_content_missing_raises(server: Any, db_path: Path) -> None:
         call(server, "get_text_content", {"content_id": 9999})
 
 
+def test_export_extractor_returns_a_single_entry_bundle(server: Any, db_path: Path) -> None:
+    extractor_id = seed_extractor(db_path)
+
+    result = call(server, "export_extractor", {"extractor_id": extractor_id})
+
+    assert result["format"] == "scrapper.extractors/v1"
+    assert [e["name"] for e in result["extractors"]] == ["estadao-article"]
+    assert "id" not in result["extractors"][0]
+
+
+def test_export_extractors_returns_every_definition(server: Any, db_path: Path) -> None:
+    seed_extractor(db_path)
+
+    result = call(server, "export_extractors", {})
+
+    assert result["format"] == "scrapper.extractors/v1"
+    assert [e["name"] for e in result["extractors"]] == ["estadao-article"]
+
+
+def test_import_extractors_round_trips_through_mcp(server: Any, db_path: Path) -> None:
+    seed_extractor(db_path)
+    bundle = call(server, "export_extractors", {})
+
+    report = call(server, "import_extractors", {"bundle": bundle})
+
+    assert (report["created"], report["skipped"]) == (0, 1)
+
+
+def test_import_extractors_dry_run_persists_nothing(server: Any, db_path: Path) -> None:
+    bundle = {
+        "format": "scrapper.extractors/v1",
+        "extractors": [
+            {
+                "name": "fresh",
+                "scope_kind": "domain",
+                "scope_value": "fresh.com",
+                "rule_source": RULE,
+            }
+        ],
+    }
+
+    report = call(server, "import_extractors", {"bundle": bundle, "dry_run": True})
+
+    assert report["dry_run"] is True and report["created"] == 1
+    assert call(server, "list_extractors", {})["extractors"] == []
+
+
 def test_list_extractors_reports_definitions(server: Any, db_path: Path) -> None:
     extractor_id = seed_extractor(db_path)
 
@@ -300,6 +350,9 @@ def test_get_capture_reports_persisted_unresolved_subresources(db_path: Path) ->
         content_sha256=hashlib.sha256(HTML.encode()).hexdigest(),
         content=HTML,
         unresolved_resources=dead,
+        http_status=200,
+        etag='W/"edition-7"',
+        last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
     )
     database = SQLiteDB(db_path)
     captured = capture_and_store(URL, database=database, gateway=gateway)
@@ -309,6 +362,9 @@ def test_get_capture_reports_persisted_unresolved_subresources(db_path: Path) ->
     result = call(server, "get_capture", {"capture_id": captured.capture.id})
 
     assert result["unresolved_resources"] == list(dead)
+    assert result["http_status"] == 200
+    assert result["etag"] == 'W/"edition-7"'
+    assert result["last_modified"] == "Wed, 21 Oct 2015 07:28:00 GMT"
     assert result["provenance"]["trust"] == TRUST_LABEL
 
 

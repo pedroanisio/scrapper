@@ -224,7 +224,7 @@ def test_generated_config_examples_cover_p1_runtime_controls() -> None:
     assert "CRAWL_SLOT_LEASE_SECONDS=120.0" in env_example
 
 
-def test_capture_and_scheduler_share_persistent_crawl_policy_state() -> None:
+def test_every_crawl_policy_consumer_shares_persistent_state() -> None:
     compose = (ROOT / "docker-compose.yml").read_text()
     capture_worker = compose.split("  capture_worker:\n", 1)[1].split("\n  scheduler_worker:\n", 1)[
         0
@@ -232,15 +232,32 @@ def test_capture_and_scheduler_share_persistent_crawl_policy_state() -> None:
     scheduler_worker = compose.split("  scheduler_worker:\n", 1)[1].split(
         "\n  scraper_worker:\n", 1
     )[0]
+    scraper_worker = compose.split("  scraper_worker:\n", 1)[1].split("\n  outbox_worker:\n", 1)[0]
 
+    for service in (capture_worker, scheduler_worker, scraper_worker):
+        assert "CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db" in service
+        assert "crawl_policy_data:/var/lib/scrapper" in service
     for service in (capture_worker, scheduler_worker):
         assert "CRAWL_DELAY_SECONDS" in service
         assert "MAX_CONCURRENT_PER_DOMAIN" in service
-        assert "CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db" in service
         assert "CRAWL_SLOT_LEASE_SECONDS" in service
-        assert "crawl_policy_data:/var/lib/scrapper" in service
     assert "crawl_policy_data:" in compose.split("volumes:\n", 1)[1]
     assert "install -d -o app -g app /var/lib/scrapper" in (ROOT / "Dockerfile").read_text()
+
+
+def test_metrics_endpoint_and_workers_share_persistent_aggregates() -> None:
+    compose = (ROOT / "docker-compose.yml").read_text()
+    web = compose.split("  web:\n", 1)[1].split("\n  capture_worker:\n", 1)[0]
+    capture_worker = compose.split("  capture_worker:\n", 1)[1].split("\n  scheduler_worker:\n", 1)[
+        0
+    ]
+    scheduler_worker = compose.split("  scheduler_worker:\n", 1)[1].split(
+        "\n  scraper_worker:\n", 1
+    )[0]
+
+    for service in (web, capture_worker, scheduler_worker):
+        assert "METRICS_PATH: /var/lib/scrapper/metrics.db" in service
+        assert "crawl_policy_data:/var/lib/scrapper" in service
 
 
 def test_saved_openapi_exposes_capture_status_and_2_2_0_contract() -> None:
@@ -256,6 +273,7 @@ def test_saved_openapi_exposes_capture_status_and_2_2_0_contract() -> None:
         "elapsed_seconds",
         "unresolved_resources",
     } <= set(schema["required"])
+    assert {"http_status", "etag", "last_modified"} <= set(schema["properties"])
     assert "/api/schedules" in document["paths"]
     for path in (
         "/api/captures/{capture_id}/interaction-sessions",
@@ -355,7 +373,7 @@ def test_mcp_reference_exposes_all_human_interaction_tools() -> None:
         assert tool in mcp
     for tool in ("start_crawl", "get_crawl", "list_crawl_captures", "cancel_crawl"):
         assert tool in mcp
-    assert "twenty-one tools" in mcp
+    assert "twenty-seven tools" in mcp
     assert "viewer_url_sensitive" in mcp
 
 

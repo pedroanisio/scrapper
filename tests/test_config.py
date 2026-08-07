@@ -5,6 +5,7 @@ from pydantic import SecretStr, ValidationError
 
 from src import config
 from src.config import Settings, configure_logging, settings
+from src.services.telemetry import CaptureContextFilter, JsonLogFormatter
 
 
 def test_settings_defaults_are_safe_for_local_development() -> None:
@@ -30,7 +31,9 @@ def test_settings_defaults_are_safe_for_local_development() -> None:
     assert settings.crawl_delay_seconds == 5.0
     assert settings.max_concurrent_per_domain == 1
     assert str(settings.crawl_ledger_path) == "crawl-policy.db"
+    assert settings.metrics_path is None
     assert settings.crawl_slot_lease_seconds == 120.0
+    assert settings.scheduler_claim_lease_seconds == 7200.0
 
 
 def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -53,7 +56,9 @@ def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("CRAWL_DELAY_SECONDS", "7.5")
     monkeypatch.setenv("MAX_CONCURRENT_PER_DOMAIN", "3")
     monkeypatch.setenv("CRAWL_LEDGER_PATH", "/tmp/shared-crawl.db")
+    monkeypatch.setenv("METRICS_PATH", "/tmp/shared-metrics.db")
     monkeypatch.setenv("CRAWL_SLOT_LEASE_SECONDS", "180")
+    monkeypatch.setenv("SCHEDULER_CLAIM_LEASE_SECONDS", "900")
 
     settings = Settings(_env_file=None)
 
@@ -77,7 +82,9 @@ def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     assert settings.crawl_delay_seconds == 7.5
     assert settings.max_concurrent_per_domain == 3
     assert str(settings.crawl_ledger_path) == "/tmp/shared-crawl.db"
+    assert str(settings.metrics_path) == "/tmp/shared-metrics.db"
     assert settings.crawl_slot_lease_seconds == 180.0
+    assert settings.scheduler_claim_lease_seconds == 900.0
 
 
 def test_settings_reject_non_positive_capture_deadline() -> None:
@@ -128,6 +135,11 @@ def test_configure_logging_honors_settings_and_override(
 
     configure_logging()
     assert captured["level"] == settings.log_level
+    handlers = captured["handlers"]
+    assert isinstance(handlers, list)
+    assert len(handlers) == 1
+    assert isinstance(handlers[0].formatter, JsonLogFormatter)
+    assert any(isinstance(log_filter, CaptureContextFilter) for log_filter in handlers[0].filters)
 
     configure_logging("DEBUG")
     assert captured["level"] == "DEBUG"

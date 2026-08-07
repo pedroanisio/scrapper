@@ -1,4 +1,5 @@
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -217,6 +218,60 @@ def test_private_subresource_still_blocks_the_capture() -> None:
 
     assert browser.blocked_url == unsafe
     assert browser.unresolved_urls == ()
+
+
+def test_browser_applies_validators_only_to_main_document_and_captures_metadata() -> None:
+    driver = MagicMock()
+    connection = MagicMock()
+    driver.start_devtools.return_value = (v150, connection)
+    browser = Browser(
+        driver_factory=MagicMock(return_value=driver),
+        request_validator=MagicMock(),
+        conditional_url="https://example.com/",
+        conditional_headers=(("If-None-Match", '"edition-7"'),),
+    )
+    browser.setup()
+    callback = connection.add_callback.call_args.args[1]
+
+    callback(
+        SimpleNamespace(
+            request=SimpleNamespace(url="https://example.com/", headers={"Accept": "text/html"}),
+            request_id=fetch.RequestId("main-request"),
+            response_status_code=None,
+        )
+    )
+    main_command = connection.execute.call_args.args[0]
+    main_payload = next(main_command)
+    assert {header["name"]: header["value"] for header in main_payload["params"]["headers"]} == {
+        "Accept": "text/html",
+        "If-None-Match": '"edition-7"',
+    }
+
+    callback(
+        SimpleNamespace(
+            request=SimpleNamespace(url="https://cdn.example.com/app.js", headers={}),
+            request_id=fetch.RequestId("asset-request"),
+            response_status_code=None,
+        )
+    )
+    asset_payload = next(connection.execute.call_args.args[0])
+    assert "headers" not in asset_payload["params"]
+
+    callback(
+        SimpleNamespace(
+            request=SimpleNamespace(url="https://example.com/", headers={}),
+            request_id=fetch.RequestId("main-response"),
+            response_status_code=200,
+            response_headers=(
+                SimpleNamespace(name="ETag", value='W/"edition-7"'),
+                SimpleNamespace(name="Last-Modified", value="Wed, 21 Oct 2015 07:28:00 GMT"),
+            ),
+        )
+    )
+
+    assert browser.http_status == 200
+    assert browser.etag == 'W/"edition-7"'
+    assert browser.last_modified == "Wed, 21 Oct 2015 07:28:00 GMT"
 
 
 def test_blocked_destination_records_its_reason_for_operators() -> None:

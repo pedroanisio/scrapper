@@ -9,6 +9,7 @@ import pytest
 from src.domain.capture_job import CaptureRecord, CaptureState
 from src.domain.schedule import RefetchSchedule, ScheduleRun, ScheduleRunOutcome
 from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.capture_client import HttpValidators
 from src.services.scheduler import RefetchScheduler, refetch_and_store
 
 
@@ -19,7 +20,12 @@ def at(spec: str) -> datetime:
 class FakeDatabase:
     """In-memory stand-in recording the durable calls the scheduler makes."""
 
-    def __init__(self, *, existing_bodies: dict[str, int] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        existing_bodies: dict[str, int] | None = None,
+        latest_capture: CaptureRecord | None = None,
+    ) -> None:
         self.captures: dict[int, CaptureRecord] = {}
         self.next_capture_id = 1
         self.next_content_id = 100
@@ -28,6 +34,7 @@ class FakeDatabase:
         self.enqueued: list[int] = []
         self.linked: list[tuple[int, int]] = []
         self.closed = False
+        self.latest_capture = latest_capture
 
     def _record(self, capture_id: int, url: str, state: CaptureState, **kwargs: object) -> None:
         self.captures[capture_id] = CaptureRecord(
@@ -45,6 +52,9 @@ class FakeDatabase:
             created_at=at("2026-08-06T00:00:00"),
             updated_at=at("2026-08-06T00:00:00"),
             unresolved_resources=kwargs.get("unresolved_resources", ()),  # type: ignore[arg-type]
+            http_status=kwargs.get("http_status"),  # type: ignore[arg-type]
+            etag=kwargs.get("etag"),  # type: ignore[arg-type]
+            last_modified=kwargs.get("last_modified"),  # type: ignore[arg-type]
         )
 
     def create_capture(self, requested_url: str) -> CaptureRecord:
@@ -55,6 +65,11 @@ class FakeDatabase:
 
     def get_capture(self, capture_id: int) -> CaptureRecord | None:
         return self.captures.get(capture_id)
+
+    def get_latest_capture_for_url(self, requested_url: str) -> CaptureRecord | None:
+        if self.latest_capture is None or self.latest_capture.requested_url != requested_url:
+            return None
+        return self.latest_capture
 
     def transition_capture(
         self, capture_id: int, state: CaptureState, **kwargs: object
@@ -87,6 +102,9 @@ class FakeDatabase:
             content_sha256=observation.content_sha256,
             scrap_id=content_id,
             unresolved_resources=observation.unresolved_resources,
+            http_status=observation.http_status,
+            etag=observation.etag,
+            last_modified=observation.last_modified,
         )
         return self.captures[capture_id]
 
@@ -101,9 +119,19 @@ class FakeGateway:
     def __init__(self, *observations: CaptureObservation) -> None:
         self.queue = list(observations)
         self.urls: list[str] = []
+        self.validators: list[HttpValidators | None] = []
+        self.capture_ids: list[int | None] = []
 
-    def capture(self, url: str) -> CaptureObservation:
+    def capture(
+        self,
+        url: str,
+        *,
+        validators: HttpValidators | None = None,
+        capture_id: int | None = None,
+    ) -> CaptureObservation:
         self.urls.append(url)
+        self.validators.append(validators)
+        self.capture_ids.append(capture_id)
         return self.queue.pop(0)
 
 
@@ -114,10 +142,16 @@ class FakeScheduleRepository:
         self.schedules = {s.id: s for s in schedules}
         self.runs: list[ScheduleRun] = []
         self.saved: list[RefetchSchedule] = []
+        self.claimed: list[RefetchSchedule] = []
 
     def list_due(self, now: datetime, limit: int) -> list[RefetchSchedule]:
         due = [s for s in self.schedules.values() if s.is_due(now)]
         return sorted(due, key=lambda s: s.id or 0)[:limit]
+
+    def claim_due(self, now: datetime, limit: int) -> list[RefetchSchedule]:
+        claimed = self.list_due(now, limit)
+        self.claimed.extend(claimed)
+        return claimed
 
     def record_run(self, run: ScheduleRun) -> ScheduleRun:
         self.runs.append(run)
@@ -128,6 +162,9 @@ class FakeScheduleRepository:
         self.schedules[schedule.id] = schedule
         self.saved.append(schedule)
         return schedule
+
+    def complete_claim(self, schedule: RefetchSchedule) -> RefetchSchedule:
+        return self.save(schedule)
 
 
 def captured(
@@ -173,6 +210,7 @@ class TestRefetchAndStore:
         assert result.content_id == 100
         assert database.enqueued == [100]
         assert database.linked == [(1, 100)]
+        assert gateway.capture_ids == [1]
         assert result.capture.unresolved_resources == ("https://dead.example/tracker.js",)
 
     def test_unchanged_content_reuses_the_existing_body(self) -> None:
@@ -196,6 +234,66 @@ class TestRefetchAndStore:
         refetch_and_store(URL, database=database, gateway=gateway)
 
         assert database.enqueued == []
+
+    def test_not_modified_reuses_prior_content_and_sends_both_validators(self) -> None:
+        prior = CaptureRecord(
+            id=41,
+            requested_url=URL,
+            final_url=URL,
+            state=CaptureState.CAPTURED,
+            outcome=CaptureOutcome.CAPTURED,
+            title="Estadao",
+            elapsed_seconds=1.0,
+            content_sha256="sha-a",
+            error_code=None,
+            message=None,
+            scrap_id=7,
+            created_at=at("2026-08-05T10:00:00"),
+            updated_at=at("2026-08-05T10:00:00"),
+            http_status=200,
+            etag='W/"edition-7"',
+            last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
+        )
+        database = FakeDatabase(latest_capture=prior)
+        gateway = FakeGateway(
+            CaptureObservation(
+                outcome=CaptureOutcome.NOT_MODIFIED,
+                requested_url=URL,
+                final_url=URL,
+                http_status=304,
+                etag='W/"edition-7"',
+            )
+        )
+
+        result = refetch_and_store(URL, database=database, gateway=gateway)
+
+        assert gateway.validators == [
+            HttpValidators(
+                etag='W/"edition-7"',
+                last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
+            )
+        ]
+        assert result.unchanged is True
+        assert result.content_id == 7
+        assert result.capture.http_status == 304
+        assert database.linked == [(1, 7)]
+        assert database.enqueued == []
+
+    def test_not_modified_without_prior_content_fails_closed(self) -> None:
+        database = FakeDatabase()
+        gateway = FakeGateway(
+            CaptureObservation(
+                outcome=CaptureOutcome.NOT_MODIFIED,
+                requested_url=URL,
+                http_status=304,
+            )
+        )
+
+        result = refetch_and_store(URL, database=database, gateway=gateway)
+
+        assert result.capture.state is CaptureState.FAILED
+        assert result.capture.error_code == "not_modified_without_prior"
+        assert result.content_id is None
 
     def test_two_refetches_produce_two_independent_captures(self) -> None:
         database = FakeDatabase()
@@ -337,6 +435,7 @@ class TestRefetchScheduler:
         assert len(repository.runs) == 1
         assert repository.runs[0].outcome is ScheduleRunOutcome.CAPTURED
         assert repository.runs[0].schedule_id == 1
+        assert [schedule.id for schedule in repository.claimed] == [1]
 
     def test_skips_schedules_that_are_not_due(self) -> None:
         repository = FakeScheduleRepository(self.make())
@@ -391,7 +490,13 @@ class TestRefetchScheduler:
     def test_capture_crash_is_contained_and_schedule_advances(self) -> None:
         # An unexpected exception must not abort the whole sweep.
         class ExplodingGateway:
-            def capture(self, url: str) -> CaptureObservation:
+            def capture(
+                self,
+                url: str,
+                *,
+                validators: HttpValidators | None = None,
+                capture_id: int | None = None,
+            ) -> CaptureObservation:
                 raise RuntimeError("boom")
 
         repository = FakeScheduleRepository(self.make())
@@ -413,7 +518,13 @@ class TestRefetchScheduler:
             def __init__(self) -> None:
                 self.calls = 0
 
-            def capture(self, url: str) -> CaptureObservation:
+            def capture(
+                self,
+                url: str,
+                *,
+                validators: HttpValidators | None = None,
+                capture_id: int | None = None,
+            ) -> CaptureObservation:
                 self.calls += 1
                 if self.calls == 1:
                     raise RuntimeError("boom")
@@ -473,9 +584,15 @@ class TestRefetchScheduler:
                     events.append(f"release:{url}")
 
         class Gateway(FakeGateway):
-            def capture(self, url: str) -> CaptureObservation:
+            def capture(
+                self,
+                url: str,
+                *,
+                validators: HttpValidators | None = None,
+                capture_id: int | None = None,
+            ) -> CaptureObservation:
                 events.append(f"render:{url}")
-                return super().capture(url)
+                return super().capture(url, validators=validators, capture_id=capture_id)
 
         scheduler = RefetchScheduler(
             repository,

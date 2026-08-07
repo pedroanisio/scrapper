@@ -140,6 +140,9 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
         content_sha256="a" * 64,
         content="<main>Article</main>",
         unresolved_resources=("https://dead.example/tracker.js",),
+        http_status=200,
+        etag='W/"edition-7"',
+        last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
     )
 
     stored = sqlite_db.complete_capture(capture.id, observation)
@@ -151,6 +154,9 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
     assert current.state is CaptureState.CAPTURED
     assert current.scrap_id == stored.content_id
     assert current.unresolved_resources == ("https://dead.example/tracker.js",)
+    assert current.http_status == 200
+    assert current.etag == 'W/"edition-7"'
+    assert current.last_modified == "Wed, 21 Oct 2015 07:28:00 GMT"
     events = sqlite_db.list_pending_outbox_events(limit=10)
     assert [event.id for event in events] == [stored.outbox_event_id]
     assert json.loads(events[0].payload) == {
@@ -159,6 +165,18 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
         "capture_id": capture.id,
         "content_id": stored.content_id,
     }
+
+
+def test_sqlite_records_the_complete_core_migration_history(sqlite_db: SQLiteDB) -> None:
+    history = sqlite_db.connection.execute(
+        "SELECT version, name FROM schema_version WHERE component = 'core' ORDER BY version"
+    ).fetchall()
+
+    assert history == [
+        (1, "bootstrap"),
+        (2, "capture unresolved resources"),
+        (3, "capture HTTP validators"),
+    ]
 
 
 def test_sqlite_enqueue_capture_commits_the_job_and_its_dispatch_event(

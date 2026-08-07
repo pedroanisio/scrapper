@@ -22,16 +22,27 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
+from uuid import uuid4
 
 from src.domain.capture_job import CaptureRecord, CaptureState, validate_transition
 from src.domain.schedule import CronExpression, RefetchSchedule, ScheduleRun, ScheduleRunOutcome
 from src.services.capture import CaptureObservation
 
+from .migrations import (
+    PostgresMigration,
+    SqliteMigration,
+    apply_postgres_migrations,
+    apply_sqlite_migrations,
+)
+
 CaptureLoader = Callable[[int], CaptureRecord | None]
 
 _SCHEDULE_COLUMNS = "id, url, cron_expression, enabled, next_run_at, last_run_at"
+_QUALIFIED_SCHEDULE_COLUMNS = ", ".join(
+    f"schedule.{column}" for column in _SCHEDULE_COLUMNS.split(", ")
+)
 _RUN_COLUMNS = (
     "id, schedule_id, capture_id, content_id, outcome, unchanged, started_at, error_code, message"
 )
@@ -39,6 +50,25 @@ _RUN_COLUMNS = (
 
 class DuplicateSchedule(ValueError):
     """Raised when the same URL and cadence is scheduled twice."""
+
+
+class LostScheduleClaim(RuntimeError):
+    """Raised when another worker has reclaimed an expired schedule lease."""
+
+
+def _add_sqlite_claim_columns(connection: sqlite3.Connection) -> None:
+    columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(refetch_schedules)")}
+    if "claim_token" not in columns:
+        connection.execute("ALTER TABLE refetch_schedules ADD COLUMN claim_token TEXT")
+    if "claimed_until" not in columns:
+        connection.execute("ALTER TABLE refetch_schedules ADD COLUMN claimed_until TEXT")
+
+
+def _add_postgres_claim_columns(cursor: Any) -> None:
+    cursor.execute("ALTER TABLE refetch_schedules ADD COLUMN IF NOT EXISTS claim_token TEXT")
+    cursor.execute(
+        "ALTER TABLE refetch_schedules ADD COLUMN IF NOT EXISTS claimed_until TIMESTAMPTZ"
+    )
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -89,12 +119,12 @@ class _SupportsScheduleSchema(Protocol):  # pragma: no cover - typing contract
 
 
 def build_schedule_repository(
-    database: Any,
+    database: Any, *, claim_lease_seconds: float = 7200.0
 ) -> SqliteScheduleRepository | PostgresScheduleRepository:
     """Return the schedule repository matching the adapter's connection."""
     if isinstance(database.connection, sqlite3.Connection):
         return SqliteScheduleRepository(database.connection)
-    return PostgresScheduleRepository(database.connection)
+    return PostgresScheduleRepository(database.connection, claim_lease_seconds=claim_lease_seconds)
 
 
 def ensure_schedule_schema(database: Any) -> None:
@@ -138,6 +168,8 @@ class SqliteScheduleRepository:
                     enabled INTEGER NOT NULL DEFAULT 1,
                     next_run_at TEXT,
                     last_run_at TEXT,
+                    claim_token TEXT,
+                    claimed_until TEXT,
                     created_at TEXT NOT NULL,
                     UNIQUE(url, cron_expression)
                 )
@@ -171,7 +203,20 @@ class SqliteScheduleRepository:
                 ON schedule_runs(schedule_id, started_at DESC)
                 """
             )
-        self._drop_scrap_id_unique()
+        apply_sqlite_migrations(
+            self.connection,
+            "scheduler",
+            (
+                SqliteMigration(1, "bootstrap", lambda _connection: None),
+                SqliteMigration(
+                    2,
+                    "shared capture content",
+                    lambda _connection: self._drop_scrap_id_unique(),
+                    foreign_keys_off=True,
+                ),
+                SqliteMigration(3, "expiring schedule claims", _add_sqlite_claim_columns),
+            ),
+        )
 
     def _drop_scrap_id_unique(self) -> None:
         """Rebuild capture_jobs without UNIQUE(scrap_id); idempotent."""
@@ -182,10 +227,8 @@ class SqliteScheduleRepository:
             return
 
         # SQLite cannot drop a column constraint in place; rebuild the table.
-        with self.connection:
-            self.connection.execute("PRAGMA foreign_keys = OFF")
-            self.connection.execute(
-                """
+        self.connection.execute(
+            """
                 CREATE TABLE capture_jobs_rebuilt (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     requested_url TEXT NOT NULL,
@@ -200,29 +243,33 @@ class SqliteScheduleRepository:
                     scrap_id INTEGER REFERENCES scraps(id) ON DELETE SET NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    unresolved_resources TEXT NOT NULL DEFAULT '[]'
+                    unresolved_resources TEXT NOT NULL DEFAULT '[]',
+                    http_status INTEGER,
+                    etag TEXT,
+                    last_modified TEXT
                 )
-                """
-            )
-            self.connection.execute(
-                """
+            """
+        )
+        self.connection.execute(
+            """
                 INSERT INTO capture_jobs_rebuilt (
                     id, requested_url, final_url, state, outcome, title,
                     elapsed_seconds, content_sha256, error_code, message,
                     scrap_id, created_at, updated_at, unresolved_resources
+                    , http_status, etag, last_modified
                 )
                 SELECT id, requested_url, final_url, state, outcome, title,
                        elapsed_seconds, content_sha256, error_code, message,
                        scrap_id, created_at, updated_at, unresolved_resources
+                       , http_status, etag, last_modified
                 FROM capture_jobs
-                """
-            )
-            self.connection.execute("DROP TABLE capture_jobs")
-            self.connection.execute("ALTER TABLE capture_jobs_rebuilt RENAME TO capture_jobs")
-            self.connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_capture_jobs_scrap ON capture_jobs(scrap_id)"
-            )
-        self.connection.execute("PRAGMA foreign_keys = ON")
+            """
+        )
+        self.connection.execute("DROP TABLE capture_jobs")
+        self.connection.execute("ALTER TABLE capture_jobs_rebuilt RENAME TO capture_jobs")
+        self.connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_capture_jobs_scrap ON capture_jobs(scrap_id)"
+        )
 
     def add(self, schedule: RefetchSchedule) -> RefetchSchedule:
         try:
@@ -275,6 +322,14 @@ class SqliteScheduleRepository:
             (_iso(now), limit),
         ).fetchall()
         return [_schedule_from_row(row) for row in rows]
+
+    def claim_due(self, now: datetime, limit: int) -> list[RefetchSchedule]:
+        """Select due SQLite work; callers must run exactly one worker."""
+        return self.list_due(now, limit)
+
+    def complete_claim(self, schedule: RefetchSchedule) -> RefetchSchedule:
+        """Advance a schedule after its single-worker SQLite attempt."""
+        return self.save(schedule)
 
     def save(self, schedule: RefetchSchedule) -> RefetchSchedule:
         if schedule.id is None:
@@ -350,8 +405,18 @@ class SqliteScheduleRepository:
 class PostgresScheduleRepository:
     """ScheduleRepository over an existing psycopg connection."""
 
-    def __init__(self, connection: Any) -> None:
+    def __init__(
+        self,
+        connection: Any,
+        *,
+        worker_token: str | None = None,
+        claim_lease_seconds: float = 7200.0,
+    ) -> None:
+        if claim_lease_seconds < 120:
+            raise ValueError("claim_lease_seconds must be at least 120")
         self.connection = connection
+        self.worker_token = worker_token or str(uuid4())
+        self.claim_lease = timedelta(seconds=claim_lease_seconds)
 
     def create_schema(self) -> None:
         """Create scheduler tables and relax the legacy capture constraint."""
@@ -367,6 +432,8 @@ class PostgresScheduleRepository:
                     enabled BOOLEAN NOT NULL DEFAULT TRUE,
                     next_run_at TIMESTAMPTZ,
                     last_run_at TIMESTAMPTZ,
+                    claim_token TEXT,
+                    claimed_until TIMESTAMPTZ,
                     created_at TIMESTAMPTZ NOT NULL,
                     UNIQUE(url, cron_expression)
                 )
@@ -400,8 +467,9 @@ class PostgresScheduleRepository:
                 ON schedule_runs(schedule_id, started_at DESC)
                 """
             )
-            # Drop the legacy one-capture-per-body constraint. The name is
-            # Postgres's default for UNIQUE(scrap_id) on capture_jobs.
+
+        def relax_capture_constraint(cursor: Any) -> None:
+            # The default name is stable for a UNIQUE(scrap_id) declaration.
             try:
                 cursor.execute(
                     "ALTER TABLE capture_jobs DROP CONSTRAINT IF EXISTS capture_jobs_scrap_id_key"
@@ -412,6 +480,16 @@ class PostgresScheduleRepository:
             except psycopg.errors.UndefinedTable:
                 # capture_jobs is created by PostgresDB; nothing to relax yet.
                 pass
+
+        apply_postgres_migrations(
+            self.connection,
+            "scheduler",
+            (
+                PostgresMigration(1, "bootstrap", lambda _cursor: None),
+                PostgresMigration(2, "shared capture content", relax_capture_constraint),
+                PostgresMigration(3, "expiring schedule claims", _add_postgres_claim_columns),
+            ),
+        )
 
     def add(self, schedule: RefetchSchedule) -> RefetchSchedule:
         import psycopg
@@ -472,6 +550,67 @@ class PostgresScheduleRepository:
             )
             rows = cursor.fetchall()
         return [_schedule_from_row(row) for row in rows]
+
+    def claim_due(self, now: datetime, limit: int) -> list[RefetchSchedule]:
+        """Atomically lease due rows, skipping work held by other workers."""
+        moment = _as_utc(now)
+        lease_until = moment + self.claim_lease
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                WITH due AS (
+                    SELECT id FROM refetch_schedules
+                    WHERE enabled = TRUE
+                      AND next_run_at IS NOT NULL
+                      AND next_run_at <= %s
+                      AND (claimed_until IS NULL OR claimed_until <= %s)
+                    ORDER BY next_run_at
+                    FOR UPDATE SKIP LOCKED
+                    LIMIT %s
+                )
+                UPDATE refetch_schedules AS schedule
+                SET claim_token = %s, claimed_until = %s
+                FROM due
+                WHERE schedule.id = due.id
+                RETURNING {_QUALIFIED_SCHEDULE_COLUMNS}
+                """,
+                (moment, moment, limit, self.worker_token, lease_until),
+            )
+            rows = cursor.fetchall()
+        return [_schedule_from_row(row) for row in rows]
+
+    def complete_claim(self, schedule: RefetchSchedule) -> RefetchSchedule:
+        """Advance a schedule only while this repository still owns its lease."""
+        if schedule.id is None:
+            raise ValueError("Cannot complete a claim for a schedule that has no id")
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE refetch_schedules
+                SET url = %s, cron_expression = %s, enabled = %s,
+                    next_run_at = %s, last_run_at = %s,
+                    claim_token = NULL, claimed_until = NULL
+                WHERE id = %s AND claim_token = %s
+                RETURNING id
+                """,
+                (
+                    schedule.url,
+                    str(schedule.cron),
+                    schedule.enabled,
+                    schedule.next_run_at,
+                    schedule.last_run_at,
+                    schedule.id,
+                    self.worker_token,
+                ),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise LostScheduleClaim(
+                    f"Schedule {schedule.id} is no longer claimed by this worker"
+                )
+        stored = self.get(schedule.id)
+        assert stored is not None
+        return stored
 
     def save(self, schedule: RefetchSchedule) -> RefetchSchedule:
         if schedule.id is None:
@@ -587,6 +726,7 @@ def attach_capture_content_postgres(
             UPDATE capture_jobs
             SET final_url = %s, state = %s, outcome = %s, title = %s, elapsed_seconds = %s,
                 content_sha256 = %s, unresolved_resources = %s::jsonb,
+                http_status = %s, etag = %s, last_modified = %s,
                 error_code = NULL, message = NULL, scrap_id = %s, updated_at = %s
             WHERE id = %s
             """,
@@ -598,6 +738,9 @@ def attach_capture_content_postgres(
                 observation.elapsed_seconds,
                 observation.content_sha256,
                 json.dumps(observation.unresolved_resources),
+                observation.http_status,
+                observation.etag,
+                observation.last_modified,
                 content_id,
                 now,
                 capture_id,
@@ -672,6 +815,7 @@ def attach_capture_content_sqlite(
             UPDATE capture_jobs
             SET final_url = ?, state = ?, outcome = ?, title = ?, elapsed_seconds = ?,
                 content_sha256 = ?, unresolved_resources = ?, error_code = NULL,
+                http_status = ?, etag = ?, last_modified = ?,
                 message = NULL, scrap_id = ?, updated_at = ?
             WHERE id = ?
             """,
@@ -683,6 +827,9 @@ def attach_capture_content_sqlite(
                 observation.elapsed_seconds,
                 observation.content_sha256,
                 json.dumps(observation.unresolved_resources),
+                observation.http_status,
+                observation.etag,
+                observation.last_modified,
                 content_id,
                 now,
                 capture_id,

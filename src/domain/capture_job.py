@@ -73,6 +73,9 @@ class CaptureRecord:
     created_at: datetime | str
     updated_at: datetime | str
     unresolved_resources: tuple[str, ...] = ()
+    http_status: int | None = None
+    etag: str | None = None
+    last_modified: str | None = None
 
 
 @dataclass(frozen=True)

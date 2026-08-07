@@ -53,7 +53,7 @@ def test_successful_capture_stores_content_and_reaches_ready(database: SQLiteDB)
     assert result.capture.state is CaptureState.CAPTURED
     assert result.capture.unresolved_resources == ("https://dead.example/tracker.js",)
     assert result.observation.outcome is CaptureOutcome.CAPTURED
-    gateway.capture.assert_called_once_with(URL)
+    gateway.capture.assert_called_once_with(URL, capture_id=result.capture.id)
     stored = database.get_scrap_by_id(result.content_id)
     assert stored is not None and stored[1] == URL
 
@@ -91,12 +91,16 @@ def test_navigation_failure_transitions_to_failed_state(database: SQLiteDB) -> N
         requested_url=URL,
         error_code="navigation_failed",
         message="unreachable",
+        http_status=503,
+        etag='"unavailable"',
     )
 
     result = capture_and_store(URL, database=database, gateway=gateway)
 
     assert result.content_id is None
     assert result.capture.state is CaptureState.FAILED
+    assert result.capture.http_status == 503
+    assert result.capture.etag == '"unavailable"'
 
 
 def test_duplicate_content_is_reported_not_stored_twice(database: SQLiteDB) -> None:

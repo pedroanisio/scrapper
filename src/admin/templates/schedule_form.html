@@ -13,7 +13,7 @@
   {% if schedule %}
     {# The (url, cron) pair is the identity of a schedule; changing the URL
        would silently orphan the run history, so edit retargets cadence only. #}
-    <input type="text" value="{{ values.url }}" disabled
+    <input id="url" type="text" value="{{ values.url }}" disabled
            style="width: 100%; font-family: var(--mono); font-size: 0.82rem;">
     <p class="muted" style="font-size: 0.72rem;">
       To watch a different URL, create a new schedule — the run history belongs to this one.
@@ -39,6 +39,11 @@
             style="font-size: 0.72rem; margin: 0.15rem 0.15rem 0 0;">{{ label }}</button>
     {% endfor %}
   </div>
+  <noscript>
+    <p class="muted" style="font-size: 0.72rem;">
+      Cron presets require JavaScript. Enter the cron expression directly in the cadence field.
+    </p>
+  </noscript>
 
   <div class="toolbar" style="margin-top: 1.25rem;">
     <button class="primary" type="submit">{{ "Save cadence" if schedule else "Create schedule" }}</button>

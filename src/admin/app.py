@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime
@@ -29,6 +30,10 @@ from src.application.extraction import (
     DatabaseCaptureReader,
     ExtractionService,
     ExtractorNotFound,
+)
+from src.application.extraction.use_cases import (
+    ImportConflictError,
+    UnsupportedBundleFormat,
 )
 from src.config import configure_logging, settings
 from src.db.crawl_repositories import (
@@ -106,6 +111,23 @@ def _form_error(exc: Exception) -> str:
     if isinstance(exc, DuplicateExtractorName):
         return f"extractor name already in use: {exc}"
     return str(exc)
+
+
+_UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _bundle_download(bundle: dict[str, Any], filename: str) -> FlaskResponse:
+    """Serve an extractor bundle as a JSON download.
+
+    The filename is slugified so an extractor name cannot inject header content
+    or a path separator into Content-Disposition.
+    """
+    safe = _UNSAFE_FILENAME.sub("-", filename)
+    return FlaskResponse(
+        json.dumps(bundle, indent=2, ensure_ascii=False),
+        mimetype="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{safe}"'},
+    )
 
 
 CONTENT_PREVIEW_CHARS = 50_000
@@ -250,12 +272,8 @@ def _scrap_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def create_app() -> Flask:
-    configure_logging(settings.log_level)
-    app = Flask(__name__)
-    app.secret_key = settings.admin_secret_key.get_secret_value()
-    app.jinja_env.filters["timeago"] = _format_timestamp
-    app.jinja_env.filters["compact"] = _format_size
+def _register_scrap_routes(app: Flask) -> None:
+    """Register database lifecycle, dashboard, and stored-capture routes."""
 
     @app.teardown_appcontext
     def close_db(exception: BaseException | None) -> None:
@@ -398,11 +416,68 @@ def create_app() -> Flask:
             flash("Could not persist the extraction request — nothing was queued.", "error")
         return redirect(url_for("scrap_detail", scrap_id=scrap_id))
 
+
+def _register_extractor_routes(app: Flask) -> None:
+    """Register extractor CRUD, portability, result, and dry-run routes."""
+
     @app.get("/extractors")
     def extractors_list() -> str:
         return render_template(
             "extractors.html", extractors=get_extraction_service().list_extractors()
         )
+
+    @app.get("/extractors/export")
+    def extractors_export() -> FlaskResponse:
+        bundle = get_extraction_service().export_all_extractors()
+        stamp = str(bundle.get("exported_at", ""))[:10].replace("-", "")
+        return _bundle_download(bundle, f"scrapper-extractors-{stamp}.json")
+
+    @app.get("/extractors/<int:extractor_id>/export")
+    def extractor_export(extractor_id: int) -> FlaskResponse | Response:
+        try:
+            bundle = get_extraction_service().export_extractor(extractor_id)
+        except ExtractorNotFound:
+            abort(404)
+        name = bundle["extractors"][0]["name"]
+        return _bundle_download(bundle, f"scrapper-extractor-{name}.json")
+
+    @app.route("/extractors/import", methods=["GET", "POST"])
+    def extractors_import() -> str | Response:
+        if request.method == "GET":
+            return render_template("extractor_import.html", report=None, error=None)
+        upload = request.files.get("bundle")
+        if upload is None or not upload.filename:
+            return render_template(
+                "extractor_import.html", report=None, error="Choose a bundle file to import."
+            )
+        on_conflict = request.form.get("on_conflict", "skip")
+        dry_run = request.form.get("dry_run") == "on"
+        try:
+            bundle = json.loads(upload.read().decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return render_template(
+                "extractor_import.html", report=None, error=f"Not valid JSON: {exc}"
+            )
+        try:
+            report = get_extraction_service().import_extractors(
+                bundle, on_conflict=on_conflict, dry_run=dry_run
+            )
+        except (
+            UnsupportedBundleFormat,
+            ImportConflictError,
+            InvalidHxlRule,
+            InvalidUrlScope,
+            DuplicateExtractorName,
+            ValueError,
+        ) as exc:
+            return render_template("extractor_import.html", report=None, error=_form_error(exc))
+        if not dry_run:
+            flash(
+                f"Imported: {report['created']} created, {report['replaced']} replaced, "
+                f"{report['skipped']} skipped.",
+                "success",
+            )
+        return render_template("extractor_import.html", report=report, error=None)
 
     @app.route("/extractors/new", methods=["GET", "POST"])
     def extractor_new() -> str | Response:
@@ -509,6 +584,10 @@ def create_app() -> Flask:
             content_id=content_id,
         )
 
+
+def _register_capture_workflow_routes(app: Flask) -> None:
+    """Register capture submission, status, and human-interaction routes."""
+
     @app.route("/scrape", methods=["GET", "POST"])
     def scrape_new() -> str | Response:
         if request.method == "POST":
@@ -577,7 +656,9 @@ def create_app() -> Flask:
         flash(detail, category)
         return redirect(url_for("capture_status", capture_id=capture_id))
 
-    # -- refetch schedules --------------------------------------------------
+
+def _register_schedule_routes(app: Flask) -> None:
+    """Register recurring-refetch schedule routes."""
 
     @app.get("/schedules")
     def schedules_list() -> str:
@@ -659,7 +740,9 @@ def create_app() -> Flask:
         flash(f"Schedule #{schedule_id} and its run history were deleted.", "success")
         return redirect(url_for("schedules_list"))
 
-    # -- crawls -------------------------------------------------------------
+
+def _register_crawl_routes(app: Flask) -> None:
+    """Register depth-bounded crawl routes."""
 
     @app.get("/crawls")
     def crawls_list() -> str:
@@ -737,12 +820,16 @@ def create_app() -> Flask:
         crawl = repository.get(crawl_id)
         if crawl is None:
             abort(404)
+        page = max(request.args.get("page", 1, type=int) or 1, 1)
+        urls_total = repository.count_urls(crawl_id)
         return render_template(
             "crawl_detail.html",
             crawl=crawl,
-            urls_total=repository.count_urls(crawl_id),
+            urls_total=urls_total,
             state_counts=repository.state_counts(crawl_id),
-            captures=repository.list_captures(crawl_id, 1, CRAWL_CAPTURE_PAGE_SIZE),
+            captures=repository.list_captures(crawl_id, page, CRAWL_CAPTURE_PAGE_SIZE),
+            page=page,
+            pages=max(-(-urls_total // CRAWL_CAPTURE_PAGE_SIZE), 1),
         )
 
     @app.post("/crawls/<int:crawl_id>/cancel")
@@ -758,6 +845,20 @@ def create_app() -> Flask:
         flash(f"Crawl #{crawl_id} cancelled; queued captures still finish.", "success")
         return redirect(url_for("crawl_detail", crawl_id=crawl_id))
 
+
+def create_app() -> Flask:
+    """Assemble the admin application while preserving route registration order."""
+    configure_logging(settings.log_level)
+    app = Flask(__name__)
+    app.secret_key = settings.admin_secret_key.get_secret_value()
+    app.jinja_env.filters["timeago"] = _format_timestamp
+    app.jinja_env.filters["compact"] = _format_size
+
+    _register_scrap_routes(app)
+    _register_extractor_routes(app)
+    _register_capture_workflow_routes(app)
+    _register_schedule_routes(app)
+    _register_crawl_routes(app)
     return app
 
 

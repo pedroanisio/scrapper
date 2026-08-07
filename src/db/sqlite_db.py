@@ -23,6 +23,7 @@ from src.services.capture import CaptureObservation, CaptureOutcome
 
 from .base_db import BaseDB
 from .database import ContentRow, IDatabase, ScrapRow, ScrapSummaryRow
+from .migrations import CORE_SQLITE_MIGRATIONS, apply_sqlite_migrations
 
 
 class SQLiteDB(IDatabase, BaseDB):
@@ -36,6 +37,10 @@ class SQLiteDB(IDatabase, BaseDB):
         self.connection = sqlite3.connect(self.db_name, check_same_thread=sqlite3.threadsafety != 3)
         self.connection.execute("PRAGMA foreign_keys = ON")
         self.create_table()
+
+    def ping(self) -> None:
+        """Raise when the configured database cannot execute a trivial query."""
+        self.connection.execute("SELECT 1").fetchone()
 
     def create_table(self) -> None:
         with self.connection:
@@ -77,21 +82,10 @@ class SQLiteDB(IDatabase, BaseDB):
                     message TEXT,
                     scrap_id INTEGER UNIQUE REFERENCES scraps(id) ON DELETE SET NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    unresolved_resources TEXT NOT NULL DEFAULT '[]'
+                    updated_at TEXT NOT NULL
                 )
                 """
             )
-            capture_columns = {
-                row[1] for row in self.connection.execute("PRAGMA table_info(capture_jobs)")
-            }
-            if "unresolved_resources" not in capture_columns:
-                self.connection.execute(
-                    """
-                    ALTER TABLE capture_jobs
-                    ADD COLUMN unresolved_resources TEXT NOT NULL DEFAULT '[]'
-                    """
-                )
             self.connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS capture_transitions (
@@ -208,6 +202,7 @@ class SQLiteDB(IDatabase, BaseDB):
                 )
                 """
             )
+        apply_sqlite_migrations(self.connection, "core", CORE_SQLITE_MIGRATIONS)
 
     def store_scrap(self, url: str, content: str) -> int | None:
         try:
@@ -246,6 +241,9 @@ class SQLiteDB(IDatabase, BaseDB):
             created_at=str(row[11]),
             updated_at=str(row[12]),
             unresolved_resources=tuple(json.loads(str(row[13]))) if len(row) > 13 else (),
+            http_status=int(cast(int, row[14])) if len(row) > 14 and row[14] is not None else None,
+            etag=str(row[15]) if len(row) > 15 and row[15] is not None else None,
+            last_modified=str(row[16]) if len(row) > 16 and row[16] is not None else None,
         )
 
     def create_capture(self, requested_url: str) -> CaptureRecord:
@@ -327,6 +325,18 @@ class SQLiteDB(IDatabase, BaseDB):
     def get_capture_for_scrap(self, content_id: int) -> CaptureRecord | None:
         row = self.connection.execute(
             "SELECT * FROM capture_jobs WHERE scrap_id = ?", (content_id,)
+        ).fetchone()
+        return self._capture_from_row(row) if row else None
+
+    def get_latest_capture_for_url(self, requested_url: str) -> CaptureRecord | None:
+        """Return the latest reusable capture evidence for conditional refetching."""
+        row = self.connection.execute(
+            """
+            SELECT * FROM capture_jobs
+            WHERE requested_url = ? AND scrap_id IS NOT NULL
+            ORDER BY id DESC LIMIT 1
+            """,
+            (requested_url,),
         ).fetchone()
         return self._capture_from_row(row) if row else None
 
@@ -487,7 +497,8 @@ class SQLiteDB(IDatabase, BaseDB):
                 """
                 UPDATE capture_jobs
                 SET final_url = ?, state = ?, outcome = ?, title = ?, elapsed_seconds = ?,
-                    content_sha256 = ?, unresolved_resources = ?, error_code = NULL,
+                    content_sha256 = ?, unresolved_resources = ?, http_status = ?, etag = ?,
+                    last_modified = ?, error_code = NULL,
                     message = NULL, scrap_id = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -499,6 +510,9 @@ class SQLiteDB(IDatabase, BaseDB):
                     observation.elapsed_seconds,
                     observation.content_sha256,
                     json.dumps(observation.unresolved_resources),
+                    observation.http_status,
+                    observation.etag,
+                    observation.last_modified,
                     content_id,
                     now,
                     capture.id,
@@ -614,6 +628,9 @@ class SQLiteDB(IDatabase, BaseDB):
         elapsed_seconds: float | None = None,
         content_sha256: str | None = None,
         unresolved_resources: tuple[str, ...] | None = None,
+        http_status: int | None = None,
+        etag: str | None = None,
+        last_modified: str | None = None,
         error_code: str | None = None,
         message: str | None = None,
     ) -> CaptureRecord:
@@ -631,6 +648,8 @@ class SQLiteDB(IDatabase, BaseDB):
                     elapsed_seconds = COALESCE(?, elapsed_seconds),
                     content_sha256 = COALESCE(?, content_sha256),
                     unresolved_resources = COALESCE(?, unresolved_resources),
+                    http_status = COALESCE(?, http_status), etag = COALESCE(?, etag),
+                    last_modified = COALESCE(?, last_modified),
                     error_code = ?, message = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -642,6 +661,9 @@ class SQLiteDB(IDatabase, BaseDB):
                     elapsed_seconds,
                     content_sha256,
                     json.dumps(unresolved_resources) if unresolved_resources is not None else None,
+                    http_status,
+                    etag,
+                    last_modified,
                     error_code,
                     message,
                     now,
@@ -691,7 +713,8 @@ class SQLiteDB(IDatabase, BaseDB):
                 """
                 UPDATE capture_jobs
                 SET final_url = ?, state = ?, outcome = ?, title = ?, elapsed_seconds = ?,
-                    content_sha256 = ?, unresolved_resources = ?, error_code = NULL,
+                    content_sha256 = ?, unresolved_resources = ?, http_status = ?, etag = ?,
+                    last_modified = ?, error_code = NULL,
                     message = NULL, scrap_id = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -703,6 +726,9 @@ class SQLiteDB(IDatabase, BaseDB):
                     observation.elapsed_seconds,
                     observation.content_sha256,
                     json.dumps(observation.unresolved_resources),
+                    observation.http_status,
+                    observation.etag,
+                    observation.last_modified,
                     content_id,
                     now,
                     capture_id,

@@ -1,0 +1,167 @@
+"""Accessibility, vocabulary and progressive-enhancement contracts for admin templates."""
+
+import re
+from pathlib import Path
+
+from bs4 import BeautifulSoup, Tag
+
+TEMPLATES = Path("src/admin/templates")
+NON_CONTENT_INPUT_TYPES = {"button", "hidden", "image", "reset", "submit"}
+
+# Jinja expressions and statements carry identifiers (scrap_id, url_for('scraps'))
+# that are deliberately not renamed, so they are removed before reading prose.
+_JINJA = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.DOTALL)
+_SCRAP_WORD = re.compile(r"\bscrap(s|ped|ping)?\b", re.IGNORECASE)
+
+
+def _strip_jinja(text: str) -> str:
+    return _JINJA.sub(" ", text)
+
+
+def _soup(template_name: str) -> BeautifulSoup:
+    return BeautifulSoup((TEMPLATES / template_name).read_text(), "html.parser")
+
+
+def test_every_visible_form_control_has_an_accessible_name() -> None:
+    missing: list[str] = []
+
+    for template in sorted(TEMPLATES.glob("*.html")):
+        soup = BeautifulSoup(template.read_text(), "html.parser")
+        labelled_ids = {
+            label["for"]
+            for label in soup.find_all("label", attrs={"for": True})
+            if isinstance(label, Tag)
+        }
+        for control in soup.find_all(["input", "select", "textarea"]):
+            assert isinstance(control, Tag)
+            input_type = str(control.get("type", "text")).lower()
+            if control.name == "input" and input_type in NON_CONTENT_INPUT_TYPES:
+                continue
+            if (
+                control.find_parent("label") is not None
+                or control.has_attr("aria-label")
+                or control.has_attr("aria-labelledby")
+                or control.get("id") in labelled_ids
+            ):
+                continue
+            identity = control.get("name") or control.get("id") or "unnamed"
+            missing.append(f"{template.name}:{control.name}[{identity}]")
+
+    assert missing == []
+
+
+def test_primary_navigation_exposes_every_top_level_workflow() -> None:
+    labels = {link.get_text(" ", strip=True) for link in _soup("base.html").select("nav a.navlink")}
+
+    assert labels == {
+        "Dashboard",
+        "Captures",
+        "Extractors",
+        "Schedules",
+        "Crawls",
+        "New capture",
+    }
+
+
+def test_copy_controls_have_non_javascript_download_fallbacks() -> None:
+    soup = _soup("scrap_detail.html")
+    download_actions = {form.get("action") for form in soup.select('form[method="get"][action]')}
+
+    copy_actions = {button.get("data-copy-url") for button in soup.select("button[data-copy-url]")}
+    assert copy_actions
+    assert copy_actions <= download_actions
+
+
+def test_cron_presets_document_the_manual_non_javascript_fallback() -> None:
+    soup = _soup("schedule_form.html")
+
+    assert soup.select_one('label[for="cron"]') is not None
+    fallback = soup.find("noscript")
+    assert fallback is not None
+    assert "enter" in fallback.get_text(" ", strip=True).lower()
+    assert "cron" in fallback.get_text(" ", strip=True).lower()
+
+
+def test_user_facing_copy_calls_a_stored_page_a_capture() -> None:
+    """The API, MCP tools and nav all say "capture"; admin prose must not say "scrap".
+
+    Route names and url_for() targets keep the scrap_id spelling on purpose —
+    renaming them would break bookmarked URLs — so only rendered text is checked.
+    """
+    offenders: list[str] = []
+
+    for template in sorted(TEMPLATES.glob("*.html")):
+        soup = BeautifulSoup(template.read_text(), "html.parser")
+        for script in soup.find_all("script"):
+            script.decompose()
+        for text in soup.find_all(string=True):
+            for line in str(text).splitlines():
+                visible = _strip_jinja(line)
+                if _SCRAP_WORD.search(visible):
+                    offenders.append(f"{template.name}: {visible.strip()}")
+
+    assert offenders == []
+
+
+def test_auto_refreshing_capture_status_offers_a_manual_fallback() -> None:
+    soup = _soup("capture_status.html")
+
+    assert soup.find("script") is not None, "template no longer auto-refreshes"
+    fallback = soup.find("noscript")
+    assert fallback is not None, "auto-refresh claim has no non-JavaScript fallback"
+    assert "refresh" in fallback.get_text(" ", strip=True).lower()
+
+
+def test_every_page_offers_a_skip_link_to_the_main_landmark() -> None:
+    soup = _soup("base.html")
+
+    main = soup.find("main")
+    assert main is not None
+    assert main.get("id"), "main landmark needs an id for the skip link to target"
+
+    skip = soup.select_one(f'a.skip-link[href="#{main["id"]}"]')
+    assert skip is not None, "no skip link targeting the main landmark"
+
+    nav = soup.find("nav")
+    assert nav is not None
+    # The skip link must precede the nav, or it cannot skip it.
+    assert skip in nav.find_all_previous("a")
+
+
+def test_search_shortcut_hint_is_scoped_to_pages_that_have_a_search_target() -> None:
+    """The "/" hint must appear only where the handler has something to focus.
+
+    The handler targets input[name=q] or input[name=url]; a page rendering
+    neither would advertise a key that does nothing.
+    """
+    hint_endpoints = {"scraps", "scrape_new", "schedule_new"}
+
+    source = (TEMPLATES / "base.html").read_text()
+    guard = re.search(r"\{%\s*if request\.endpoint in \(([^)]*)\)\s*%\}", source)
+    assert guard is not None, "hint is unconditional — it lies on pages with no search field"
+
+    guarded = {name.strip().strip("'\"") for name in guard.group(1).split(",") if name.strip()}
+    assert guarded == hint_endpoints
+
+    # Every guarded endpoint must really render a focusable target.
+    for template in ("scraps.html", "scrape_new.html", "schedule_form.html"):
+        soup = _soup(template)
+        assert soup.select('input[name="q"], input[name="url"]'), template
+
+
+def test_crawl_detail_paginates_its_admitted_urls() -> None:
+    soup = _soup("crawl_detail.html")
+
+    assert soup.select_one(".pagination") is not None, (
+        "admitted URLs are capped but the page never says so"
+    )
+
+
+def test_detail_pages_link_back_to_their_listing() -> None:
+    for template_name, listing in (
+        ("scrap_detail.html", "scraps"),
+        ("crawl_detail.html", "crawls_list"),
+    ):
+        soup = _soup(template_name)
+        back = [a for a in soup.find_all("a") if f"url_for('{listing}'" in str(a.get("href", ""))]
+        assert back, f"{template_name} has no link back to its listing"

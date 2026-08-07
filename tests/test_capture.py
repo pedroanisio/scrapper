@@ -41,7 +41,7 @@ def _slow_worker(url: str, _config: CaptureConfig) -> CaptureObservation:
 
 
 def _failing_worker(_url: str, _config: CaptureConfig) -> CaptureObservation:
-    raise RuntimeError("worker exploded with sensitive detail")
+    raise RuntimeError("worker exploded: password=sensitive-detail")
 
 
 def _process_tree_worker(directory: str, _config: CaptureConfig) -> CaptureObservation:
@@ -76,12 +76,18 @@ def _browser_factory(
     blocked_on_exit: str | None = None,
     blocked_reason: str | None = None,
     unresolved_urls: tuple[str, ...] = (),
+    http_status: int | None = None,
+    etag: str | None = None,
+    last_modified: str | None = None,
 ) -> Callable[..., object]:
     class FakeBrowser:
         def __init__(self, **_kwargs: object) -> None:
             self.blocked_url = blocked_url
             self.blocked_reason = blocked_reason
             self.unresolved_urls = unresolved_urls
+            self.http_status = http_status
+            self.etag = etag
+            self.last_modified = last_modified
 
         def __enter__(self) -> MagicMock:
             return driver
@@ -92,6 +98,31 @@ def _browser_factory(
             return None
 
     return FakeBrowser
+
+
+def test_capture_page_returns_not_modified_without_reading_a_body() -> None:
+    driver = MagicMock(current_url="https://example.com/", title="")
+    driver.page_source = "must not be read"
+
+    observation = capture_page(
+        "https://example.com/",
+        CaptureConfig(
+            navigation_retries=1,
+            conditional_headers=(("If-None-Match", '"edition-7"'),),
+        ),
+        browser_factory=_browser_factory(
+            driver,
+            http_status=304,
+            etag='"edition-7"',
+            last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
+        ),
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.NOT_MODIFIED
+    assert observation.content is None
+    assert observation.http_status == 304
+    assert observation.etag == '"edition-7"'
 
 
 def test_classify_rendered_page_retains_success_provenance_and_content() -> None:
@@ -316,7 +347,12 @@ def test_capture_page_sanitizes_unexpected_browser_failure() -> None:
 
     assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
     assert observation.error_code == "capture_failed"
-    assert observation.message == "Capture process failed: RuntimeError."
+    # The type is retained for diagnosis and the secret is redacted: the
+    # message must name the failure without echoing the credential.
+    assert observation.message is not None
+    assert observation.message.startswith("Capture process failed: RuntimeError")
+    assert "do-not-return" not in observation.message
+    assert "[redacted]" in observation.message
 
 
 def test_capture_with_deadline_returns_successful_child_observation() -> None:
@@ -341,8 +377,10 @@ def test_capture_with_deadline_sanitizes_worker_failure() -> None:
     )
 
     assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
-    assert observation.message == "Capture child failed: RuntimeError."
+    assert observation.message is not None
+    assert observation.message.startswith("Capture child failed: RuntimeError")
     assert "sensitive" not in observation.message
+    assert "[redacted]" in observation.message
 
 
 def test_capture_with_deadline_terminates_slow_child_and_returns_typed_timeout() -> None:
@@ -392,7 +430,11 @@ def test_capture_child_reports_process_group_setup_failure(
 
     observation = connection.send.call_args.args[0]
     assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
-    assert observation.message == "Capture child failed: OSError."
+    assert observation.message is not None
+    assert observation.message.startswith("Capture child failed: OSError")
+    assert "operation denied" in observation.message, (
+        "a non-secret cause must survive so the operator can act on it"
+    )
     worker.assert_not_called()
     connection.close.assert_called_once_with()
 

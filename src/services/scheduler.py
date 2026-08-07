@@ -19,14 +19,17 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from contextlib import AbstractContextManager, ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
 from src.domain.capture_job import CaptureRecord, CaptureState
 from src.domain.schedule import RefetchSchedule, ScheduleRun
 from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.capture_client import HttpValidators
+from src.services.telemetry import capture_context, metrics
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +39,13 @@ DEFAULT_BATCH_SIZE = 10
 class CapturePort(Protocol):  # pragma: no cover - structural typing contract
     """The capture boundary: render one URL and return typed evidence."""
 
-    def capture(self, url: str) -> CaptureObservation: ...
+    def capture(
+        self,
+        url: str,
+        *,
+        validators: HttpValidators | None = None,
+        capture_id: int | None = None,
+    ) -> CaptureObservation: ...
 
 
 class CrawlGate(Protocol):  # pragma: no cover - structural typing contract
@@ -52,6 +61,7 @@ class RefetchDatabase(Protocol):  # pragma: no cover - structural typing contrac
 
     def create_capture(self, requested_url: str) -> CaptureRecord: ...
     def get_capture(self, capture_id: int) -> CaptureRecord | None: ...
+    def get_latest_capture_for_url(self, requested_url: str) -> CaptureRecord | None: ...
     def transition_capture(
         self,
         capture_id: int,
@@ -63,6 +73,9 @@ class RefetchDatabase(Protocol):  # pragma: no cover - structural typing contrac
         elapsed_seconds: float | None = ...,
         content_sha256: str | None = ...,
         unresolved_resources: tuple[str, ...] | None = ...,
+        http_status: int | None = ...,
+        etag: str | None = ...,
+        last_modified: str | None = ...,
         error_code: str | None = ...,
         message: str | None = ...,
     ) -> CaptureRecord: ...
@@ -78,6 +91,8 @@ class ScheduleRepository(Protocol):  # pragma: no cover - structural typing cont
     """Durable schedule state and append-only run history."""
 
     def list_due(self, now: datetime, limit: int) -> list[RefetchSchedule]: ...
+    def claim_due(self, now: datetime, limit: int) -> list[RefetchSchedule]: ...
+    def complete_claim(self, schedule: RefetchSchedule) -> RefetchSchedule: ...
     def record_run(self, run: ScheduleRun) -> ScheduleRun: ...
     def save(self, schedule: RefetchSchedule) -> RefetchSchedule: ...
 
@@ -104,9 +119,54 @@ def refetch_and_store(
     url: str, *, database: RefetchDatabase, gateway: CapturePort
 ) -> RefetchResult:
     """Capture ``url`` as an independent record, reusing an unchanged body."""
+    prior = database.get_latest_capture_for_url(url)
     capture = database.create_capture(url)
-    database.transition_capture(capture.id, CaptureState.NAVIGATING)
-    observation = gateway.capture(url)
+    with capture_context(capture.id):
+        database.transition_capture(capture.id, CaptureState.NAVIGATING)
+        validators = None
+        if prior is not None and (prior.etag or prior.last_modified):
+            validators = HttpValidators(etag=prior.etag, last_modified=prior.last_modified)
+        observation = gateway.capture(url, validators=validators, capture_id=capture.id)
+        metrics.observe(
+            "capture_render_seconds",
+            observation.elapsed_seconds,
+            outcome=observation.outcome.value,
+        )
+
+    if observation.outcome is CaptureOutcome.NOT_MODIFIED:
+        if prior is None or prior.scrap_id is None:
+            capture = database.transition_capture(
+                capture.id,
+                CaptureState.FAILED,
+                outcome=observation.outcome,
+                final_url=observation.final_url,
+                elapsed_seconds=observation.elapsed_seconds,
+                http_status=observation.http_status,
+                etag=observation.etag,
+                last_modified=observation.last_modified,
+                error_code="not_modified_without_prior",
+                message="The origin returned 304 without reusable prior content.",
+            )
+            return RefetchResult(capture=capture, observation=observation)
+        revalidated = replace(
+            observation,
+            final_url=observation.final_url or prior.final_url,
+            title=prior.title,
+            content_sha256=prior.content_sha256,
+            etag=observation.etag or prior.etag,
+            last_modified=observation.last_modified or prior.last_modified,
+        )
+        capture = database.attach_capture_content(
+            capture.id,
+            prior.scrap_id,
+            revalidated,
+        )
+        return RefetchResult(
+            capture=capture,
+            observation=revalidated,
+            content_id=prior.scrap_id,
+            unchanged=True,
+        )
 
     if observation.outcome is not CaptureOutcome.CAPTURED:
         terminal_state = (
@@ -123,6 +183,9 @@ def refetch_and_store(
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=observation.content_sha256,
             unresolved_resources=observation.unresolved_resources,
+            http_status=observation.http_status,
+            etag=observation.etag,
+            last_modified=observation.last_modified,
             error_code=observation.error_code,
             message=observation.message,
         )
@@ -160,6 +223,9 @@ def refetch_and_store(
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=digest,
             unresolved_resources=observation.unresolved_resources,
+            http_status=observation.http_status,
+            etag=observation.etag,
+            last_modified=observation.last_modified,
             error_code="content_unavailable",
             message="Captured HTML could not be persisted.",
         )
@@ -201,7 +267,11 @@ class RefetchScheduler:
         moment = datetime.now(UTC) if now is None else now
         fired = 0
 
-        for schedule in self.repository.list_due(moment, limit):
+        while fired < limit:
+            claimed = self.repository.claim_due(moment, 1)
+            if not claimed:
+                break
+            schedule = claimed[0]
             if schedule.id is None:
                 raise ValueError("Cannot run a schedule that has not been persisted")
             self._fire(schedule, moment)
@@ -215,7 +285,12 @@ class RefetchScheduler:
         try:
             with ExitStack() as stack:
                 if self.limiter is not None:
+                    slot_started = time.monotonic()
                     stack.enter_context(self.limiter.slot(schedule.url))
+                    metrics.observe(
+                        "concurrency_slot_wait_seconds",
+                        time.monotonic() - slot_started,
+                    )
                 if self.crawl_policy is not None:
                     waited = self.crawl_policy.wait_for_turn(schedule.url)
                     if waited > 0:
@@ -246,7 +321,7 @@ class RefetchScheduler:
 
         # The cadence advances whatever happened, so a persistently failing
         # site is retried on its next slot instead of wedging the scheduler.
-        self.repository.save(schedule.mark_run(now))
+        self.repository.complete_claim(schedule.mark_run(now))
 
     @staticmethod
     def _run_from(schedule_id: int, result: RefetchResult, now: datetime) -> ScheduleRun:

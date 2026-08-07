@@ -11,12 +11,13 @@ from typing import Protocol
 from src.db.database import IDatabase
 from src.domain.capture_job import CaptureRecord, CaptureState
 from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.telemetry import capture_context, metrics
 
 
 class CapturePort(Protocol):  # pragma: no cover - structural typing contract
     """The capture boundary: render one URL and return typed evidence."""
 
-    def capture(self, url: str) -> CaptureObservation: ...
+    def capture(self, url: str, *, capture_id: int | None = None) -> CaptureObservation: ...
 
 
 @dataclass(frozen=True)
@@ -49,8 +50,14 @@ def capture_and_store(
     """
     if capture is None:
         capture = database.create_capture(url)
-    database.transition_capture(capture.id, CaptureState.NAVIGATING)
-    observation = gateway.capture(url)
+    with capture_context(capture.id):
+        database.transition_capture(capture.id, CaptureState.NAVIGATING)
+        observation = gateway.capture(url, capture_id=capture.id)
+        metrics.observe(
+            "capture_render_seconds",
+            observation.elapsed_seconds,
+            outcome=observation.outcome.value,
+        )
 
     if observation.outcome is not CaptureOutcome.CAPTURED:
         terminal_state = (
@@ -67,6 +74,9 @@ def capture_and_store(
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=observation.content_sha256,
             unresolved_resources=observation.unresolved_resources,
+            http_status=observation.http_status,
+            etag=observation.etag,
+            last_modified=observation.last_modified,
             error_code=observation.error_code,
             message=observation.message,
         )
@@ -83,6 +93,9 @@ def capture_and_store(
             elapsed_seconds=observation.elapsed_seconds,
             content_sha256=observation.content_sha256,
             unresolved_resources=observation.unresolved_resources,
+            http_status=observation.http_status,
+            etag=observation.etag,
+            last_modified=observation.last_modified,
             error_code="duplicate_content",
             message="Content already exists.",
         )

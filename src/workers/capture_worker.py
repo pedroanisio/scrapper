@@ -8,6 +8,7 @@ returns immediately; this worker consumes those events and runs the same
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack
@@ -33,6 +34,7 @@ from src.services.crawl_policy import (
     DomainConcurrencyLimiter,
     SqliteCrawlLedger,
 )
+from src.services.telemetry import capture_context, metrics
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +108,27 @@ def process_capture_job(
     crawl_policy: CrawlGate | None = None,
     limiter: ConcurrencyGate | None = None,
 ) -> None:
+    """Render one queued job under its workflow-wide correlation context."""
+    with capture_context(capture_id):
+        _process_capture_job(
+            capture_id,
+            requested_url,
+            database,
+            gateway,
+            crawl_policy=crawl_policy,
+            limiter=limiter,
+        )
+
+
+def _process_capture_job(
+    capture_id: int,
+    requested_url: str,
+    database: IDatabase,
+    gateway: CaptureGateway,
+    *,
+    crawl_policy: CrawlGate | None = None,
+    limiter: ConcurrencyGate | None = None,
+) -> None:
     """Render one queued capture, always leaving it in a terminal state.
 
     The capture row already exists in QUEUED, so this reuses it rather than
@@ -131,7 +154,12 @@ def process_capture_job(
     # deleted job never reaches the network and must not consume a crawl turn.
     with ExitStack() as stack:
         if limiter is not None:
+            slot_started = time.monotonic()
             stack.enter_context(limiter.slot(requested_url))
+            metrics.observe(
+                "concurrency_slot_wait_seconds",
+                time.monotonic() - slot_started,
+            )
         if crawl_policy is not None:
             waited = crawl_policy.wait_for_turn(requested_url)
             if waited > 0:

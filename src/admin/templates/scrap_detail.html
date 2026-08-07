@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Scrap {{ scrap.id }} · Scrapper Admin{% endblock %}
+{% block title %}Capture {{ scrap.id }} · Scrapper Admin{% endblock %}
 {% block content %}
-<p class="kicker">Scrap record</p>
+<p class="kicker">Capture record</p>
 <h1>#{{ scrap.id }} <span style="font-weight: 400;">·</span>
   <a href="{{ scrap.url }}" rel="noopener noreferrer" target="_blank" style="font-size: 0.95rem;">{{ scrap.url }} ↗</a>
 </h1>
@@ -50,7 +50,7 @@
   </form>
   <span class="spacer"></span>
   <form class="inline" method="post" action="{{ url_for('delete_scrap', scrap_id=scrap.id) }}"
-        onsubmit="return confirm('Delete scrap {{ scrap.id }} and its extracted text?');">
+        onsubmit="return confirm('Delete capture {{ scrap.id }} and its extracted text?');">
     <button type="submit" class="danger">Delete</button>
   </form>
 </div>
@@ -61,7 +61,7 @@
 {% else %}
 <div class="empty">
   <span class="glyph">…</span>
-  <p>No extracted text yet — the worker has not processed this scrap.<br>
+  <p>No extracted text yet — the worker has not processed this capture.<br>
      Use “Re-queue text extraction” above to send it back through the pipeline.</p>
 </div>
 {% endif %}
@@ -119,6 +119,8 @@
   </ol>
 </details>
 {% endif %}
+
+<p style="margin-top: 1.5rem;"><a href="{{ url_for('scraps') }}">← all captures</a></p>
 
 <script>
   document.querySelectorAll("[data-copy-url]").forEach((button) => {

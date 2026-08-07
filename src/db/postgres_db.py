@@ -24,6 +24,7 @@ from src.services.capture import CaptureObservation, CaptureOutcome
 
 from .base_db import BaseDB
 from .database import ContentRow, IDatabase, ScrapRow, ScrapSummaryRow
+from .migrations import CORE_POSTGRES_MIGRATIONS, apply_postgres_migrations
 
 
 class PostgresDB(IDatabase, BaseDB):
@@ -51,6 +52,12 @@ class PostgresDB(IDatabase, BaseDB):
             autocommit=True,
         )
         self.create_table()
+
+    def ping(self) -> None:
+        """Raise when the configured database cannot execute a trivial query."""
+        with self.connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
 
     def create_table(self) -> None:
         with self.connection.transaction(), self.connection.cursor() as cursor:
@@ -123,17 +130,9 @@ class PostgresDB(IDatabase, BaseDB):
                         message TEXT,
                         scrap_id INTEGER UNIQUE REFERENCES scraps(id) ON DELETE SET NULL,
                         created_at TIMESTAMPTZ NOT NULL,
-                        updated_at TIMESTAMPTZ NOT NULL,
-                        unresolved_resources JSONB NOT NULL DEFAULT '[]'::jsonb
+                        updated_at TIMESTAMPTZ NOT NULL
                     )
                     """
-            )
-            cursor.execute(
-                """
-                    ALTER TABLE capture_jobs
-                    ADD COLUMN IF NOT EXISTS unresolved_resources
-                    JSONB NOT NULL DEFAULT '[]'::jsonb
-                """
             )
             cursor.execute(
                 """
@@ -220,6 +219,7 @@ class PostgresDB(IDatabase, BaseDB):
                     )
                     """
             )
+        apply_postgres_migrations(self.connection, "core", CORE_POSTGRES_MIGRATIONS)
 
     def store_scrap(self, url: str, content: str) -> int | None:
         with self.connection.transaction(), self.connection.cursor() as cursor:
@@ -258,6 +258,9 @@ class PostgresDB(IDatabase, BaseDB):
             created_at=row[11],
             updated_at=row[12],
             unresolved_resources=tuple(row[13]) if len(row) > 13 and row[13] else (),
+            http_status=int(row[14]) if len(row) > 14 and row[14] is not None else None,
+            etag=str(row[15]) if len(row) > 15 and row[15] is not None else None,
+            last_modified=str(row[16]) if len(row) > 16 and row[16] is not None else None,
         )
 
     def create_capture(self, requested_url: str) -> CaptureRecord:
@@ -345,6 +348,18 @@ class PostgresDB(IDatabase, BaseDB):
 
     def get_capture_for_scrap(self, content_id: int) -> CaptureRecord | None:
         row = self._fetchone("SELECT * FROM capture_jobs WHERE scrap_id = %s", (content_id,))
+        return self._capture_from_row(row) if row else None
+
+    def get_latest_capture_for_url(self, requested_url: str) -> CaptureRecord | None:
+        """Return the latest reusable capture evidence for conditional refetching."""
+        row = self._fetchone(
+            """
+                SELECT * FROM capture_jobs
+                WHERE requested_url = %s AND scrap_id IS NOT NULL
+                ORDER BY id DESC LIMIT 1
+            """,
+            (requested_url,),
+        )
         return self._capture_from_row(row) if row else None
 
     def get_capture_transitions(self, capture_id: int) -> list[CaptureTransition]:
@@ -508,7 +523,8 @@ class PostgresDB(IDatabase, BaseDB):
                     UPDATE capture_jobs
                     SET final_url = %s, state = %s, outcome = %s, title = %s,
                         elapsed_seconds = %s, content_sha256 = %s,
-                        unresolved_resources = %s::jsonb, error_code = NULL,
+                        unresolved_resources = %s::jsonb, http_status = %s, etag = %s,
+                        last_modified = %s, error_code = NULL,
                         message = NULL, scrap_id = %s, updated_at = %s
                     WHERE id = %s
                     """,
@@ -520,6 +536,9 @@ class PostgresDB(IDatabase, BaseDB):
                     observation.elapsed_seconds,
                     observation.content_sha256,
                     json.dumps(observation.unresolved_resources),
+                    observation.http_status,
+                    observation.etag,
+                    observation.last_modified,
                     content_id,
                     now,
                     capture.id,
@@ -642,6 +661,9 @@ class PostgresDB(IDatabase, BaseDB):
         elapsed_seconds: float | None = None,
         content_sha256: str | None = None,
         unresolved_resources: tuple[str, ...] | None = None,
+        http_status: int | None = None,
+        etag: str | None = None,
+        last_modified: str | None = None,
         error_code: str | None = None,
         message: str | None = None,
     ) -> CaptureRecord:
@@ -659,6 +681,8 @@ class PostgresDB(IDatabase, BaseDB):
                         elapsed_seconds = COALESCE(%s, elapsed_seconds),
                         content_sha256 = COALESCE(%s, content_sha256),
                         unresolved_resources = COALESCE(%s::jsonb, unresolved_resources),
+                        http_status = COALESCE(%s, http_status), etag = COALESCE(%s, etag),
+                        last_modified = COALESCE(%s, last_modified),
                         error_code = %s, message = %s, updated_at = %s
                     WHERE id = %s
                     """,
@@ -670,6 +694,9 @@ class PostgresDB(IDatabase, BaseDB):
                     elapsed_seconds,
                     content_sha256,
                     json.dumps(unresolved_resources) if unresolved_resources is not None else None,
+                    http_status,
+                    etag,
+                    last_modified,
                     error_code,
                     message,
                     now,
@@ -722,7 +749,8 @@ class PostgresDB(IDatabase, BaseDB):
                     UPDATE capture_jobs
                     SET final_url = %s, state = %s, outcome = %s, title = %s,
                         elapsed_seconds = %s, content_sha256 = %s,
-                        unresolved_resources = %s::jsonb, error_code = NULL,
+                        unresolved_resources = %s::jsonb, http_status = %s, etag = %s,
+                        last_modified = %s, error_code = NULL,
                         message = NULL, scrap_id = %s, updated_at = %s
                     WHERE id = %s
                     """,
@@ -734,6 +762,9 @@ class PostgresDB(IDatabase, BaseDB):
                     observation.elapsed_seconds,
                     observation.content_sha256,
                     json.dumps(observation.unresolved_resources),
+                    observation.http_status,
+                    observation.etag,
+                    observation.last_modified,
                     content_id,
                     now,
                     capture_id,

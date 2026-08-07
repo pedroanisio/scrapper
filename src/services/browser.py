@@ -36,6 +36,8 @@ class Browser:
         driver_factory: DriverFactory | None = None,
         request_validator: RequestValidator | None = None,
         user_agent_factory: UserAgentFactory | None = None,
+        conditional_url: str | None = None,
+        conditional_headers: tuple[tuple[str, str], ...] = (),
     ) -> None:
         self.headless = headless
         self.page_load_timeout = page_load_timeout
@@ -43,11 +45,16 @@ class Browser:
         self._driver_factory = driver_factory or webdriver.Chrome
         self._request_validator = request_validator
         self._user_agent_factory = user_agent_factory or UserAgentProvider().build
+        self._conditional_url = conditional_url
+        self._conditional_headers = conditional_headers
         self._devtools_connection: DevToolsConnection | None = None
         self._guard_active = False
         self.blocked_url: str | None = None
         self.blocked_reason: str | None = None
         self._unresolved: list[str] = []
+        self.http_status: int | None = None
+        self.etag: str | None = None
+        self.last_modified: str | None = None
 
     @property
     def unresolved_urls(self) -> tuple[str, ...]:
@@ -80,8 +87,18 @@ class Browser:
         connection = cast(DevToolsConnection, raw_connection)
         self._devtools_connection = connection
         patterns = [
-            devtools.fetch.RequestPattern(url_pattern="http://*"),
-            devtools.fetch.RequestPattern(url_pattern="https://*"),
+            devtools.fetch.RequestPattern(
+                url_pattern="http://*", request_stage=devtools.fetch.RequestStage.REQUEST
+            ),
+            devtools.fetch.RequestPattern(
+                url_pattern="https://*", request_stage=devtools.fetch.RequestStage.REQUEST
+            ),
+            devtools.fetch.RequestPattern(
+                url_pattern="http://*", request_stage=devtools.fetch.RequestStage.RESPONSE
+            ),
+            devtools.fetch.RequestPattern(
+                url_pattern="https://*", request_stage=devtools.fetch.RequestStage.RESPONSE
+            ),
         ]
         connection.execute(devtools.fetch.enable(patterns=patterns))
         self._guard_active = True
@@ -102,6 +119,18 @@ class Browser:
             if not self._guard_active or self._devtools_connection is not connection:
                 return
             request_url = str(event.request.url)
+            response_status = getattr(event, "response_status_code", None)
+            if isinstance(response_status, int):
+                if request_url == self._conditional_url:
+                    self.http_status = response_status
+                    response_headers = {
+                        str(header.name).lower(): str(header.value)
+                        for header in (getattr(event, "response_headers", None) or ())
+                    }
+                    self.etag = response_headers.get("etag")
+                    self.last_modified = response_headers.get("last-modified")
+                resolve(devtools.fetch.continue_response(event.request_id))
+                return
             try:
                 assert self._request_validator is not None
                 self._request_validator(request_url)
@@ -131,7 +160,21 @@ class Browser:
                     )
                 )
             else:
-                resolve(devtools.fetch.continue_request(event.request_id))
+                if request_url == self._conditional_url and self._conditional_headers:
+                    current_headers = dict(getattr(event.request, "headers", {}) or {})
+                    current_headers.update(dict(self._conditional_headers))
+                    request_headers = [
+                        devtools.fetch.HeaderEntry(name=name, value=value)
+                        for name, value in current_headers.items()
+                    ]
+                    resolve(
+                        devtools.fetch.continue_request(
+                            event.request_id,
+                            headers=request_headers,
+                        )
+                    )
+                else:
+                    resolve(devtools.fetch.continue_request(event.request_id))
 
         connection.add_callback(devtools.fetch.RequestPaused, validate_request)
 

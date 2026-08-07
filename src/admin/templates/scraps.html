@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Scraps · Scrapper Admin{% endblock %}
+{% block title %}Captures · Scrapper Admin{% endblock %}
 {% block content %}
 <p class="kicker">Archive</p>
-<h1>Scraps</h1>
+<h1>Captures</h1>
 
 <form method="get" action="{{ url_for('scraps') }}" class="toolbar">
   <input type="text" name="q" value="{{ query }}" placeholder="filter by URL substring…" aria-label="Filter by URL substring">
   <input type="submit" value="Search" class="primary">
   {% if query %}<a href="{{ url_for('scraps') }}">clear filter</a>{% endif %}
   <span class="spacer"></span>
-  <span class="count-chip">{{ total }} scrap{{ '' if total == 1 else 's' }}{{ ' matching' if query }}</span>
+  <span class="count-chip">{{ total }} capture{{ '' if total == 1 else 's' }}{{ ' matching' if query }}</span>
 </form>
 
 {% if rows %}
@@ -26,7 +26,7 @@
         <td><span class="badge {{ 'yes' if row[4] == 'ready' else 'no' if row[4] == 'failed' else '' }}">{{ row[4] }}</span></td>
         <td style="text-align: right;">
           <form class="inline" method="post" action="{{ url_for('delete_scrap', scrap_id=row[0]) }}"
-                onsubmit="return confirm('Delete scrap {{ row[0] }} and its extracted text?');">
+                onsubmit="return confirm('Delete capture {{ row[0] }} and its extracted text?');">
             <button type="submit" class="danger">Delete</button>
           </form>
         </td>
@@ -45,8 +45,8 @@
 {% else %}
 <div class="empty">
   <span class="glyph">∅</span>
-  <p>No scraps match{% if query %} “{{ query }}”{% endif %}.</p>
-  {% if query %}<a href="{{ url_for('scraps') }}">Clear the filter</a>{% else %}<a href="{{ url_for('scrape_new') }}">Trigger a scrape</a>{% endif %}
+  <p>No captures match{% if query %} “{{ query }}”{% endif %}.</p>
+  {% if query %}<a href="{{ url_for('scraps') }}">Clear the filter</a>{% else %}<a href="{{ url_for('scrape_new') }}">Capture a page</a>{% endif %}
 </div>
 {% endif %}
 {% endblock %}

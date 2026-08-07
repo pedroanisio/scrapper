@@ -225,6 +225,9 @@ def test_capture_status_exposes_current_state_and_sanitized_evidence(api: tuple)
         CaptureState.FAILED,
         outcome=CaptureOutcome.NAVIGATION_FAILED,
         unresolved_resources=("https://dead.example/tracker.js",),
+        http_status=503,
+        etag='W/"edition-7"',
+        last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
         error_code="navigation_failed",
         message="Navigation failed.",
     )
@@ -236,6 +239,9 @@ def test_capture_status_exposes_current_state_and_sanitized_evidence(api: tuple)
     assert response.json()["state"] == "failed"
     assert response.json()["requested_url"] == "https://example.com/"
     assert response.json()["unresolved_resources"] == ["https://dead.example/tracker.js"]
+    assert response.json()["http_status"] == 503
+    assert response.json()["etag"] == 'W/"edition-7"'
+    assert response.json()["last_modified"] == "Wed, 21 Oct 2015 07:28:00 GMT"
     assert client.get("/api/captures/999").status_code == 404
 
 
@@ -278,6 +284,8 @@ def test_openapi_documents_the_accepted_capture_contract(api: tuple) -> None:
         assert status_code not in scrape["responses"]
     capture_status = schema["paths"]["/api/captures/{capture_id}"]["get"]
     assert capture_status["responses"]["200"]["content"]["application/json"]["schema"]
+    metadata = schema["components"]["schemas"]["CaptureMetadataResponse"]["properties"]
+    assert {"http_status", "etag", "last_modified"} <= set(metadata)
 
 
 def test_search_reports_full_match_count_not_page_length(api: tuple) -> None:

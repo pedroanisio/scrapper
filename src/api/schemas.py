@@ -46,6 +46,9 @@ class CaptureMetadataResponse(BaseModel):
     elapsed_seconds: float = Field(ge=0)
     content_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     unresolved_resources: list[str]
+    http_status: int | None = Field(default=None, ge=100, le=599)
+    etag: str | None = None
+    last_modified: str | None = None
     error_code: str | None = None
     message: str | None = None
 
@@ -62,6 +65,9 @@ class CaptureMetadataResponse(BaseModel):
             elapsed_seconds=capture.elapsed_seconds,
             content_sha256=capture.content_sha256,
             unresolved_resources=list(capture.unresolved_resources),
+            http_status=capture.http_status,
+            etag=capture.etag,
+            last_modified=capture.last_modified,
             error_code=capture.error_code,
             message=capture.message,
         )
@@ -100,3 +106,11 @@ class HealthResponse(BaseModel):
 
     status: Literal["ok"] = "ok"
     version: str
+
+
+class ReadinessResponse(BaseModel):
+    """API readiness and sanitized state of every blocking dependency."""
+
+    status: Literal["ok", "degraded"]
+    version: str
+    dependencies: dict[str, Literal["ready", "unavailable"]]

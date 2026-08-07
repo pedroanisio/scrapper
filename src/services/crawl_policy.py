@@ -25,6 +25,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from src.services.telemetry import metrics
+
 # Suffixes whose final two labels are still a public suffix, so the
 # registrable domain needs the third label ("estadao.com.br", not "com.br").
 _MULTI_LABEL_SUFFIXES = frozenset(
@@ -249,6 +251,7 @@ class CrawlPolicy:
             requested_at = self._clock()
             reserved_at = self._ledger.reserve_fetch(domain, requested_at=requested_at, delay=delay)
             waited = max(0.0, reserved_at - requested_at)
+            metrics.observe("crawl_delay_wait_seconds", waited)
             if waited > 0:
                 self._sleeper(waited)
             return waited

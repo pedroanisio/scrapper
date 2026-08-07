@@ -1,6 +1,9 @@
 """Credential-free internal ASGI service for bounded browser capture."""
 
-from asyncio import to_thread
+import asyncio
+from collections.abc import Awaitable, Sequence
+from dataclasses import replace
+from typing import Protocol
 
 from fastapi import FastAPI
 from pydantic import BaseModel, Field, HttpUrl
@@ -8,15 +11,19 @@ from pydantic import BaseModel, Field, HttpUrl
 from src.api.schemas import HealthResponse
 from src.config import Settings, configure_logging
 from src.config import settings as default_settings
-from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.capture import CaptureConfig, CaptureObservation, CaptureOutcome
 from src.services.capture_client import capture_config
-from src.services.capture_engines import capture_with_fallback, resolve_engine_order
+from src.services.capture_engines import CaptureEngine, capture_with_fallback, resolve_engine_order
+from src.services.telemetry import capture_context
 
 
 class CaptureServiceRequest(BaseModel):
     """Internal request accepted from the public API container."""
 
     url: HttpUrl
+    etag: str | None = Field(default=None, max_length=1024)
+    last_modified: str | None = Field(default=None, max_length=1024)
+    capture_id: int | None = Field(default=None, gt=0)
 
 
 class EngineAttemptResponse(BaseModel):
@@ -43,6 +50,9 @@ class CaptureServiceResponse(BaseModel):
     engine: str | None = None
     attempts: list[EngineAttemptResponse] = Field(default_factory=list)
     unresolved_resources: list[str] = Field(default_factory=list)
+    http_status: int | None = Field(default=None, ge=100, le=599)
+    etag: str | None = None
+    last_modified: str | None = None
 
     @classmethod
     def from_observation(cls, observation: CaptureObservation) -> "CaptureServiceResponse":
@@ -62,7 +72,40 @@ class CaptureServiceResponse(BaseModel):
         )
 
 
-def create_capture_app(settings: Settings = default_settings) -> FastAPI:
+class CaptureRunner(Protocol):
+    """Async boundary used by the ASGI route and its in-process tests."""
+
+    def __call__(
+        self,
+        url: str,
+        config: CaptureConfig,
+        *,
+        deadline_seconds: float,
+        engines: Sequence[CaptureEngine],
+    ) -> Awaitable[CaptureObservation]: ...
+
+
+async def _capture_off_thread(
+    url: str,
+    config: CaptureConfig,
+    *,
+    deadline_seconds: float,
+    engines: Sequence[CaptureEngine],
+) -> CaptureObservation:
+    return await asyncio.to_thread(
+        capture_with_fallback,
+        url,
+        config,
+        deadline_seconds=deadline_seconds,
+        engines=engines,
+    )
+
+
+def create_capture_app(
+    settings: Settings = default_settings,
+    *,
+    capture_runner: CaptureRunner = _capture_off_thread,
+) -> FastAPI:
     """Build the internal capture service without database or broker dependencies."""
     configure_logging(settings.log_level)
     application = FastAPI(
@@ -77,13 +120,22 @@ def create_capture_app(settings: Settings = default_settings) -> FastAPI:
 
     @application.post("/capture", response_model=CaptureServiceResponse, tags=["capture"])
     async def capture(request: CaptureServiceRequest) -> CaptureServiceResponse:
-        observation = await to_thread(
-            capture_with_fallback,
-            str(request.url),
+        conditional_headers: list[tuple[str, str]] = []
+        if request.etag:
+            conditional_headers.append(("If-None-Match", request.etag))
+        if request.last_modified:
+            conditional_headers.append(("If-Modified-Since", request.last_modified))
+        config = replace(
             capture_config(settings),
-            deadline_seconds=settings.browser_capture_timeout,
-            engines=resolve_engine_order(settings.capture_engine_track),
+            conditional_headers=tuple(conditional_headers),
         )
+        with capture_context(request.capture_id):
+            observation = await capture_runner(
+                str(request.url),
+                config,
+                deadline_seconds=settings.browser_capture_timeout,
+                engines=resolve_engine_order(settings.capture_engine_track),
+            )
         return CaptureServiceResponse.from_observation(observation)
 
     return application

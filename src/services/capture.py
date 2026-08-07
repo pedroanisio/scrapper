@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import multiprocessing
 import os
+import re
 import signal
 import time
 from collections.abc import Callable
@@ -23,6 +24,7 @@ class CaptureOutcome(StrEnum):
     """Terminal classification for one bounded capture attempt."""
 
     CAPTURED = "captured"
+    NOT_MODIFIED = "not_modified"
     CHALLENGE_DETECTED = "challenge_detected"
     BLOCKED_BY_POLICY = "blocked_by_policy"
     NAVIGATION_FAILED = "navigation_failed"
@@ -38,6 +40,7 @@ class CaptureConfig:
     page_load_timeout: int = 20
     navigation_retries: int = 3
     retry_delay: float = 1.0
+    conditional_headers: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -61,6 +64,9 @@ class CaptureObservation:
     engine: str | None = None
     attempts: tuple[Any, ...] = ()
     unresolved_resources: tuple[str, ...] = ()
+    http_status: int | None = None
+    etag: str | None = None
+    last_modified: str | None = None
 
 
 _CHALLENGE_TITLE_MARKERS = (
@@ -83,6 +89,9 @@ def classify_rendered_page(
     title: str,
     content: str,
     elapsed_seconds: float,
+    http_status: int | None = None,
+    etag: str | None = None,
+    last_modified: str | None = None,
 ) -> CaptureObservation:
     """Classify rendered evidence and discard challenge bodies."""
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -101,6 +110,9 @@ def classify_rendered_page(
             content_sha256=digest,
             error_code="challenge_detected",
             message="An anti-bot challenge blocked capture.",
+            http_status=http_status,
+            etag=etag,
+            last_modified=last_modified,
         )
     return CaptureObservation(
         outcome=CaptureOutcome.CAPTURED,
@@ -110,7 +122,67 @@ def classify_rendered_page(
         elapsed_seconds=elapsed_seconds,
         content_sha256=digest,
         content=content,
+        http_status=http_status,
+        etag=etag,
+        last_modified=last_modified,
     )
+
+
+#: Upper bound on a rendered exception description. The value is persisted on
+#: every failed capture row, so an unbounded driver traceback must not become
+#: the dominant cost of storing a failure.
+_MAX_EXCEPTION_DETAIL = 512
+
+#: ``scheme://user:password@host`` — userinfo in any URL the exception echoed.
+_URL_CREDENTIALS = re.compile(r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+(?::[^/\s@]*)?@")
+
+#: ``key=value`` / ``key: value`` for keys that name a secret. Bounded to the
+#: rest of the token so redaction removes the value without eating the sentence.
+_CREDENTIAL_ASSIGNMENT = re.compile(
+    r"(?P<key>\b(?:credential|credentials|password|passwd|pwd|secret|token|api[_-]?key"
+    r"|access[_-]?key|authorization|auth|bearer|cookie|session)\b)"
+    r"(?P<sep>\s*[:=]\s*|\s+)"
+    r"(?P<value>(?:Bearer\s+)?\S+)",
+    re.IGNORECASE,
+)
+
+_REDACTED = "[redacted]"
+
+
+def _redact_secrets(text: str) -> str:
+    """Strip credentials from free-form text before it is stored or displayed.
+
+    Exception strings from browser drivers routinely echo the URL that failed,
+    which may carry userinfo, and driver errors can quote request headers. This
+    keeps the diagnostic shape of the message while removing the secret itself.
+    """
+    redacted = _URL_CREDENTIALS.sub(lambda match: f"{match.group('scheme')}{_REDACTED}@", text)
+    return _CREDENTIAL_ASSIGNMENT.sub(
+        lambda match: f"{match.group('key')}{match.group('sep')}{_REDACTED}", redacted
+    )
+
+
+def describe_exception(error: BaseException) -> str:
+    """Render an exception as ``Type: message``, retaining diagnosable detail.
+
+    The type name alone is not diagnosable. In production, 51 captures failed
+    with the identical string ``"Capture process failed: Exception."`` while the
+    actual cause — ``BlockingIOError: [Errno 11] Resource temporarily
+    unavailable``, container PID exhaustion — was visible nowhere. Keeping
+    ``str(error)`` is what makes a stored failure actionable.
+
+    Detail is retained **only** in redacted form. Browser exceptions echo the
+    failing URL and can quote headers, so userinfo and secret-bearing
+    ``key=value`` pairs are masked by :func:`_redact_secrets` before the message
+    reaches the database or the admin UI. The result is truncated to
+    :data:`_MAX_EXCEPTION_DETAIL` because it is stored once per failed capture.
+    """
+    name = type(error).__name__
+    detail = _redact_secrets(str(error).strip())
+    rendered = f"{name}: {detail}" if detail else name
+    if len(rendered) <= _MAX_EXCEPTION_DETAIL:
+        return rendered
+    return rendered[: _MAX_EXCEPTION_DETAIL - 1].rstrip() + "…"
 
 
 def _failure(
@@ -169,6 +241,8 @@ def capture_page(
         headless=config.headless,
         page_load_timeout=config.page_load_timeout,
         request_validator=network_policy.validate,
+        conditional_url=url,
+        conditional_headers=config.conditional_headers,
     )
     accepted_observation: CaptureObservation | None = None
     try:
@@ -196,6 +270,19 @@ def capture_page(
                     final_url=browser.blocked_url,
                     error_code="unsafe_redirect",
                     message=_blocked_message(browser),
+                )
+            http_status = getattr(browser, "http_status", None)
+            etag = getattr(browser, "etag", None)
+            last_modified = getattr(browser, "last_modified", None)
+            if http_status == 304:
+                return CaptureObservation(
+                    outcome=CaptureOutcome.NOT_MODIFIED,
+                    requested_url=url,
+                    final_url=str(driver.current_url or url),
+                    elapsed_seconds=max(0.0, clock() - started),
+                    http_status=http_status,
+                    etag=etag,
+                    last_modified=last_modified,
                 )
             if not navigated:
                 return _failure(
@@ -237,6 +324,9 @@ def capture_page(
                 title=str(driver.title or ""),
                 content=content,
                 elapsed_seconds=max(0.0, clock() - started),
+                http_status=http_status,
+                etag=etag,
+                last_modified=last_modified,
             )
         if browser.blocked_url is not None:
             return _failure(
@@ -260,7 +350,7 @@ def capture_page(
             started=started,
             clock=clock,
             error_code="capture_failed",
-            message=f"Capture process failed: {type(exc).__name__}.",
+            message=f"Capture process failed: {describe_exception(exc)}",
         )
 
 
@@ -296,7 +386,7 @@ def _capture_child(
             outcome=CaptureOutcome.CAPTURE_FAILED,
             requested_url=url,
             error_code="capture_failed",
-            message=f"Capture child failed: {type(exc).__name__}.",
+            message=f"Capture child failed: {describe_exception(exc)}",
         )
     try:
         connection.send(observation)

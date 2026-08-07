@@ -40,6 +40,7 @@
     <option value="exact" {{ 'selected' if values.scope_kind == 'exact' }}>exact</option>
     <option value="pattern" {{ 'selected' if values.scope_kind == 'pattern' }}>pattern (regex)</option>
   </select>
+  <label for="scope_value" style="display: block; font-size: 0.8rem; margin-top: 0.8rem;">Scope value</label>
   <input id="scope_value" name="scope_value" type="text" placeholder="example.com  (leave blank for default)"
          value="{{ values.scope_value or '' }}"
          style="width: 100%; margin-top: 0.4rem; font-family: var(--mono); font-size: 0.82rem;">

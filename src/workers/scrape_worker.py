@@ -17,6 +17,7 @@ from src.db.factory import DatabaseFactory
 from src.services.crawl_policy import SqliteCrawlLedger
 from src.services.network_policy import PublicNetworkPolicy
 from src.services.robots import RobotsPolicy, build_robots_fetcher
+from src.services.telemetry import capture_context
 
 logger = logging.getLogger(__name__)
 
@@ -159,13 +160,24 @@ def parse_content_id(body: bytes) -> int:
     return int(payload["content_id"])
 
 
+def parse_capture_and_content_ids(body: bytes) -> tuple[int | None, int]:
+    """Return correlation and content ids, retaining legacy numeric jobs."""
+    content_id = parse_content_id(body)
+    text = body.decode()
+    if text.isdigit():
+        return None, content_id
+    payload = json.loads(text)
+    return int(payload["capture_id"]), content_id
+
+
 async def process_message(message: AbstractIncomingMessage) -> None:
     """Process one queue delivery and release its database connection."""
     async with message.process(requeue=False):
         database = get_database()
         try:
-            content_id = parse_content_id(message.body)
-            process_content(content_id, database)
+            capture_id, content_id = parse_capture_and_content_ids(message.body)
+            with capture_context(capture_id):
+                process_content(content_id, database)
         finally:
             database.close()
 

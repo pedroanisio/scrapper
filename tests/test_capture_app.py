@@ -8,6 +8,7 @@ import pytest
 from src.capture_app import create_capture_app
 from src.config import Settings
 from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.telemetry import current_capture_id
 
 
 def request(app, method: str, path: str, **kwargs: object) -> httpx.Response:
@@ -50,7 +51,11 @@ def test_capture_service_returns_complete_observation(monkeypatch: pytest.Monkey
         navigation_retry_delay=0.1,
         _env_file=None,
     )
-    app = create_capture_app(settings)
+
+    async def run_capture(*args: object, **kwargs: object) -> CaptureObservation:
+        return capture(*args, **kwargs)
+
+    app = create_capture_app(settings, capture_runner=run_capture)
 
     response = request(app, "POST", "/capture", json={"url": "https://example.com"})
 
@@ -93,7 +98,14 @@ def test_capture_service_reports_the_dual_track_engine_and_attempt_trail(
         )
     )
     monkeypatch.setattr("src.capture_app.capture_with_fallback", capture)
-    app = create_capture_app(Settings(capture_engine_track="playwright", _env_file=None))
+
+    async def run_capture(*args: object, **kwargs: object) -> CaptureObservation:
+        return capture(*args, **kwargs)
+
+    app = create_capture_app(
+        Settings(capture_engine_track="playwright", _env_file=None),
+        capture_runner=run_capture,
+    )
 
     response = request(app, "POST", "/capture", json={"url": "https://example.com"})
 
@@ -114,3 +126,62 @@ def test_capture_service_validates_public_request_shape() -> None:
     response = request(app, "POST", "/capture", json={"url": "not-a-url"})
 
     assert response.status_code == 422
+
+
+def test_capture_service_round_trips_conditional_request_evidence() -> None:
+    runner = MagicMock(
+        return_value=CaptureObservation(
+            outcome=CaptureOutcome.NOT_MODIFIED,
+            requested_url="https://example.com/",
+            http_status=304,
+            etag='"edition-7"',
+            last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
+        )
+    )
+
+    async def run_capture(*args: object, **kwargs: object) -> CaptureObservation:
+        return runner(*args, **kwargs)
+
+    app = create_capture_app(Settings(_env_file=None), capture_runner=run_capture)
+    response = request(
+        app,
+        "POST",
+        "/capture",
+        json={
+            "url": "https://example.com/",
+            "etag": '"edition-7"',
+            "last_modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["http_status"] == 304
+    assert response.json()["etag"] == '"edition-7"'
+    assert runner.call_args.args[1].conditional_headers == (
+        ("If-None-Match", '"edition-7"'),
+        ("If-Modified-Since", "Wed, 21 Oct 2015 07:28:00 GMT"),
+    )
+
+
+def test_capture_service_scopes_the_runner_to_the_supplied_capture_id() -> None:
+    observed: list[int | None] = []
+
+    async def run_capture(*_args: object, **_kwargs: object) -> CaptureObservation:
+        observed.append(current_capture_id())
+        return CaptureObservation(
+            outcome=CaptureOutcome.CAPTURE_FAILED,
+            requested_url="https://example.com/",
+            error_code="test",
+        )
+
+    app = create_capture_app(Settings(_env_file=None), capture_runner=run_capture)
+
+    response = request(
+        app,
+        "POST",
+        "/capture",
+        json={"url": "https://example.com/", "capture_id": 37},
+    )
+
+    assert response.status_code == 200
+    assert observed == [37]

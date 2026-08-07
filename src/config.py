@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from src.services.telemetry import CaptureContextFilter, JsonLogFormatter
+
 
 def _package_version() -> str:
     """Resolve the installed package version; ``pyproject.toml`` is the single source."""
@@ -126,11 +128,24 @@ class Settings(BaseSettings):
         default=Path("crawl-policy.db"),
         description="Shared SQLite ledger for cross-process crawl turns and slot leases",
     )
+    metrics_path: Path | None = Field(
+        default=None,
+        description=("Optional shared SQLite path for cross-process Prometheus metric aggregates"),
+    )
     crawl_slot_lease_seconds: float = Field(
         default=120.0,
         ge=1,
         le=3600,
         description="Crash-recovery lifetime for a shared per-domain capture slot",
+    )
+    scheduler_claim_lease_seconds: float = Field(
+        default=7200.0,
+        ge=120,
+        le=86400,
+        description=(
+            "Crash-recovery lifetime for a claimed scheduled refetch; keep above the "
+            "maximum crawl wait plus capture deadline"
+        ),
     )
     crawl_max_depth_limit: int = Field(
         default=5,
@@ -202,7 +217,7 @@ def configure_logging(level: str | None = None) -> None:
     ``logging.basicConfig`` is a no-op when the root logger already has
     handlers, so repeated calls (tests, app factories) are safe.
     """
-    logging.basicConfig(
-        level=level or settings.log_level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    handler = logging.StreamHandler()
+    handler.addFilter(CaptureContextFilter())
+    handler.setFormatter(JsonLogFormatter())
+    logging.basicConfig(level=level or settings.log_level, handlers=[handler])

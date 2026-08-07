@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Iterator
 from typing import Annotated
 
@@ -18,8 +19,10 @@ from src.db.database import IDatabase, ScrapRow
 from src.db.factory import DatabaseFactory
 from src.services.capture_client import CaptureGateway, build_capture_gateway
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
+from src.services.telemetry import capture_context
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class ScrapeError(RuntimeError):
@@ -70,6 +73,8 @@ async def scrape(
     together; poll ``GET /captures/{capture_id}`` for the terminal outcome.
     """
     capture, _event_id = await run_in_threadpool(database.enqueue_capture, str(request.url))
+    with capture_context(capture.id):
+        logger.info("Accepted capture %s for asynchronous rendering", capture.id)
     return ScrapeAcceptedResponse(
         capture_id=capture.id,
         state=capture.state,

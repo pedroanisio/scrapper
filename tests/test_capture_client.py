@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 from src.application.capture_use_cases import capture_and_store
 from src.db.sqlite_db import SQLiteDB
 from src.services.capture import CaptureConfig, CaptureObservation, CaptureOutcome
-from src.services.capture_client import HttpCaptureGateway, LocalCaptureGateway
+from src.services.capture_client import HttpCaptureGateway, HttpValidators, LocalCaptureGateway
 
 
 class FakeResponse:
@@ -132,6 +132,52 @@ def test_http_capture_gateway_posts_url_and_reconstructs_observation() -> None:
     assert opener.call_args.kwargs["timeout"] == 95
     assert observation.outcome is CaptureOutcome.CAPTURED
     assert observation.content == "<main>ok</main>"
+
+
+def test_capture_gateways_round_trip_conditional_validators() -> None:
+    capture = MagicMock(
+        return_value=CaptureObservation(
+            outcome=CaptureOutcome.NOT_MODIFIED,
+            requested_url="https://example.com/",
+            http_status=304,
+            etag='"edition-7"',
+        )
+    )
+    validators = HttpValidators(etag='"edition-7"', last_modified="Wed, 21 Oct 2015 07:28:00 GMT")
+    local = LocalCaptureGateway(CaptureConfig(), deadline_seconds=37, capture=capture)
+
+    local_observation = local.capture("https://example.com/", validators=validators)
+
+    assert local_observation.outcome is CaptureOutcome.NOT_MODIFIED
+    assert capture.call_args.args[1].conditional_headers == (
+        ("If-None-Match", '"edition-7"'),
+        ("If-Modified-Since", "Wed, 21 Oct 2015 07:28:00 GMT"),
+    )
+
+    opener = MagicMock(
+        return_value=FakeResponse(
+            {
+                "outcome": "not_modified",
+                "requested_url": "https://example.com/",
+                "http_status": 304,
+                "etag": '"edition-7"',
+                "last_modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+            }
+        )
+    )
+    remote = HttpCaptureGateway("http://capture:5010", request_timeout=95, opener=opener)
+    remote_observation = remote.capture(
+        "https://example.com/", validators=validators, capture_id=37
+    )
+
+    assert json.loads(opener.call_args.args[0].data) == {
+        "url": "https://example.com/",
+        "etag": '"edition-7"',
+        "last_modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+        "capture_id": 37,
+    }
+    assert remote_observation.http_status == 304
+    assert remote_observation.etag == '"edition-7"'
 
 
 def test_http_capture_evidence_survives_gateway_and_persistence(tmp_path: Path) -> None:

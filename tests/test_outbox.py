@@ -7,6 +7,7 @@ import pytest
 
 from src.domain.capture_job import OutboxEvent
 from src.services.outbox import OutboxDispatcher
+from src.services.telemetry import current_capture_id
 from src.workers.outbox_worker import run_outbox_worker
 
 
@@ -34,6 +35,22 @@ def test_outbox_dispatcher_marks_event_published_only_after_broker_accepts_it() 
     publisher.publish_message.assert_awaited_once_with("scrape_queue", pending_event().payload)
     database.mark_outbox_published.assert_called_once_with(11)
     database.mark_outbox_failed.assert_not_called()
+
+
+def test_outbox_dispatcher_scopes_publication_to_envelope_capture_id() -> None:
+    observed: list[int | None] = []
+
+    async def publish(_topic: str, _payload: str) -> None:
+        observed.append(current_capture_id())
+
+    database = MagicMock()
+    database.list_pending_outbox_events.return_value = [pending_event()]
+    publisher = MagicMock()
+    publisher.publish_message = AsyncMock(side_effect=publish)
+
+    asyncio.run(OutboxDispatcher(database, publisher).dispatch_once(limit=1))
+
+    assert observed == [3]
 
 
 def test_outbox_dispatcher_retains_failed_event_for_a_later_retry() -> None:

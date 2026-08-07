@@ -26,6 +26,7 @@ from src.services.capture import (
     CaptureOutcome,
     _failure,
     classify_rendered_page,
+    describe_exception,
 )
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
 from src.services.user_agent import UserAgentProvider
@@ -155,7 +156,12 @@ def _capture_page_playwright_sync(
                 blocked_url = exc.url
             route.abort("blockedbyclient")
         else:
-            route.continue_()
+            if request_url == url and config.conditional_headers:
+                headers = dict(getattr(route.request, "headers", {}) or {})
+                headers.update(dict(config.conditional_headers))
+                route.continue_(headers=headers)
+            else:
+                route.continue_()
 
     try:
         driver = playwright_factory()
@@ -171,7 +177,7 @@ def _capture_page_playwright_sync(
                     page.set_default_timeout(config.page_load_timeout * 1000)
                     page.route(_ROUTE_PATTERN, route_request)
 
-                    navigated = _navigate(
+                    navigated, response = _navigate(
                         page,
                         url,
                         config=config,
@@ -213,6 +219,28 @@ def _capture_page_playwright_sync(
                             message="Navigation ended at a non-public destination.",
                         )
 
+                    http_status = getattr(response, "status", None)
+                    http_status = http_status if isinstance(http_status, int) else None
+                    response_headers = getattr(response, "headers", {}) if response else {}
+                    response_headers = (
+                        response_headers if isinstance(response_headers, dict) else {}
+                    )
+                    lowered_headers = {
+                        str(name).lower(): str(value) for name, value in response_headers.items()
+                    }
+                    etag = lowered_headers.get("etag")
+                    last_modified = lowered_headers.get("last-modified")
+                    if http_status == 304:
+                        return CaptureObservation(
+                            outcome=CaptureOutcome.NOT_MODIFIED,
+                            requested_url=url,
+                            final_url=final_url,
+                            elapsed_seconds=max(0.0, clock() - started),
+                            http_status=http_status,
+                            etag=etag,
+                            last_modified=last_modified,
+                        )
+
                     content = str(page.content() or "")
                     if not content:
                         return _failure(
@@ -231,6 +259,9 @@ def _capture_page_playwright_sync(
                         title=str(page.title() or ""),
                         content=content,
                         elapsed_seconds=max(0.0, clock() - started),
+                        http_status=http_status,
+                        etag=etag,
+                        last_modified=last_modified,
                     )
                 finally:
                     context.close()
@@ -246,7 +277,7 @@ def _capture_page_playwright_sync(
             started=started,
             clock=clock,
             error_code="capture_failed",
-            message=f"Capture process failed: {type(exc).__name__}.",
+            message=f"Capture process failed: {describe_exception(exc)}",
         )
 
 
@@ -257,17 +288,17 @@ def _navigate(
     config: CaptureConfig,
     sleeper: Callable[[float], None],
     blocked: Callable[[], str | None],
-) -> bool:
+) -> tuple[bool, Any | None]:
     """Load the page with bounded retries, stopping early on a policy block."""
     for attempt in range(config.navigation_retries):
         try:
-            page.goto(url, wait_until="domcontentloaded")
+            response = page.goto(url, wait_until="domcontentloaded")
         except Exception:
             logger.warning("Playwright navigation attempt failed for %s", url, exc_info=True)
         else:
-            return blocked() is None
+            return blocked() is None, response
         if blocked() is not None:
-            return False
+            return False, None
         if attempt + 1 < config.navigation_retries:
             sleeper(config.retry_delay)
-    return False
+    return False, None

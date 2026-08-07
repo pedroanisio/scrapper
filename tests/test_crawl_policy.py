@@ -18,6 +18,7 @@ from src.services.crawl_policy import (
     SqliteCrawlLedger,
     registrable_domain,
 )
+from src.services.telemetry import metrics
 
 
 class FakeClock:
@@ -93,6 +94,26 @@ def test_second_request_to_the_same_domain_waits_the_remaining_delay(
 
     assert waited == pytest.approx(3.0)
     assert clock.slept == [pytest.approx(3.0)]
+
+
+def test_nonzero_crawl_wait_is_recorded_as_a_metric(
+    ledger: SqliteCrawlLedger, clock: FakeClock
+) -> None:
+    metrics.reset()
+    try:
+        policy = CrawlPolicy(
+            ledger=ledger,
+            default_delay=5.0,
+            clock=clock.time,
+            sleeper=clock.sleep,
+        )
+        policy.wait_for_turn("https://example.org/first")
+
+        policy.wait_for_turn("https://example.org/second")
+
+        assert "crawl_delay_wait_seconds_sum 5.0" in metrics.render_prometheus()
+    finally:
+        metrics.reset()
 
 
 def test_no_wait_once_the_delay_has_already_elapsed(

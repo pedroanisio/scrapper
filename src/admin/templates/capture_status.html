@@ -42,6 +42,13 @@
   <p><a href="{{ url_for('scrap_detail', scrap_id=capture.scrap_id) }}">Open stored capture →</a></p>
 {% elif capture.state.value in ('queued', 'navigating') %}
   <p class="muted">The worker is still processing this capture. This page refreshes automatically.</p>
+  <p><a href="{{ url_for('capture_status', capture_id=capture.id) }}">Refresh now</a></p>
+  <noscript>
+    <p class="muted">
+      Automatic refresh requires JavaScript. Use “Refresh now” to check the
+      current state.
+    </p>
+  </noscript>
   <script>setTimeout(() => window.location.reload(), 3000);</script>
 {% endif %}
 {% endblock %}

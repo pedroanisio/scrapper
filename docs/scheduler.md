@@ -214,6 +214,14 @@ curl http://localhost:5006/api/schedules/1/runs
 previously stored body. Follow `capture_id` to
 `GET /api/captures/{id}` for the full durable state, or `content_id` to the
 stored HTML and extracted text.
+<!-- ANCHOR:conditional-revalidation -->
+## Conditional HTTP revalidation
+
+Before a scheduled refetch, the service loads the latest capture for that exact URL. Available validators are sent on the main document request as `If-None-Match` and `If-Modified-Since`; subresource requests never inherit them. A `304 Not Modified` response records the HTTP status and validators, classifies the attempt as `not_modified`, and reuses the previous `content_id` without rendering, storing a second body, or re-running extraction. A 304 without a prior stored body fails closed as `not_modified_without_prior`.
+
+A normal `200` response still uses whole-body SHA-256 as a fallback because validators may be absent or incorrect. Its response `ETag` and `Last-Modified` values are persisted on the capture for the next scheduled attempt and exposed through REST and MCP capture metadata.
+
+Scheduled and queue-driven work use the same robots cache and cross-process crawl ledger. The effective turn delay is `max(site Crawl-delay, configured delay)`: an operator setting cannot tighten a site's declared delay, and a shorter site delay cannot weaken the configured floor.
 
 ---
 
@@ -256,9 +264,9 @@ The repository's `docker-compose.yml` already includes this service:
         condition: service_healthy
 ```
 
-> **Run exactly one scheduler_worker replica.** Due-schedule selection is not
-> yet guarded by row-level locking, so two concurrent sweeps could both claim
-> the same slot and produce a duplicate capture record for one cron tick.
+> **PostgreSQL supports multiple scheduler workers.** Each sweep atomically claims due rows with `FOR UPDATE SKIP LOCKED`, and completion is accepted only from the worker that still owns the expiring claim. Set `SCHEDULER_CLAIM_LEASE_SECONDS` above the maximum crawl wait plus browser deadline so a live attempt is not reclaimed. A crashed worker's rows become claimable after the lease.
+>
+> **SQLite remains a single-worker deployment.** It cannot provide an equivalent cross-process row claim, so run exactly one scheduler worker when `DATABASE_TYPE=sqlite`.
 
 Text extraction for fresh bodies is enqueued through the existing outbox, so
 `outbox_worker` and `scraper_worker` must be running for scheduled captures to
@@ -305,7 +313,7 @@ schedule_runs      id, schedule_id -> refetch_schedules(id) ON DELETE CASCADE,
 
 These are real constraints of the current implementation, not planned features:
 
-- **Single-replica only.** No row-level locking on due selection (see above).
+- **SQLite single-worker only.** PostgreSQL coordinates concurrent replicas with leased row claims; SQLite deployments must run exactly one scheduler worker.
 - **UTC only.** No per-schedule timezone; DST-aligned local cadences are not
   expressible.
 - **No cron extensions.** `@daily`, `L`, `W`, `#`, and seconds-resolution

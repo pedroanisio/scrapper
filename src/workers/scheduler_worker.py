@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
+from functools import lru_cache
 from typing import Protocol
 
 from src.config import configure_logging, settings
@@ -43,6 +44,38 @@ class SweepScheduler(Protocol):  # pragma: no cover - structural typing contract
 
 class Closable(Protocol):  # pragma: no cover - structural typing contract
     def close(self) -> None: ...
+
+
+@lru_cache(maxsize=1)
+def get_crawl_ledger() -> SqliteCrawlLedger:
+    """Open the process-local handle to the deployment-shared policy ledger."""
+    return SqliteCrawlLedger(settings.crawl_ledger_path)
+
+
+@lru_cache(maxsize=1)
+def get_crawl_policy() -> CrawlPolicy:
+    """Build scheduled-fetch pacing with the persisted robots delay override."""
+    ledger = get_crawl_ledger()
+
+    def robots_delay(domain: str) -> float | None:
+        recorded = ledger.get_crawl_delay(domain)
+        return None if recorded is None else max(settings.crawl_delay_seconds, recorded)
+
+    return CrawlPolicy(
+        ledger=ledger,
+        default_delay=settings.crawl_delay_seconds,
+        delay_for_domain=robots_delay,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_domain_limiter() -> DomainConcurrencyLimiter:
+    """Build the shared per-domain in-flight capture limiter."""
+    return DomainConcurrencyLimiter(
+        max_per_domain=settings.max_concurrent_per_domain,
+        ledger=get_crawl_ledger(),
+        lease_ttl=settings.crawl_slot_lease_seconds,
+    )
 
 
 async def run_scheduler_worker(
@@ -85,17 +118,15 @@ async def main() -> None:  # pragma: no cover - process entrypoint
     logger.info("Scheduler worker started; polling for due refetch schedules")
     database = DatabaseFactory.from_settings(settings)
     ensure_schedule_schema(database)
-    crawl_ledger = SqliteCrawlLedger(settings.crawl_ledger_path)
     scheduler = RefetchScheduler(
-        build_schedule_repository(database),
+        build_schedule_repository(
+            database,
+            claim_lease_seconds=settings.scheduler_claim_lease_seconds,
+        ),
         database=database,  # type: ignore[arg-type]
         gateway=build_capture_gateway(settings),
-        crawl_policy=CrawlPolicy(ledger=crawl_ledger, default_delay=settings.crawl_delay_seconds),
-        limiter=DomainConcurrencyLimiter(
-            max_per_domain=settings.max_concurrent_per_domain,
-            ledger=crawl_ledger,
-            lease_ttl=settings.crawl_slot_lease_seconds,
-        ),
+        crawl_policy=get_crawl_policy(),
+        limiter=get_domain_limiter(),
     )
     await run_scheduler_worker(scheduler, database=database)
 

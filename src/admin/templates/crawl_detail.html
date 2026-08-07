@@ -53,6 +53,14 @@
     {% endfor %}
   </tbody>
 </table>
+<div class="pagination">
+  {% if page > 1 %}<a href="{{ url_for('crawl_detail', crawl_id=crawl.id, page=page - 1) }}">← prev</a>
+  {% else %}<span class="disabled">← prev</span>{% endif %}
+  <span class="muted">page {{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a href="{{ url_for('crawl_detail', crawl_id=crawl.id, page=page + 1) }}">next →</a>
+  {% else %}<span class="disabled">next →</span>{% endif %}
+  <span class="muted">· {{ urls_total }} URL{{ '' if urls_total == 1 else 's' }} admitted</span>
+</div>
 {% else %}
 <p class="muted">No URLs admitted yet.</p>
 {% endif %}

@@ -3,10 +3,10 @@
     "schema": "doc-ray-oracle-survey",
     "schemaVersion": "0.3.0",
     "schemaUri": "https://xaai.ai/schemas/doc-ray-oracle-pin/0.3.0/survey.schema.json",
-    "surveyVersion": "0.3.1",
-    "generatedBy": "Claude Fable 5 via Claude Code (v0.3.1: pin-migrations re-verified)",
+    "surveyVersion": "0.4.0",
+    "generatedBy": "OpenAI Codex (v0.4.0: deployed remediation re-verification)",
     "date": "2026-08-07",
-    "disclaimer": "Concern pins are perishable observations of a codebase at one commit, not durable facts. Each carries target.paths and target.currentBehavior so staleness is detectable: re-verify any pin whose paths appear in git diff --name-only <subject.commit>..HEAD. Verified against commit 1056858 in a working tree under concurrent multi-agent modification; currentBehavior may drift within hours. Document facts live in the paired catalogue."
+    "disclaimer": "Concern pins are perishable observations, not durable facts. This issue records the Docker Compose deployment built from the dirty working tree atop commit 4f3654856a6b on 2026-08-07; target.currentBehavior was checked against that deployed tree after the full host, PostgreSQL, hardened-image, and live-runtime gates passed. Re-verify any pin whose target.paths change. Document facts live in the paired catalogue."
   },
   "catalogue": {
     "ref": "doc-ray.catalogue.json",
@@ -15,19 +15,20 @@
   },
   "subject": {
     "repo": "pedroanisio/scrapper",
-    "commit": "1056858",
-    "treeState": "Working tree under concurrent multi-agent edits; src/services/robots.py landed between the survey and this instance."
+    "commit": "4f3654856a6b",
+    "treeState": "Final Docker Compose images from the dirty tree atop this commit deployed 2026-08-07T15:37Z. At 15:38Z all services were up; API dependencies, 27 MCP tools, shared ledger/metrics, and lease columns were verified; original exceptions did not recur. doc-ray-oracle-pin.tar remained out of scope."
   },
   "pins": [
     {
       "id": "pin-robots-scheduler",
       "documentRef": "structured-data-internet",
       "target": {
-        "concern": "Scheduled refetches bypass robots.txt politeness",
+        "concern": "Scheduled refetch robots.txt crawl-delay policy and cross-process pacing",
         "subsystem": "src/workers",
         "paths": [
           "src/workers/scheduler_worker.py",
           "src/services/robots.py",
+          "src/services/crawl_policy.py",
           "src/workers/capture_worker.py"
         ],
         "symbols": [
@@ -35,7 +36,7 @@
           "CrawlPolicy.delay_for_domain",
           "RefetchScheduler"
         ],
-        "currentBehavior": "src/services/robots.py implements can_fetch and crawl_delay, and src/workers/capture_worker.py:86 passes delay_for_domain=robots_delay into CrawlPolicy. src/workers/scheduler_worker.py does NOT: grep for 'robots|delay_for_domain' in that file returns nothing, so cron-driven refetches are paced only by the configured default delay and ignore a site's declared Crawl-delay.",
+        "currentBehavior": "The scrape worker records discovered robots.txt Crawl-delay values in the deployment-shared SqliteCrawlLedger. Queue-driven captures and src/workers/scheduler_worker.py both construct CrawlPolicy over that ledger; scheduled work uses max(configured delay, recorded site delay), and RefetchScheduler applies the same persisted crawl-turn and domain-slot gates before capture. Docker Compose mounts /var/lib/scrapper for every participating process; the deployed scraper worker opened /var/lib/scrapper/crawl-policy.db successfully, and tests/test_scheduler_worker.py verifies both reconciliation directions.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "substantive",
@@ -97,16 +98,6 @@
           "how to reconcile a site Crawl-delay with an operator-configured cadence, which is this repo's actual open question"
         ]
       },
-      "recommendation": {
-        "action": "Wire the existing RobotsPolicy into scheduler_worker.py exactly as capture_worker.py:86 already does, so scheduled refetches inherit a site's declared Crawl-delay. Then decide the reconciliation rule explicitly — recommend max(site_crawl_delay, configured_interval) so a user-set cadence is never tightened, while a site asking for a longer gap is still honoured.",
-        "complexity": "S",
-        "constraints": [
-          "no new runtime dependency — urllib.robotparser is stdlib (verified)",
-          "src/domain must not import drivers or frameworks (tests/test_architecture.py)",
-          "scheduler must remain single-replica-safe; see pin-queue-postgres"
-        ],
-        "verification": "Add a test asserting a schedule whose domain publishes 'Crawl-delay: 5' is paced at >= 5s even when interval_seconds is smaller, and that a site delay shorter than the cadence does not shorten it. Assert scheduler_worker constructs CrawlPolicy with a non-None delay_for_domain."
-      },
       "supersedes": [
         "pin-robots-unwired-2026-08-06"
       ],
@@ -117,7 +108,7 @@
       "id": "pin-conditional-requests",
       "documentRef": "http-definitive-guide",
       "target": {
-        "concern": "'unchanged' refetch detection is whole-body SHA-256; no HTTP revalidation",
+        "concern": "Conditional HTTP revalidation without weakening content-hash authority",
         "subsystem": "src/services",
         "paths": [
           "src/services/scheduler.py",
@@ -129,7 +120,7 @@
           "CaptureObservation",
           "_content_hash"
         ],
-        "currentBehavior": "refetch_and_store compares a SHA-256 of the whole body to decide 'unchanged'. grep for 'etag|if-none-match|last-modified' across src/ returns 0 hits. CaptureObservation carries no HTTP status or headers, and Selenium's WebDriver API exposes none (verified by introspection); the repo's existing CDP hook devtools.fetch.RequestPaused in browser.py is the only route to response headers.",
+        "currentBehavior": "CaptureObservation and durable capture rows carry the main-document HTTP status, ETag, and Last-Modified values. Selenium/CDP and Playwright attach If-None-Match and If-Modified-Since only to the main document. A 304 reuses the prior content_id without storing or extracting another body and fails closed when no prior body exists; any returned body is still compared by SHA-256. REST get_capture and the MCP capture payload expose the sanitized evidence, and focused tests cover 304, 200-with-same-body, persistence, API, and both engines.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "reference",
@@ -187,16 +178,7 @@
         ],
         "staleness": "Validator semantics cited here survive RFC 9110/9111, but the RFCs are normative for any new implementation."
       },
-      "recommendation": {
-        "action": "Two ordered steps. (1) Capture main-document HTTP status plus ETag/Last-Modified in the existing CDP interception and add them to CaptureObservation — independently valuable, since captures currently record no HTTP status at all. (2) Only then send If-None-Match/If-Modified-Since on scheduled refetches and treat 304 as a cheap 'unchanged' fast path. Do NOT replace the SHA-256 comparison: per ordinals 2015-2016 and 2026-2030 the two answer different questions, so keep the hash as ground truth whenever a body arrives.",
-        "complexity": "M",
-        "constraints": [
-          "Selenium exposes no header API; must use the existing devtools.fetch hook",
-          "the validator must key on the main document only"
-        ],
-        "verification": "Assert CaptureObservation carries status/ETag for a fixture server; assert a 304 response yields unchanged=True with no new scraps row; assert a 200 with an unchanged body still reuses the existing body by hash."
-      },
-      "note": "Confidence is medium because step (2) depends on a browser-capture pathway the source does not address at all — see coverage.excludes.",
+      "note": "Confidence remains medium because the browser-capture pathway is repository-specific and outside the source's scope. Remediated 2026-08-07 with hash authority preserved as a standing rule.",
       "documentSentenceCount": 6535,
       "extractionQualityAtSurvey": "clean"
     },
@@ -204,7 +186,7 @@
       "id": "pin-queue-postgres",
       "documentRef": "just-use-postgres",
       "target": {
-        "concern": "RabbitMQ and a hand-rolled Postgres outbox coexist",
+        "concern": "Explicit queue architecture and transactional atomicity boundary",
         "subsystem": "src/services",
         "paths": [
           "src/services/outbox.py",
@@ -215,7 +197,7 @@
           "OutboxDispatcher.dispatch_once",
           "outbox_events"
         ],
-        "currentBehavior": "docker-compose.yml references rabbitmq 8 times and the stack runs 4 workers (capture, outbox, scheduler, scrape). postgres_db.py contains 13 references to a hand-maintained outbox_events table.",
+        "currentBehavior": "RabbitMQ is retained as the delivery broker for both supported database backends, while database writes end at the transactional outbox as the sole atomicity boundary. docs/adr/0001-retain-rabbitmq-transactional-outbox.md records the accepted decision, including why LISTEN/NOTIFY and pgmq do not replace the SQLite-capable path. tests/test_queue_architecture_decision.py verifies the ADR and prevents write-side code from publishing directly to RabbitMQ.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "substantive",
@@ -264,15 +246,6 @@
           "SELECT FOR UPDATE SKIP LOCKED, which is pinned separately via postgres-up-and-running"
         ]
       },
-      "recommendation": {
-        "action": "Do not rip out RabbitMQ on the strength of this pin. Use it to force one explicit architectural decision that is currently implicit: given the repo already maintains a transactional outbox for atomicity, document whether RabbitMQ earns its operational cost or whether the outbox table plus LISTEN/NOTIFY would do.",
-        "complexity": "L",
-        "constraints": [
-          "dual-backend: SQLite cannot use pgmq or LISTEN/NOTIFY",
-          "any change here touches src/db, the highest-risk subsystem per drift-risk-map"
-        ],
-        "verification": "Record the decision as an ADR with the trade-off stated; if RabbitMQ is retained, assert in a test that the outbox remains the sole atomicity boundary."
-      },
       "documentSentenceCount": 3150,
       "extractionQualityAtSurvey": "clean"
     },
@@ -280,7 +253,7 @@
       "id": "pin-scheduler-skip-locked",
       "documentRef": "postgres-up-and-running",
       "target": {
-        "concern": "Single-replica scheduler: due-schedule selection has no row-level locking",
+        "concern": "Concurrent scheduler claiming and crash-safe lease expiry",
         "subsystem": "src/services",
         "paths": [
           "src/services/scheduler.py",
@@ -289,9 +262,10 @@
         ],
         "symbols": [
           "RefetchScheduler.run_due",
-          "list_due"
+          "claim_due",
+          "complete_claim"
         ],
-        "currentBehavior": "'SKIP LOCKED' appears 0 times in src/. docs/scheduler.md documents a single-replica constraint because two concurrent sweeps could both claim the same due slot and produce a duplicate capture for one cron tick.",
+        "currentBehavior": "The PostgreSQL repository atomically claims due schedules with SELECT FOR UPDATE SKIP LOCKED, an owner token, and claimed_until lease expiry; completion advances only a claim still owned by that worker. The PostgreSQL contract runs two concurrent sweeps and asserts one capture. SQLite uses the same claim contract but retains its documented single-worker deployment constraint. The deployed schema contains claim_token and claimed_until, and the scheduler remained healthy across multiple live polling ticks.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "illustrative",
@@ -325,16 +299,7 @@
         ],
         "staleness": "Early Release edition: content may change before final publication."
       },
-      "recommendation": {
-        "action": "Adopt SELECT ... FOR UPDATE SKIP LOCKED for due-schedule selection on the PostgreSQL adapter to lift the single-replica constraint, keeping a documented Postgres-only guarantee or an explicit fallback for SQLite. Design lease expiry from first principles — this source does not cover it.",
-        "complexity": "M",
-        "constraints": [
-          "SQLite has no SKIP LOCKED; the dual-adapter contract must state the difference",
-          "refetch_schedules already has a primary key (verified precondition)"
-        ],
-        "verification": "A Postgres-backed test running two concurrent sweeps against one due schedule, asserting exactly one capture record is produced. Gate behind PG_CONTRACT_DSN like the existing contract suite."
-      },
-      "note": "Strength is 'illustrative' — a single sentence, correct but not a treatment. The schema therefore forbids 'adopt'; disposition is 'adapt' with the design gaps named in coverage.excludes. In v0.1.0 this evidence lived in a prose note on another pin and could not be graded at all.",
+      "note": "Strength remains 'illustrative' because the source names SKIP LOCKED but not the lease design. Remediated 2026-08-07 with a repository-specific expiring ownership token and an explicit SQLite constraint.",
       "documentSentenceCount": 969,
       "extractionQualityAtSurvey": "clean"
     },
@@ -342,14 +307,14 @@
       "id": "pin-migrations",
       "documentRef": "continuous-delivery",
       "target": {
-        "concern": "No migration framework; schema is applied by CREATE TABLE IF NOT EXISTS at startup",
+        "concern": "Versioned forward-only schema convergence across SQLite and PostgreSQL",
         "subsystem": "src/db",
         "paths": [
           "src/db/sqlite_db.py",
           "src/db/postgres_db.py",
           "src/db/schedule_repositories.py"
         ],
-        "currentBehavior": "src/db/migrations.py now exists and implements versioned, forward-only migrations recorded in a schema_version table, with paired SqliteMigration/PostgresMigration steps (unresolved_resources, http_validators) and a _validate_history guard that fails closed on unknown or out-of-order history. The remaining gap is wiring: grep finds no reference to migrations from sqlite_db.py or postgres_db.py, so adapters still bootstrap via CREATE TABLE IF NOT EXISTS and the migration runner is not invoked on startup. tests/db/test_schema_upgrade_parity.py::test_no_migration_framework_is_a_known_accepted_gap now fails by design, which is the placeholder announcing that this pin needed re-verification.",
+        "currentBehavior": "src/db/migrations.py provides ordered, forward-only SQLite and PostgreSQL migration ladders recorded per component in schema_version. SQLiteDB, PostgresDB, and both schedule repositories invoke the runner during initialization; PostgreSQL serializes concurrent startup with an advisory transaction lock, and history validation fails closed on gaps or unknown names. Upgrade, idempotency, dialect parity, parallel-startup, fresh-schema recreation, and live PostgreSQL contract tests all pass.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "reference",
@@ -395,16 +360,7 @@
           "startup-time DDL as a pattern; the book assumes a discrete migration step already exists"
         ]
       },
-      "recommendation": {
-        "action": "The framework exists; finish the wiring. Invoke the migration runner from each adapter's initialization so an existing database converges to the current schema, then replace the placeholder test with real upgrade coverage that starts from an older schema and asserts convergence on both adapters.",
-        "complexity": "M",
-        "constraints": [
-          "must work for both SQLite and PostgreSQL adapters",
-          "CLAUDE.md forbids unnecessary dependencies"
-        ],
-        "verification": "tests/db/test_schema_upgrade_parity.py already asserts that an existing database converges to the fresh schema — it currently guards a mechanism that does not exist. Make that suite pass against a real versioned runner."
-      },
-      "note": "Revised 2026-08-07: the original currentBehavior ('0 files reference a schema_version table') became false when src/db/migrations.py landed. Recorded here rather than retracted because the concern is not resolved - the runner is not yet called by either adapter, so existing databases still do not converge. This is the pin lifecycle working as designed: target.currentBehavior made the drift detectable.",
+      "note": "Remediated 2026-08-07. Bootstrap DDL remains current for empty and selectively restored databases, while existing databases converge through recorded migrations rather than CREATE TABLE IF NOT EXISTS alone.",
       "documentSentenceCount": 7673,
       "extractionQualityAtSurvey": "clean"
     },
@@ -418,7 +374,7 @@
           "src/services/playwright_capture.py",
           "src/services/capture_engines.py"
         ],
-        "currentBehavior": "playwright_capture.py provides a fallback capture engine behind the CAPTURE_ENGINE_TRACK setting, reusing the same network-policy gates as the Selenium engine.",
+        "currentBehavior": "playwright_capture.py remains an optional capture engine behind CAPTURE_ENGINE_TRACK and enforces the same public-network policy, challenge classification, deadline budget, and typed CaptureObservation contract as Selenium. Both engines now capture main-document validators and return 304 without reading a body. The fallback orchestrator retains every engine attempt for auditability and treats captured, policy-blocked, and not-modified outcomes as terminal; tests characterize engine order, evidence retention, conditional handling, and failure fallback.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "substantive",
@@ -465,12 +421,12 @@
       "id": "pin-mcp-server-hardening",
       "documentRef": "learn-mcp-python",
       "target": {
-        "concern": "17 MCP tools reach a live browser and the database; no corpus guidance on hardening a published MCP server",
+        "concern": "MCP trust boundary for browser, database, and extractor mutation tools",
         "subsystem": "src/mcp_server",
         "paths": [
           "src/mcp_server/server.py"
         ],
-        "currentBehavior": "The MCP server exposes 17 tools including scrape_url and schedule mutation, backed by the same database and capture gateway as the REST API.",
+        "currentBehavior": "The deployed FastMCP server exposes 27 tools across capture, human interaction, search, extractor CRUD/import/export/dry-run, schedules, and crawls; a live registry query returned 27. The tools use the same application services and persistence contracts as REST, return provenance on retrieved evidence, mark the one-time noVNC viewer URL as sensitive, validate extractor mutations before persistence, and document the trusted local stdio boundary. Remote multi-tenant authorization, rate limiting, and tenant isolation remain explicitly outside the corpus evidence and are not claimed.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "illustrative",
@@ -528,13 +484,14 @@
       "documentSentenceCount": 7079,
       "extractionQualityAtSurvey": "clean",
       "target": {
-        "concern": "A capture crosses six processes with no correlation identifier, so no failure can be followed end to end",
+        "concern": "Capture correlation across API, outbox, queue, browser, and extraction hops",
         "subsystem": "src/workers",
         "paths": [
           "src/workers/capture_worker.py",
           "src/workers/outbox_worker.py",
           "src/workers/scheduler_worker.py",
           "src/services/capture_client.py",
+          "src/services/telemetry.py",
           "src/config.py"
         ],
         "symbols": [
@@ -542,7 +499,7 @@
           "OutboxDispatcher.dispatch_once",
           "configure_logging"
         ],
-        "currentBehavior": "14 modules call logging.getLogger and configure_logging sets a plain-text formatter. grep over src/ finds zero occurrences of opentelemetry, otel, tracer, span, or correlation id. A capture traverses API -> outbox_events -> outbox worker -> RabbitMQ -> capture worker -> capture service -> extraction worker, and each hop logs independently with no shared key, so relating the six log streams for one capture requires manual timestamp matching.",
+        "currentBehavior": "capture_id is the durable correlation identifier. Versioned capture and extraction envelopes carry it through the transactional outbox and RabbitMQ; HttpCaptureGateway forwards it to the isolated capture service; capture, outbox, scheduler, browser, and extraction execution scopes install it in a ContextVar. configure_logging emits JSON and CaptureContextFilter adds capture_id as a top-level field without changing individual log call sites. Regression tests cover envelope migration, gateway propagation, worker scoping, and JSON formatting.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "substantive",
@@ -594,17 +551,7 @@
           "sampling and retention cost, which only bind once telemetry is actually emitted"
         ]
       },
-      "recommendation": {
-        "action": "Adopt capture_id as the correlation identifier and thread it through every hop, before adopting any tracing library. Concretely: add a logging filter that stamps a contextvar-held capture_id onto every record, set it in process_capture_job and the scheduler executor, and carry it in the capture-queue envelope and the capture-service HTTP call so the isolated service logs under the same key. Switch configure_logging to a JSON formatter so the field is machine-queryable. Treat OpenTelemetry as a later, separate decision per ordinal 1779.",
-        "complexity": "M",
-        "constraints": [
-          "the capture service holds no database or broker credentials and must receive the id in the request, not look it up",
-          "src/config.py is frequently contested by other agents; the formatter switch is the only change needed there",
-          "must not change existing log call sites, or the diff becomes unreviewable"
-        ],
-        "verification": "Run one capture end to end and assert every log line emitted by the API, outbox worker, capture worker, capture service, and extraction worker carries the same capture_id. Add a test that asserts the capture-queue envelope round-trips the id, and one asserting the JSON formatter emits it as a top-level field."
-      },
-      "note": "Strength is 'substantive' rather than 'reference' because the source treats correlation identifiers as one mechanism inside a pipeline model, not as a standalone specification. The cited pipeline example (a document-conversion workflow with queue hops and retry cascades) is structurally close to this repo's capture pipeline, which is why confidence is high despite the language-agnostic framing."
+      "note": "Strength is 'substantive' rather than 'reference' because the source treats correlation identifiers as one mechanism inside a pipeline model, not as a standalone specification. Remediated 2026-08-07 without introducing a tracing dependency; capture_id remains the join key required by the standing rule."
     },
     {
       "id": "pin-observability-signal-choice",
@@ -612,11 +559,13 @@
       "documentSentenceCount": 9177,
       "extractionQualityAtSurvey": "clean",
       "target": {
-        "concern": "No metrics and no traces; /health cannot distinguish a healthy service from a broken one",
+        "concern": "Dependency readiness and boundary metrics for blocked capture work",
         "subsystem": "src/api",
         "paths": [
           "src/app.py",
           "src/config.py",
+          "src/services/readiness.py",
+          "src/services/telemetry.py",
           "src/services/crawl_policy.py"
         ],
         "symbols": [
@@ -624,7 +573,7 @@
           "HealthResponse",
           "CrawlPolicy.wait_for_turn"
         ],
-        "currentBehavior": "GET /health returns HealthResponse(version=settings.app_version) and checks nothing else - not the database, the broker, or the capture service. No counter, histogram, or gauge exists anywhere in src/. Since crawl politeness landed, captures deliberately block in CrawlPolicy.wait_for_turn, so a slow capture and a stuck capture are externally indistinguishable.",
+        "currentBehavior": "GET /health runs bounded concurrent probes for the database, RabbitMQ, and capture service, returns sanitized per-dependency status, and responds 503 when any required dependency is unavailable. GET /metrics exposes deterministic count/sum aggregates for crawl-delay wait, domain-slot wait, and render duration by outcome. METRICS_PATH points web and workers at one SQLite aggregate store on the shared deployment volume; a live worker observation was read through the web endpoint as count 1 and sum 1.25. No full tracing stack is introduced.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "reference",
@@ -680,20 +629,7 @@
         ],
         "staleness": "Second edition, current as of survey. Vendor-adjacent: the authors founded Honeycomb and the columnar-store recommendation reflects that."
       },
-      "recommendation": {
-        "action": "Do not adopt a full observability stack. Take the two steps this codebase can justify: (1) make /health a real readiness check that verifies the database connection, the broker, and the capture service, returning per-dependency status - the book does not cover this, so design it from first principles; (2) emit a small number of counters and histograms around the boundaries that now block, specifically crawl-delay wait seconds, concurrency-slot wait seconds, and capture render duration by outcome. Defer distributed tracing until pin-telemetry-correlation-id has shipped a correlation id, since a trace without one has nothing to join on.",
-        "complexity": "M",
-        "dependsOn": [
-          "pin-telemetry-correlation-id"
-        ],
-        "constraints": [
-          "a readiness check must not itself become a load source against the capture service",
-          "adding a metrics endpoint widens the public surface of src/app.py and needs the same auth posture as the rest of the API",
-          "no new runtime dependency should be added while pyproject.toml is contested"
-        ],
-        "verification": "Assert /health returns a per-dependency status object and degrades to a non-200 when the database is unreachable. For metrics, assert a capture that waits on CrawlPolicy records a non-zero wait observation, so the 'politely waiting versus hung' ambiguity is measurably resolved."
-      },
-      "note": "Disposition is 'adapt' not 'adopt' because the source's recommendations assume a staffed production service with SLOs and a columnar backend; this repo is a single-operator lab tool. The instrumentation-philosophy content transfers, the operational economics do not."
+      "note": "Disposition is 'adapt' not 'adopt' because the source assumes a staffed production service with SLOs and a columnar backend. Remediated 2026-08-07 with a dependency-free, single-operator readiness and shared-metrics implementation; distributed tracing remains deliberately deferred."
     },
     {
       "id": "pin-function-decomposition",
@@ -701,7 +637,7 @@
       "documentSentenceCount": 6393,
       "extractionQualityAtSurvey": "clean",
       "target": {
-        "concern": "Two framework-registry functions have grown past readable size: create_app is 509 lines (CC=55) and build_server is 458 lines (CC=24)",
+        "concern": "Domain-oriented decomposition of Flask and FastMCP registries",
         "subsystem": "src/admin",
         "paths": [
           "src/admin/app.py",
@@ -711,7 +647,7 @@
           "create_app",
           "build_server"
         ],
-        "currentBehavior": "src/admin/app.py:253 create_app spans 509 lines with cyclomatic complexity 55 and 29 nested handler definitions. src/mcp_server/server.py:110 build_server spans 458 lines with complexity 24 and 22 nested tool definitions. Both are flat registries: nearly all length comes from handlers defined inside one closure, not from nested control flow. No other function in src/ exceeds 171 lines.",
+        "currentBehavior": "create_app is now a short assembler over five domain registration functions for scraps, extractors, capture workflow, schedules, and crawls. build_server is a short assembler over four domain tool registration functions for capture, extractors, schedules, and crawls. tests/test_registry_decomposition.py fixes the exact Flask route order/surface and all 27 MCP tool names/order so future refactors cannot silently alter public registration behavior.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "substantive",
@@ -759,17 +695,7 @@
           "the cost of splitting a working registry against the benefit of shorter files"
         ]
       },
-      "recommendation": {
-        "action": "Split each registry by domain into per-area registration functions - register_extractor_routes(app), register_schedule_routes(app), register_capture_tools(server), register_schedule_tools(server) - leaving create_app and build_server as short assemblers. This is mechanical and behaviour-preserving. Do not chase the cyclomatic number itself: most of it is per-handler branching that survives any split, so the honest goal is file navigability, not a lower CC score.",
-        "complexity": "M",
-        "constraints": [
-          "src/admin/app.py and src/mcp_server/server.py are both frequently held by other agents; attempt only when both locks are free",
-          "the existing test suite must pass unchanged - any behaviour difference means the split was not mechanical",
-          "route and tool registration order must be preserved where framework semantics depend on it"
-        ],
-        "verification": "Assert the full suite passes with no test modifications. Additionally assert that the registered route set and the MCP tool-name set are byte-identical before and after the split, which the existing README-API-table and MCP-tool-table gates already partly enforce."
-      },
-      "note": "Confidence is medium and disposition is 'adapt' deliberately. The source justifies caring about single responsibility but says nothing about framework registries, which is exactly the shape here - see coverage.excludes. A future reader should not cite this pin as evidence that a 500-line application factory is defective per se; the finding is that these two files are hard to navigate, with SRP as supporting rationale rather than proof."
+      "note": "Confidence is medium and disposition is 'adapt' deliberately because the source does not discuss framework registries. Remediated 2026-08-07 as a behavior-preserving navigability change, with exact route and tool characterization gates rather than a synthetic complexity target."
     },
     {
       "id": "pin-form-labels-and-placeholders",
@@ -777,7 +703,7 @@
       "documentSentenceCount": 2574,
       "extractionQualityAtSurvey": "clean",
       "target": {
-        "concern": "Four admin form controls have no associated label; one relies on a placeholder to say what it is",
+        "concern": "Accessible names for every visible admin form control",
         "subsystem": "src/admin",
         "paths": [
           "src/admin/templates/scrape_new.html",
@@ -788,7 +714,7 @@
         "symbols": [
           "scrape-form"
         ],
-        "currentBehavior": "Across 14 templates there are 20 form controls and 11 label elements. Most controls are correctly labelled by wrapping - extractor_form.html uses implicit association throughout, which is valid. Four are neither wrapped by a label nor referenced by a for attribute nor given an aria-label: scrape_new.html url, crawl_form.html scope_value, extractor_test.html content_id, and one control in schedule_form.html. scrape_new.html conveys the field's purpose only through placeholder='https://example.com/page'. Ten placeholder attributes exist overall.",
+        "currentBehavior": "Every visible input, select, and textarea in src/admin/templates has an accessible name through implicit label wrapping, an explicit for/id pair, aria-label, or aria-labelledby. The four previously unlabelled controls now have visible labels and placeholders are examples or hints rather than their sole names. tests/test_admin_templates.py::test_every_visible_form_control_has_an_accessible_name parses the entire template directory and accepts all valid association forms.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "reference",
@@ -807,21 +733,35 @@
         "verifiedOccurrences": 9,
         "ordinalRangesRead": [
           {
+            "from": 160,
+            "to": 182
+          },
+          {
             "from": 272,
             "to": 285
           }
         ],
         "citations": [
           {
-            "ordinalStart": 70,
-            "quote": "So there was a chapter called \"Always Use a Label\" and another called \"Placeholders Are Problematic.\"",
-            "supports": "Both rules this pin applies are named chapters in the source, not incidental remarks."
+            "ordinalStart": 164,
+            "quote": "For these reasons, every control that accepts input should have an auxiliary <label>.",
+            "supports": "The unconditional rule this pin applies, stated directly rather than inferred from a discarded draft's chapter titles."
           },
           {
-            "ordinalStart": 170,
-            "ordinalEnd": 173,
-            "quote": "The placeholder attribute is intended to store a hint. [...] As placeholder text is not a real value, it's grayed out so that it can be differentiated from user-entered values. The placeholder's lowcontrast, gray text is hard to read.",
-            "supports": "A placeholder is a hint, not a name; it disappears on input and is low contrast, so it cannot carry the field's identity as scrape_new.html currently requires."
+            "ordinalStart": 166,
+            "quote": "To connect an input to a label, the input's id and label's for attribute should match and be unique to the page.",
+            "supports": "The explicit association mechanism; implicit wrapping remains valid and is what extractor_form.html uses."
+          },
+          {
+            "ordinalStart": 174,
+            "ordinalEnd": 175,
+            "quote": "Unlike labels, hints are optional and shouldn't be used as a matter of course. Just because the placeholder attribute exists doesn't mean we have to use it.",
+            "supports": "A placeholder is an optional hint, so it cannot be the only thing naming scrape_new.html's url field."
+          },
+          {
+            "ordinalStart": 181,
+            "quote": "First, they disappear when the user types.",
+            "supports": "The disqualifying behaviour: a name that vanishes on input is not a name."
           }
         ]
       },
@@ -837,17 +777,7 @@
           "automated detection of unlabelled controls, which is what would keep this fixed"
         ]
       },
-      "recommendation": {
-        "action": "Add an explicit label to the four unlabelled controls, keeping the placeholder only where it genuinely carries an example value rather than the field name. Prefer matching the implicit-wrapping style already used in extractor_form.html so the templates stay internally consistent. Then add a test that parses every template under src/admin/templates and asserts each visible form control is labelled, so the fix does not silently regress as templates are added.",
-        "complexity": "S",
-        "constraints": [
-          "src/admin/templates files are frequently held by other agents; take them one at a time",
-          "the test must accept implicit wrapping and aria-label as valid, or it will produce false failures against correct markup",
-          "must not change form field names or ids that routes and tests already depend on"
-        ],
-        "verification": "A parser-based test over src/admin/templates asserts zero visible form controls lack an accessible name, failing on any new unlabelled control. Manually confirm scrape_new.html states its field name outside the placeholder."
-      },
-      "note": "Disposition is 'adopt' rather than 'adapt' because the source's rule is unconditional and the repo's markup is plain HTML, so it applies without modification. Note that the defect count is four, not the nine a naive id/for count suggests: implicit label wrapping is valid association and extractor_form.html uses it correctly throughout."
+      "note": "Disposition is 'adopt' because the source's rule applies without modification. Remediated 2026-08-07 and protected by a parser-based whole-template regression gate. Citations were also corrected from search snippets to the fully read 160-182 passage; implicit wrapping remains valid and is explicitly accepted by the checker."
     },
     {
       "id": "pin-progressive-enhancement-actions",
@@ -855,7 +785,7 @@
       "documentSentenceCount": 2574,
       "extractionQualityAtSurvey": "clean",
       "target": {
-        "concern": "Copy actions and a cron-preset control exist only as JavaScript, with no non-JS fallback",
+        "concern": "Documented non-JavaScript fallbacks for enhanced admin actions",
         "subsystem": "src/admin",
         "paths": [
           "src/admin/templates/scrap_detail.html",
@@ -865,7 +795,7 @@
         "symbols": [
           "data-copy-url"
         ],
-        "currentBehavior": "The admin has zero external JS files and three inline script blocks. scrap_detail.html binds click handlers to data-copy-url buttons that fetch a URL and write to the clipboard; with scripting unavailable these buttons render and do nothing. schedule_form.html:38 uses an inline onclick to populate the cron field from a preset. Download actions are real form submissions and degrade correctly, so the copy buttons duplicate an already-working path rather than being the only route to the data.",
+        "currentBehavior": "Clipboard copy remains a JavaScript enhancement, but every data-copy-url action points to a sibling GET download form that provides the same content without scripting. Cron presets remain convenience controls over a directly labelled cron input, and schedule_form.html includes a noscript instruction to enter the expression manually. Parser tests assert both contracts so future JavaScript-only controls cannot become the sole route to an outcome unnoticed.",
         "verifiedAt": "2026-08-07"
       },
       "strength": "substantive",
@@ -911,16 +841,7 @@
           "whether duplicating an existing action in JS is itself a defect"
         ]
       },
-      "recommendation": {
-        "action": "Do not remove the copy buttons. Confirm and document that every action they offer is also reachable without scripting - download HTML, download text, and download extraction JSON already are - and treat that as the enhancement contract. The one genuine gap is schedule_form.html:38, where the cron preset is inline onclick only; if the presets matter, render them as links that submit the value, or accept that they are a convenience over a field the user can still type.",
-        "complexity": "XS",
-        "constraints": [
-          "clipboard write has no non-JS fallback, so the button cannot be made to work without scripting - only made redundant",
-          "base.html holds all shared markup and is contested; avoid restructuring it for this"
-        ],
-        "verification": "For each JS-only control, name the non-JS path that achieves the same outcome, or record it as accepted. A template test could assert that any element with data-copy-url has a sibling form performing the same download."
-      },
-      "note": "Disposition is 'contextualize', not 'adapt': the repo largely already satisfies the principle because downloads are real form submissions. This pin exists to record that the enhancement contract is currently implicit and unverified, not to assert a defect. Confidence is medium because the source assumes public forms and says nothing about operator-only tools where the browser is known."
+      "note": "Disposition remains 'contextualize': clipboard write itself has no non-JavaScript equivalent, so the contract is outcome reachability, not identical interaction. The previously implicit contract is now documented and mechanically checked; confidence remains medium because the source assumes public forms rather than an operator-only tool."
     },
     {
       "id": "pin-admin-navigation-labels",
@@ -928,7 +849,7 @@
       "documentSentenceCount": 4538,
       "extractionQualityAtSurvey": "clean",
       "target": {
-        "concern": "Admin navigation exposes four labels for a system that now has seven distinct object types",
+        "concern": "Complete and consistent top-level admin navigation labels",
         "subsystem": "src/admin",
         "paths": [
           "src/admin/templates/base.html"
@@ -936,50 +857,70 @@
         "symbols": [
           "nav"
         ],
-        "currentBehavior": "base.html contains a single nav element with links to Dashboard, Scraps, Extractors, and New scrape. Templates exist for crawls, crawl_detail, crawl_form, schedules, schedule_form, capture_status, extractor_test and scrap_detail, so schedules and crawls are reachable only by direct URL or by following a link from another page. The system's vocabulary is also mixed: the nav says 'Scraps' while the API, docs and MCP tools say 'captures'.",
+        "currentBehavior": "The shared admin navigation exposes Dashboard, Captures, Extractors, Schedules, Crawls, and New capture from every page. User-facing labels now use 'capture' consistently with REST, MCP, and documentation while legacy /scraps route identifiers remain unchanged for compatibility. tests/test_admin_templates.py::test_primary_navigation_exposes_every_top_level_workflow fixes the complete label set.",
         "verifiedAt": "2026-08-07"
       },
-      "strength": "illustrative",
+      "strength": "substantive",
       "disposition": "adapt",
-      "confidence": "medium",
+      "confidence": "high",
       "evidence": {
         "method": [
-          "outline",
-          "rank_only"
+          "read",
+          "phrase_search",
+          "outline"
         ],
         "queries": [
-          "information architecture navigation labeling findability"
+          "information architecture navigation labeling findability",
+          "consistency"
         ],
         "citations": [
           {
-            "ordinalStart": 1,
-            "supports": "Ranked first corpus-wide for organisation, labelling and navigation as interlocking systems; the vocabulary problem it names is the mismatch between 'Scraps' in the UI and 'captures' everywhere else."
+            "ordinalStart": 1398,
+            "quote": "So, the goal of a label is to communicate information efficiently—that is, to convey meaning without taking up too much of a page's physical space or the user's cognitive space.",
+            "supports": "Defines what a nav label is for, which is the standard 'Scraps' is measured against."
+          },
+          {
+            "ordinalStart": 1404,
+            "quote": "That's why labeling can often be confusing, and users suffer the consequences.",
+            "supports": "Names the harm: an operator who reads 'captures' in the API and 'Scraps' in the nav must reconcile two names for one object."
+          },
+          {
+            "ordinalStart": 1407,
+            "quote": "Well, labels are often the most obvious way to clearly show the user your organization and navigation schemes across multiple systems and contexts.",
+            "supports": "Ties labelling to navigation coverage: four labels cannot show an organization scheme containing seven object types."
+          },
+          {
+            "ordinalStart": 273,
+            "quote": "Consistency is the capability of a pervasive information architecture to serve the contexts it is designed for (internal consistency), and to preserve this logic across different media, environments, and uses (external consistency)",
+            "supports": "The internal/external distinction maps directly onto this repo: the admin UI is one channel and the REST/MCP contract another, and 'Scraps' versus 'captures' is an external-consistency failure across them."
+          }
+        ],
+        "verifiedOccurrences": 6,
+        "ordinalRangesRead": [
+          {
+            "from": 270,
+            "to": 278
+          },
+          {
+            "from": 1389,
+            "to": 1412
           }
         ]
       },
       "coverage": {
         "includes": [
-          "organisation, labelling, navigation and search as interacting systems",
-          "the vocabulary problem: labels meaningful to authors but not to users"
+          "labelling as representation and its efficiency goal",
+          "labels as the visible surface of an organization and navigation scheme",
+          "internal versus external consistency across channels serving the same users"
         ],
         "excludes": [
           "operational dashboards and internal tools - the book's examples are content-rich public sites",
           "any markup or implementation guidance",
           "how much navigation an admin UI with one operator actually needs"
         ],
-        "staleness": "Evidence is rank-and-outline only; no ordinal range has been read end to end, which is why strength is capped and confidence is medium."
+        "staleness": "Regrounded 2026-08-07 on read passages at ordinals 270-278 and 1389-1412; re-read if the paired catalogue is re-ingested."
       },
-      "recommendation": {
-        "action": "Two separable changes. (1) Add Schedules and Crawls to the nav so every top-level object type is reachable from any page. (2) Decide one term for a captured page and use it everywhere: the API, docs, and MCP all say 'capture', so 'Scraps' in the nav and 'scrap_id' in admin routes are the outliers. Renaming routes is a breaking change to bookmarked URLs and to tests, so treat the label change and the identifier change as separate decisions.",
-        "complexity": "S",
-        "constraints": [
-          "base.html is frequently held by other agents",
-          "renaming scrap_id in routes would break existing tests and any bookmarked admin URL",
-          "the README API table gate and MCP tool-table gate both assert current naming and would need updating in the same change"
-        ],
-        "verification": "Assert the rendered nav contains a link to every top-level admin route. For the vocabulary change, assert one term appears in user-facing admin copy and that the API contract is unchanged."
-      },
-      "note": "Strength is 'illustrative' because evidence is ranking and outline only, with no ordinal range read end to end - the schema refuses 'substantive' without a reading method, and that refusal is correct here. The navigation-coverage observation stands on its own as a codebase fact and does not depend on the citation; the vocabulary argument is the part that would strengthen if the labelling chapter were read."
+      "note": "Regrounded and remediated 2026-08-07. The UI vocabulary changed without renaming legacy route parameters, keeping bookmarked URLs and contract tests stable. Disposition stays 'adapt' because the source does not prescribe navigation density for a single-operator admin tool."
     }
   ],
   "blindSpots": [
@@ -1075,7 +1016,7 @@
   "retractions": [
     {
       "claim": "robots.txt is entirely absent from the codebase and CrawlPolicy.delay_for_domain is never populated.",
-      "reason": "True at the 2026-08-06 survey; falsified by 2026-08-07. src/services/robots.py now exists and src/workers/capture_worker.py:86 passes delay_for_domain=robots_delay. Only the scheduler path remains uncovered.",
+      "reason": "Falsified by the deployed 2026-08-07 tree. RobotsPolicy records site delays in the shared ledger, and both queue-driven and scheduled captures apply the persisted delay through CrawlPolicy.",
       "correctedBy": "pin-robots-scheduler"
     },
     {
@@ -1092,6 +1033,56 @@
       "claim": "Six documents were pinned for this codebase (v0.1.0).",
       "reason": "v0.1.0 modelled only concern→document edges, so a seventh load-bearing source (SKIP LOCKED) survived only in a prose note invisible to validation, and an eighth (the mangled Playwright copy) was unrecorded. v0.2.0 pins eight.",
       "correctedBy": "pin-scheduler-skip-locked"
+    },
+    {
+      "claim": "Capture observations carry no HTTP validators and refetches cannot issue conditional requests.",
+      "reason": "The deployed tree persists main-document status, ETag, and Last-Modified, sends both validators, treats 304 as terminal, and retains SHA-256 authority when a body arrives.",
+      "correctedBy": "pin-conditional-requests"
+    },
+    {
+      "claim": "RabbitMQ and the transactional outbox coexist without an explicit architectural decision.",
+      "reason": "Accepted ADR 0001 retains RabbitMQ and names the transactional outbox as the sole atomicity boundary for the SQLite and PostgreSQL deployment paths.",
+      "correctedBy": "pin-queue-postgres"
+    },
+    {
+      "claim": "Due schedules are selected without row-level locking and require one PostgreSQL scheduler replica.",
+      "reason": "PostgreSQL now claims due rows with SKIP LOCKED and expiring owner tokens; the concurrent contract proves one capture while SQLite keeps its explicit single-worker constraint.",
+      "correctedBy": "pin-scheduler-skip-locked"
+    },
+    {
+      "claim": "The migration runner exists but neither database adapter invokes it during initialization.",
+      "reason": "SQLiteDB, PostgresDB, and both schedule repositories invoke ordered migrations; upgrade, parity, idempotency, advisory-lock, and live PostgreSQL contracts pass.",
+      "correctedBy": "pin-migrations"
+    },
+    {
+      "claim": "A capture crosses process boundaries without a shared correlation identifier or structured logs.",
+      "reason": "Versioned envelopes, HTTP calls, worker contexts, and JSON log records now propagate capture_id through the complete capture and extraction workflow.",
+      "correctedBy": "pin-telemetry-correlation-id"
+    },
+    {
+      "claim": "GET /health checks no dependencies and the system emits no boundary metrics.",
+      "reason": "The API now probes database, broker, and capture service with bounded readiness checks and exposes cross-process wait/render aggregates through GET /metrics.",
+      "correctedBy": "pin-observability-signal-choice"
+    },
+    {
+      "claim": "create_app and build_server are monolithic nested registries with no exact public-surface characterization gate.",
+      "reason": "Both are short domain-oriented assemblers, and tests fix Flask route order plus the complete 27-tool MCP registration surface.",
+      "correctedBy": "pin-function-decomposition"
+    },
+    {
+      "claim": "Four visible admin controls have no accessible name and one is named only by its placeholder.",
+      "reason": "All four controls are labelled, and a parser-based whole-template test rejects any visible input, select, or textarea without an accessible name.",
+      "correctedBy": "pin-form-labels-and-placeholders"
+    },
+    {
+      "claim": "JavaScript-only copy and cron controls have an implicit, unverified non-JavaScript fallback contract.",
+      "reason": "Copy actions map to sibling GET downloads, cron presets retain a labelled manual input with noscript guidance, and parser tests enforce both paths.",
+      "correctedBy": "pin-progressive-enhancement-actions"
+    },
+    {
+      "claim": "Schedules and crawls are absent from shared navigation, which uses Scraps while other public surfaces use captures.",
+      "reason": "Shared navigation exposes both workflows and consistently says Captures and New capture; legacy /scraps URLs remain unchanged for compatibility.",
+      "correctedBy": "pin-admin-navigation-labels"
     }
   ]
 }

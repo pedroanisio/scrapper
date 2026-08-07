@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.services.telemetry import current_capture_id
 from src.workers.scrape_worker import (
     extract_text,
     get_database,
@@ -83,6 +84,26 @@ def test_process_message_acknowledges_and_closes_database(
     context.__aenter__.assert_awaited_once()
     context.__aexit__.assert_awaited_once()
     database.close.assert_called_once_with()
+
+
+def test_process_message_scopes_extraction_to_envelope_capture_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed: list[int | None] = []
+    database = MagicMock()
+    monkeypatch.setattr("src.workers.scrape_worker.get_database", lambda: database)
+    monkeypatch.setattr(
+        "src.workers.scrape_worker.process_content",
+        lambda _content_id, _database: observed.append(current_capture_id()),
+    )
+    message = MagicMock(
+        body=json.dumps({"version": 1, "event_id": 11, "capture_id": 3, "content_id": 7}).encode()
+    )
+    message.process.return_value = AsyncMock()
+
+    asyncio.run(process_message(message))
+
+    assert observed == [3]
 
 
 def test_process_message_accepts_legacy_numeric_delivery_during_migration(

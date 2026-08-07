@@ -9,14 +9,18 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 
+from src.db.postgres_db import PostgresDB
 from src.db.schedule_repositories import (
     DuplicateSchedule,
+    LostScheduleClaim,
     PostgresScheduleRepository,
     SqliteScheduleRepository,
     attach_capture_content_postgres,
@@ -27,6 +31,7 @@ from src.db.schedule_repositories import (
 from src.db.sqlite_db import SQLiteDB
 from src.domain.schedule import RefetchSchedule, ScheduleRun, ScheduleRunOutcome
 from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.scheduler import RefetchScheduler
 
 URL = "https://www.estadao.com.br"
 
@@ -165,6 +170,18 @@ class ScheduleRepositoryContract:
         repo.save(saved.disable())
         assert repo.list_due(at("2026-08-09T10:00:00"), limit=10) == []
 
+    def test_claim_due_and_complete_claim_advance_one_schedule(self, repo) -> None:  # type: ignore[no-untyped-def]
+        saved = repo.add(
+            RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+        )
+
+        claimed = repo.claim_due(at("2026-08-06T10:00:00"), limit=1)
+        completed = repo.complete_claim(claimed[0].mark_run(at("2026-08-06T10:00:00")))
+
+        assert [schedule.id for schedule in claimed] == [saved.id]
+        assert completed.last_run_at == at("2026-08-06T10:00:00")
+        assert completed.next_run_at == at("2026-08-06T12:00:00")
+
     # -- run history --------------------------------------------------------
 
     def test_record_run_is_append_only(self, repo) -> None:  # type: ignore[no-untyped-def]
@@ -250,6 +267,36 @@ class TestSqliteScheduleRepository(ScheduleRepositoryContract):
     @pytest.fixture
     def repo(self, sqlite_database: SQLiteDB) -> SqliteScheduleRepository:
         return SqliteScheduleRepository(sqlite_database.connection)
+
+    def test_schema_changes_are_recorded_as_ordered_migrations(
+        self, sqlite_database: SQLiteDB
+    ) -> None:
+        rows = sqlite_database.connection.execute(
+            "SELECT version, name FROM schema_version "
+            "WHERE component = 'scheduler' ORDER BY version"
+        ).fetchall()
+
+        assert rows == [
+            (1, "bootstrap"),
+            (2, "shared capture content"),
+            (3, "expiring schedule claims"),
+        ]
+
+    def test_recreated_tables_match_latest_schema_when_history_remains(
+        self, sqlite_database: SQLiteDB
+    ) -> None:
+        """Bootstrap DDL must stay current when migration history survives a restore."""
+        connection = sqlite_database.connection
+        with connection:
+            connection.execute("DROP TABLE schedule_runs")
+            connection.execute("DROP TABLE refetch_schedules")
+
+        SqliteScheduleRepository(connection).create_schema()
+
+        columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(refetch_schedules)")
+        }
+        assert {"claim_token", "claimed_until"} <= columns
 
 
 class TestSqliteRefetchLinking:
@@ -354,6 +401,57 @@ class TestPostgresScheduleRepository(ScheduleRepositoryContract):
         return repository
 
 
+@pytest.mark.skipif(not PG_DSN, reason="PG_CONTRACT_DSN not set")
+def test_postgres_two_concurrent_sweeps_create_one_capture_record() -> None:
+    """A due row leased by one worker is skipped by the other worker."""
+    import psycopg
+
+    url = f"https://schedule-{uuid4().hex}.example"
+    connections = [psycopg.connect(PG_DSN, autocommit=True) for _ in range(2)]
+    databases = [PostgresDB(connection=connection) for connection in connections]
+    for database in databases:
+        ensure_schedule_schema(database)
+    repositories = [
+        PostgresScheduleRepository(connection, worker_token=f"worker-{index}")
+        for index, connection in enumerate(connections)
+    ]
+    repositories[0].add(
+        RefetchSchedule.create(url=url, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+    )
+
+    class FailingGateway:
+        def capture(self, requested_url: str, **_kwargs: object) -> CaptureObservation:
+            return CaptureObservation(
+                outcome=CaptureOutcome.NAVIGATION_FAILED,
+                requested_url=requested_url,
+                error_code="navigation_failed",
+            )
+
+    schedulers = [
+        RefetchScheduler(repository, database=database, gateway=FailingGateway())
+        for repository, database in zip(repositories, databases, strict=True)
+    ]
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            fired = list(
+                executor.map(
+                    lambda scheduler: scheduler.run_due(now=at("2026-08-06T10:00:00")),
+                    schedulers,
+                )
+            )
+        with connections[0].cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM capture_jobs WHERE requested_url = %s", (url,))
+            row = cursor.fetchone()
+        assert sum(fired) == 1
+        assert row is not None and int(row[0]) == 1
+    finally:
+        with connections[0].cursor() as cursor:
+            cursor.execute("DELETE FROM refetch_schedules WHERE url = %s", (url,))
+            cursor.execute("DELETE FROM capture_jobs WHERE requested_url = %s", (url,))
+        for database in databases:
+            database.close()
+
+
 # ---------------------------------------------------------------------------
 # Postgres plumbing (mocked connection, always runs)
 #
@@ -421,6 +519,54 @@ def test_postgres_list_due_filters_on_enabled_and_next_run() -> None:
     assert "enabled = TRUE" in sql
     assert "next_run_at <= %s" in sql
     assert cursor.execute.call_args.args[1][1] == 5
+
+
+def test_postgres_claim_due_uses_skip_locked_and_an_expiring_worker_token() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchall.return_value = [schedule_row()]
+    repo = PostgresScheduleRepository(
+        connection,
+        worker_token="worker-a",
+        claim_lease_seconds=900,
+    )
+
+    claimed = repo.claim_due(at("2026-08-06T10:00:00"), limit=1)
+
+    assert [schedule.id for schedule in claimed] == [7]
+    sql, parameters = cursor.execute.call_args.args
+    assert "FOR UPDATE SKIP LOCKED" in sql
+    assert "RETURNING schedule.id, schedule.url" in sql
+    assert "claimed_until" in sql
+    assert "claim_token" in sql
+    assert parameters[2] == 1
+    assert "worker-a" in parameters
+
+
+def test_postgres_complete_claim_is_owned_and_clears_the_lease() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchone.side_effect = [(7,), schedule_row()]
+    repo = PostgresScheduleRepository(connection, worker_token="worker-a")
+    schedule = RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+    schedule = RefetchSchedule(**{**schedule.__dict__, "id": 7})
+
+    completed = repo.complete_claim(schedule.mark_run(at("2026-08-06T10:00:00")))
+
+    assert completed.id == 7
+    sql, parameters = cursor.execute.call_args_list[0].args
+    assert "claim_token = NULL" in sql
+    assert "claimed_until = NULL" in sql
+    assert parameters[-1] == "worker-a"
+
+
+def test_postgres_complete_claim_rejects_a_reclaimed_schedule() -> None:
+    connection, cursor = make_mocks()
+    cursor.fetchone.return_value = None
+    repo = PostgresScheduleRepository(connection, worker_token="worker-a")
+    schedule = RefetchSchedule.create(url=URL, cron="0 */2 * * *", now=at("2026-08-06T09:15:00"))
+    schedule = RefetchSchedule(**{**schedule.__dict__, "id": 7})
+
+    with pytest.raises(LostScheduleClaim, match="no longer claimed"):
+        repo.complete_claim(schedule)
 
 
 def test_postgres_save_requires_an_id() -> None:

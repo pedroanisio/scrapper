@@ -21,12 +21,14 @@ class FakeRoute:
         self.request = MagicMock(url=url)
         self.aborted: str | None = None
         self.continued = False
+        self.continue_headers: dict[str, str] | None = None
 
     def abort(self, reason: str = "failed") -> None:
         self.aborted = reason
 
-    def continue_(self) -> None:
+    def continue_(self, *, headers: dict[str, str] | None = None) -> None:
         self.continued = True
+        self.continue_headers = headers
 
 
 class FakePage:
@@ -37,11 +39,16 @@ class FakePage:
         title: str = "Example",
         content: str = "<main>Rendered article</main>",
         goto_error: Exception | None = None,
+        status: int = 200,
+        response_headers: dict[str, str] | None = None,
     ) -> None:
         self._url = url
         self._title = title
         self._content = content
         self._goto_error = goto_error
+        self._status = status
+        self._response_headers = response_headers or {}
+        self.content_calls = 0
         self.routes: list[tuple[str, Any]] = []
         self.goto_calls: list[str] = []
         self.default_timeout: float | None = None
@@ -60,12 +67,13 @@ class FakePage:
         self.goto_calls.append(url)
         if self._goto_error is not None:
             raise self._goto_error
-        return MagicMock(status=200)
+        return MagicMock(status=self._status, headers=self._response_headers)
 
     def title(self) -> str:
         return self._title
 
     def content(self) -> str:
+        self.content_calls += 1
         return self._content
 
     def wait_for_load_state(self, state: str = "load", **_kwargs: object) -> None:
@@ -140,6 +148,48 @@ def test_playwright_capture_returns_classified_content_with_engine_provenance() 
     assert observation.content == "<main>Rendered article</main>"
     assert observation.title == "Example"
     assert browser.closed and context.closed
+
+
+def test_playwright_conditional_main_document_preserves_status_and_validators() -> None:
+    page = FakePage(response_headers={"etag": 'W/"edition-7"'})
+    playwright, _browser, _context = _driver(page)
+    observation = capture_page_playwright(
+        "https://example.com/",
+        CaptureConfig(
+            navigation_retries=1,
+            conditional_headers=(("If-None-Match", '"edition-7"'),),
+        ),
+        playwright_factory=lambda: playwright,
+        policy=_public_policy(),
+    )
+
+    _pattern, handler = page.routes[0]
+    main = FakeRoute("https://example.com/")
+    handler(main)
+    asset = FakeRoute("https://example.com/app.js")
+    handler(asset)
+
+    assert main.continue_headers == {"If-None-Match": '"edition-7"'}
+    assert asset.continue_headers is None
+    assert observation.http_status == 200
+    assert observation.etag == 'W/"edition-7"'
+
+
+def test_playwright_not_modified_does_not_read_page_content() -> None:
+    page = FakePage(status=304, response_headers={"etag": '"edition-7"'})
+    playwright, _browser, _context = _driver(page)
+
+    observation = capture_page_playwright(
+        "https://example.com/",
+        CaptureConfig(navigation_retries=1),
+        playwright_factory=lambda: playwright,
+        policy=_public_policy(),
+    )
+
+    assert observation.outcome is CaptureOutcome.NOT_MODIFIED
+    assert observation.http_status == 304
+    assert observation.etag == '"edition-7"'
+    assert page.content_calls == 0
 
 
 def test_playwright_capture_stops_the_driver_and_closes_the_browser() -> None:
@@ -386,7 +436,11 @@ def test_playwright_capture_sanitizes_unexpected_engine_failure() -> None:
 
     assert observation.outcome is CaptureOutcome.CAPTURE_FAILED
     assert observation.error_code == "capture_failed"
-    assert "credential" not in str(observation.message)
+    # The secret value must not survive; the key name may remain so the
+    # operator can see which credential-bearing field the driver echoed.
+    assert "do-not-return" not in str(observation.message)
+    assert "[redacted]" in str(observation.message)
+    assert "RuntimeError" in str(observation.message)
 
 
 def test_playwright_capture_runs_off_thread_when_an_event_loop_is_running() -> None:

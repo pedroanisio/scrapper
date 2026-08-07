@@ -173,6 +173,37 @@ def test_policy_block_is_terminal_and_must_not_be_retried_on_another_engine() ->
     assert calls == ["selenium"], "an SSRF block must never be re-attempted by a second engine"
 
 
+def test_not_modified_is_terminal_and_must_not_start_a_fallback_browser() -> None:
+    """A conclusive conditional response must not issue a duplicate navigation."""
+    calls: list[str] = []
+    workers = {
+        CaptureEngine.SELENIUM: _worker(
+            CaptureOutcome.NOT_MODIFIED,
+            calls=calls,
+            name="selenium",
+        ),
+        CaptureEngine.PLAYWRIGHT: _worker(
+            CaptureOutcome.CAPTURED,
+            calls=calls,
+            name="playwright",
+            content="<main>stale fallback</main>",
+        ),
+    }
+
+    observation = capture_with_fallback(
+        "https://example.com/",
+        CaptureConfig(),
+        deadline_seconds=10,
+        engines=(CaptureEngine.SELENIUM, CaptureEngine.PLAYWRIGHT),
+        workers=workers,
+        runner=lambda url, config, *, deadline_seconds, worker: worker(url, config),
+    )
+
+    assert observation.outcome is CaptureOutcome.NOT_MODIFIED
+    assert observation.engine == CaptureEngine.SELENIUM
+    assert calls == ["selenium"]
+
+
 def test_challenge_is_retried_because_engines_present_different_fingerprints() -> None:
     calls: list[str] = []
     workers = {

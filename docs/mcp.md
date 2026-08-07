@@ -62,14 +62,20 @@ entrypoint resolves.
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `scrape_url` | `url` | `status: accepted`, queued metadata, and `capture_id` |
-| `get_capture` | `capture_id` | Durable workflow state and sanitized evidence |
+| `get_capture` | `capture_id` | Durable workflow state, sanitized evidence, and main-document `http_status`, `etag`, and `last_modified` metadata |
 | `start_capture_interaction` | `capture_id` | Active session metadata, a return-once `viewer_url`, and `viewer_url_sensitive: true` |
 | `get_interaction_session` | `session_id` | Non-secret interaction metadata; never replays viewer access |
 | `resolve_capture_interaction` | `session_id` | Resolved session, captured metadata, and `content_id` when the visible page is accepted |
 | `cancel_capture_interaction` | `session_id` | Cancelled interaction metadata and closed browser lifecycle |
 | `search_captures` | `url_contains?`, `page?`, `per_page?` | Paginated capture summaries (no content) |
 | `get_text_content` | `content_id`, `start?`, `max_chars?` | Sliced extracted text in a provenance envelope |
+| `create_extractor` | `name`, `scope_kind`, `scope_value`, `rule_source` | Compile-validated persisted extractor definition |
+| `update_extractor` | `extractor_id`, `name?`, `scope_kind?`, `scope_value?`, `rule_source?`, `enabled?` | Updated definition with its stable id |
+| `delete_extractor` | `extractor_id` | Deletion confirmation; stored results for that extractor cascade away |
 | `list_extractors` | — | Configured HXL extractors and their URL scopes |
+| `export_extractor` | `extractor_id` | One extractor as a portable bundle (length 1) |
+| `export_extractors` | — | Every extractor as one portable bundle, ordered by name |
+| `import_extractors` | `bundle`, `on_conflict?`, `dry_run?` | Per-item import report and aggregate counts |
 | `get_extraction_results` | `content_id` | Stored structured extraction records |
 | `dry_run_extractor` | `extractor_id`, `content_id` | One extractor executed without persisting |
 | `create_schedule` | `url`, `cron` | Created recurring capture schedule |
@@ -98,7 +104,7 @@ entrypoint resolves.
   `instructions` string repeats this contract to clients.
 - **Queue-first failure reporting.** `scrape_url` reports only durable
   acceptance. `get_capture` later exposes `state`, `outcome`, `error_code`,
-  `message`, and persisted `unresolved_resources`. Challenge content is
+  `message`, persisted `unresolved_resources`, and main-document `http_status`, `etag`, and `last_modified` metadata. Challenge content is
   discarded; the tool reports detection and does not solve or bypass a
   challenge. The capture worker takes the shared per-domain crawl turn and
   concurrency lease before rendering; MCP submission cannot bypass the policy.
@@ -109,11 +115,23 @@ entrypoint resolves.
   and does not invoke an external solver. Resolve reclassifies the page before
   atomically importing accepted HTML. If the challenge remains, no content is
   stored and the session remains active. See [Human interaction over noVNC](novnc.md).
+- **Portable extractors.** `export_extractor`/`export_extractors` emit the
+  versioned bundle defined in [Extractor export/import](extractor-portability.md);
+  `import_extractors` accepts it back. Validation is all-or-nothing — a bundle
+  containing one uncompilable rule persists nothing — and `dry_run: true`
+  reports the actions without writing. Conflicts are matched on `name` and
+  resolved by `on_conflict`: `skip` (default), `replace`, or `fail`. Import
+  writes executable extraction logic, so treat a bundle from an untrusted
+  source as untrusted input and review it before applying.
+- **Extractor mutation parity.** `create_extractor`, `update_extractor`, and
+  `delete_extractor` call the same compile-validating application service as REST.
+  Deletion is destructive: database foreign keys cascade every stored extraction
+  result produced by that definition. Restrict MCP access to trusted operators and
+  export a bundle before deleting a rule that may need recovery.
 - **Schedule parity.** Schedule create/read/list/update/delete and run history
   use the same schemas and repositories as REST. Scheduled refetches take the
-  same cross-process crawl gates as queued MCP captures. Run exactly one
-  `scheduler_worker` replica; see [Scheduler](scheduler.md) and [Crawl
-  politeness](crawl-politeness.md).
+  same cross-process crawl gates as queued MCP captures. PostgreSQL supports multiple scheduler workers through leased `FOR UPDATE SKIP LOCKED` claims; SQLite requires exactly one `scheduler_worker`. See [Scheduler](scheduler.md) and [Crawl politeness](crawl-politeness.md).
+- **Security scope.** The survey citation about a bare-minimum MCP client is contextual guidance, not authoritative server-side hardening. This MCP server is deployed locally over stdio; its browser, database, import, and interaction tools remain powerful capabilities. Operators must enforce trusted client access, process isolation, credential hygiene, and transport controls outside this server.
 
 ## Example session
 
@@ -125,7 +143,10 @@ entrypoint resolves.
 
 → get_capture {"capture_id": 23}
 ← {"capture_id": 23, "content_id": 15, "state": "ready",
-   "content_sha256": "5a301dc5…", "unresolved_resources": [],
+   "content_sha256": "5a301dc5…", "http_status": 200,
+   "etag": "\"abc123\"",
+   "last_modified": "Wed, 06 Aug 2026 15:20:00 GMT",
+   "unresolved_resources": [],
    "provenance": {"trust": "untrusted-web-content",
                   "source_url": "https://www.estadao.com.br/", …}}
 
@@ -162,9 +183,37 @@ entrypoint resolves.
 ← {"runs": [], "total": 0}
 ```
 
+Moving an extractor to another instance — export, preview, then apply:
+
+```text
+→ export_extractor {"extractor_id": 3}
+← {"format": "scrapper.extractors/v1",
+   "exported_at": "2026-08-07T14:02:11Z",
+   "extractors": [{"name": "estadao-article", "scope_kind": "domain",
+                   "scope_value": "estadao.com.br",
+                   "rule_source": "extract \"estadao.article\" { … }"}]}
+
+# on the target instance — preview first; nothing is written
+→ import_extractors {"bundle": {…}, "dry_run": true}
+← {"dry_run": true, "created": 1, "replaced": 0, "skipped": 0, "total": 1,
+   "items": [{"index": 0, "name": "estadao-article",
+              "action": "created", "id": null}]}
+
+→ import_extractors {"bundle": {…}}
+← {"dry_run": false, "created": 1, "replaced": 0, "skipped": 0, "total": 1,
+   "items": [{"index": 0, "name": "estadao-article",
+              "action": "created", "id": 12}]}
+
+# re-running is a safe no-op under the default skip policy
+→ import_extractors {"bundle": {…}}
+← {"created": 0, "skipped": 1, …,
+   "items": [{"index": 0, "name": "estadao-article", "action": "skipped",
+              "id": 12, "reason": "name already exists; on_conflict=skip"}]}
+```
+
 ## Testing
 
-`tests/test_mcp_server.py` exercises all twenty-one tools through
+`tests/test_mcp_server.py` and `tests/test_mcp_extractor_crud.py` exercise all twenty-seven tools through
 `FastMCP.call_tool` against a temporary SQLite database. Capture submission
 also asserts that an injected legacy synchronous gateway is never called.
 Interaction tests cover start/status/resolve/cancel parity, return-once viewer
@@ -181,12 +230,13 @@ repository/service suites cover recurring execution.
 | Human interaction | start/status/resolve/cancel under `/interaction-sessions` | four matching interaction tools |
 | Search | `GET /search` (returns content) | `search_captures` (summaries only) |
 | Extracted text | `GET /text-content` (whole document) | `get_text_content` (sliced, enveloped) |
-| Extractors | `/extractors` CRUD + dry-run | read-only list, results, dry-run |
+| Extractors | `/extractors` CRUD + dry-run | matching CRUD, list, results, and dry-run tools |
+| Portability | `/extractors/export`, `/extractors/{id}/export`, `/extractors/import` | `export_extractors`, `export_extractor`, `import_extractors` |
 | Schedules | `/schedules` CRUD + run history | matching schedule tools |
 
-Extractor **mutation** (create/update/delete) is deliberately not exposed
-over MCP: agents consume extraction output; changing extraction rules stays
-a human/operator action in the admin UI or REST API.
+Extractor mutation is exposed deliberately because `import_extractors` already
+writes executable rules. The three explicit CRUD tools make that authority visible,
+testable, and subject to the same trusted-operator boundary.
 
 ## See also
 

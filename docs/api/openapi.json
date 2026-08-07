@@ -1,6 +1,45 @@
 {
   "components": {
     "schemas": {
+      "BundleEntry": {
+        "description": "One portable extractor: exactly the fields that define its behaviour.",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "rule_source": {
+            "description": "HXL rule; must compile",
+            "minLength": 1,
+            "title": "Rule Source",
+            "type": "string"
+          },
+          "scope_kind": {
+            "enum": [
+              "exact",
+              "domain",
+              "pattern"
+            ],
+            "title": "Scope Kind",
+            "type": "string"
+          },
+          "scope_value": {
+            "minLength": 1,
+            "title": "Scope Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "scope_kind",
+          "scope_value",
+          "rule_source"
+        ],
+        "title": "BundleEntry",
+        "type": "object"
+      },
       "CaptureMetadataResponse": {
         "description": "Sanitized evidence describing one durable capture attempt.",
         "properties": {
@@ -49,6 +88,17 @@
             ],
             "title": "Error Code"
           },
+          "etag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etag"
+          },
           "final_url": {
             "anyOf": [
               {
@@ -62,6 +112,30 @@
               }
             ],
             "title": "Final Url"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "maximum": 599.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "last_modified": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Modified"
           },
           "message": {
             "anyOf": [
@@ -122,6 +196,7 @@
         "description": "Terminal classification for one bounded capture attempt.",
         "enum": [
           "captured",
+          "not_modified",
           "challenge_detected",
           "blocked_by_policy",
           "navigation_failed",
@@ -591,6 +666,40 @@
         "title": "ExtractionResultResponse",
         "type": "object"
       },
+      "ExtractorBundle": {
+        "description": "Versioned export envelope; also accepted verbatim by import.",
+        "properties": {
+          "exported_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported At"
+          },
+          "extractors": {
+            "items": {
+              "$ref": "#/components/schemas/BundleEntry"
+            },
+            "title": "Extractors",
+            "type": "array"
+          },
+          "format": {
+            "description": "Format identifier and version",
+            "title": "Format",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "extractors"
+        ],
+        "title": "ExtractorBundle",
+        "type": "object"
+      },
       "ExtractorCreateRequest": {
         "description": "Define a new HXL extractor bound to a URL scope.",
         "properties": {
@@ -628,6 +737,100 @@
           "rule_source"
         ],
         "title": "ExtractorCreateRequest",
+        "type": "object"
+      },
+      "ExtractorImportRequest": {
+        "description": "An export bundle plus the import-time controls.\n\nThe controls carry defaults so an unmodified export file is a valid body.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "exported_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exported At"
+          },
+          "extractors": {
+            "items": {
+              "$ref": "#/components/schemas/BundleEntry"
+            },
+            "title": "Extractors",
+            "type": "array"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "on_conflict": {
+            "default": "skip",
+            "enum": [
+              "skip",
+              "replace",
+              "fail"
+            ],
+            "title": "On Conflict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "extractors"
+        ],
+        "title": "ExtractorImportRequest",
+        "type": "object"
+      },
+      "ExtractorImportResponse": {
+        "description": "Per-item outcome plus aggregate counts.\n\nPer-item detail is required: with on_conflict=skip the counts alone cannot\ntell an operator which rules failed to land.",
+        "properties": {
+          "created": {
+            "minimum": 0.0,
+            "title": "Created",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportItemReport"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "replaced": {
+            "minimum": 0.0,
+            "title": "Replaced",
+            "type": "integer"
+          },
+          "skipped": {
+            "minimum": 0.0,
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dry_run",
+          "created",
+          "replaced",
+          "skipped",
+          "total",
+          "items"
+        ],
+        "title": "ExtractorImportResponse",
         "type": "object"
       },
       "ExtractorListResponse": {
@@ -793,24 +996,55 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
-      "HealthResponse": {
-        "description": "Service liveness response.",
+      "ImportItemReport": {
+        "description": "What happened to one entry.",
         "properties": {
-          "status": {
-            "const": "ok",
-            "default": "ok",
-            "title": "Status",
+          "action": {
+            "enum": [
+              "created",
+              "replaced",
+              "skipped"
+            ],
+            "title": "Action",
             "type": "string"
           },
-          "version": {
-            "title": "Version",
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [
-          "version"
+          "index",
+          "name",
+          "action"
         ],
-        "title": "HealthResponse",
+        "title": "ImportItemReport",
         "type": "object"
       },
       "InteractionMetadataResponse": {
@@ -1008,6 +1242,41 @@
         ],
         "title": "InteractionState",
         "type": "string"
+      },
+      "ReadinessResponse": {
+        "description": "API readiness and sanitized state of every blocking dependency.",
+        "properties": {
+          "dependencies": {
+            "additionalProperties": {
+              "enum": [
+                "ready",
+                "unavailable"
+              ],
+              "type": "string"
+            },
+            "title": "Dependencies",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "dependencies"
+        ],
+        "title": "ReadinessResponse",
+        "type": "object"
       },
       "ScheduleCreateRequest": {
         "description": "Schedule one URL for recurring recapture.",
@@ -1862,6 +2131,70 @@
         ]
       }
     },
+    "/api/extractors/export": {
+      "get": {
+        "description": "Export every extractor, ordered by name so two exports diff cleanly.\n\nDeclared before /extractors/{extractor_id} so the literal path wins.",
+        "operationId": "export_all_extractors_api_extractors_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractorBundle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export All Extractors",
+        "tags": [
+          "extractors"
+        ]
+      }
+    },
+    "/api/extractors/import": {
+      "post": {
+        "description": "Import a bundle. Validation is all-or-nothing: one bad rule persists nothing.",
+        "operationId": "import_extractors_api_extractors_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractorImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractorImportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Extractors",
+        "tags": [
+          "extractors"
+        ]
+      }
+    },
     "/api/extractors/{extractor_id}": {
       "delete": {
         "description": "Delete an extractor; its stored results cascade away with it.",
@@ -1985,6 +2318,49 @@
           }
         },
         "summary": "Update Extractor",
+        "tags": [
+          "extractors"
+        ]
+      }
+    },
+    "/api/extractors/{extractor_id}/export": {
+      "get": {
+        "description": "Export one extractor as a bundle of length 1 \u2014 itself a valid import payload.",
+        "operationId": "export_extractor_api_extractors__extractor_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "extractor_id",
+            "required": true,
+            "schema": {
+              "title": "Extractor Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractorBundle"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Extractor",
         "tags": [
           "extractors"
         ]
@@ -2661,14 +3037,46 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HealthResponse"
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "description": "Expose low-cardinality aggregate boundary timings.",
+        "operationId": "metrics_endpoint_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Health",
+        "summary": "Metrics Endpoint",
         "tags": [
           "system"
         ]

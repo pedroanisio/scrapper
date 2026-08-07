@@ -1,4 +1,8 @@
+import math
+import sqlite3
 from typing import Any
+
+import psycopg
 
 from src.config import Settings
 from src.domain.extraction.ports import ExtractionResultRepository, ExtractorRepository
@@ -16,6 +20,33 @@ from .sqlite_db import SQLiteDB
 
 class DatabaseFactory:
     """Create configured database adapters."""
+
+    @staticmethod
+    def probe(settings: Settings, *, timeout_seconds: float) -> None:
+        """Execute a bounded read-only connectivity check without running migrations."""
+        if settings.database_type == "sqlite":
+            connection = sqlite3.connect(settings.sqlite_path, timeout=timeout_seconds)
+            try:
+                connection.execute("SELECT 1").fetchone()
+            finally:
+                connection.close()
+            return
+
+        postgres = psycopg.connect(
+            dbname=settings.postgres_db,
+            user=settings.postgres_user,
+            password=settings.postgres_password.get_secret_value(),
+            host=settings.postgres_host,
+            port=settings.postgres_port,
+            connect_timeout=max(1, math.ceil(timeout_seconds)),
+            autocommit=True,
+        )
+        try:
+            with postgres.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+        finally:
+            postgres.close()
 
     @staticmethod
     def extractor_repositories(

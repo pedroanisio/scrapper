@@ -6,6 +6,7 @@ import json
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from src.config import Settings
@@ -22,10 +23,32 @@ from src.services.capture_engines import (
 )
 
 
+@dataclass(frozen=True)
+class HttpValidators:
+    """Server-provided validators used for a later conditional main-document GET."""
+
+    etag: str | None = None
+    last_modified: str | None = None
+
+    def request_headers(self) -> tuple[tuple[str, str], ...]:
+        headers: list[tuple[str, str]] = []
+        if self.etag:
+            headers.append(("If-None-Match", self.etag))
+        if self.last_modified:
+            headers.append(("If-Modified-Since", self.last_modified))
+        return tuple(headers)
+
+
 class CaptureGateway(Protocol):
     """Boundary used by the public API to request one bounded capture."""
 
-    def capture(self, url: str) -> CaptureObservation: ...
+    def capture(
+        self,
+        url: str,
+        *,
+        validators: HttpValidators | None = None,
+        capture_id: int | None = None,
+    ) -> CaptureObservation: ...
 
 
 type CaptureFunction = Callable[..., CaptureObservation]
@@ -48,10 +71,21 @@ class LocalCaptureGateway:
         self.engines = resolve_engine_order(engine_track)
         self._capture = capture
 
-    def capture(self, url: str) -> CaptureObservation:
+    def capture(
+        self,
+        url: str,
+        *,
+        validators: HttpValidators | None = None,
+        capture_id: int | None = None,
+    ) -> CaptureObservation:
+        config = (
+            self.config
+            if validators is None
+            else replace(self.config, conditional_headers=validators.request_headers())
+        )
         return self._capture(
             url,
-            self.config,
+            config,
             deadline_seconds=self.deadline_seconds,
             engines=self.engines,
         )
@@ -86,10 +120,24 @@ class HttpCaptureGateway:
             ),
         )
 
-    def capture(self, url: str) -> CaptureObservation:
+    def capture(
+        self,
+        url: str,
+        *,
+        validators: HttpValidators | None = None,
+        capture_id: int | None = None,
+    ) -> CaptureObservation:
+        request_payload: dict[str, object] = {"url": url}
+        if capture_id is not None:
+            request_payload["capture_id"] = capture_id
+        if validators is not None:
+            if validators.etag:
+                request_payload["etag"] = validators.etag
+            if validators.last_modified:
+                request_payload["last_modified"] = validators.last_modified
         request = urllib.request.Request(
             f"{self.base_url}/capture",
-            data=json.dumps({"url": url}).encode(),
+            data=json.dumps(request_payload).encode(),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
@@ -135,6 +183,15 @@ class HttpCaptureGateway:
                 ),
                 unresolved_resources=tuple(
                     str(url) for url in payload.get("unresolved_resources", [])
+                ),
+                http_status=(
+                    int(payload["http_status"]) if payload.get("http_status") is not None else None
+                ),
+                etag=(str(payload["etag"]) if payload.get("etag") is not None else None),
+                last_modified=(
+                    str(payload["last_modified"])
+                    if payload.get("last_modified") is not None
+                    else None
                 ),
             )
         except (KeyError, TypeError, ValueError):

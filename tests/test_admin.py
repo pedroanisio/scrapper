@@ -45,7 +45,7 @@ def test_dashboard_shows_counts(client: FlaskClient, seeded_ids: tuple[int, int]
     response = client.get("/")
 
     assert response.status_code == 200
-    assert b"Stored scraps" in response.data
+    assert b"Stored captures" in response.data
     assert b"https://example.com/a" in response.data
     assert b"captured" in response.data
     assert b"ready" in response.data

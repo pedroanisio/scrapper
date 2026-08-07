@@ -75,6 +75,14 @@
       border: 1px solid var(--line-bright); border-radius: 4px; padding: 0 0.35em;
       font-family: var(--mono); background: var(--panel);
     }
+    /* Visible only once focused, so keyboard users can jump the six-item nav. */
+    .skip-link {
+      position: absolute; left: -9999px; top: 0; z-index: 20;
+      font-family: var(--mono); font-size: 0.78rem; text-decoration: none;
+      background: var(--accent); color: var(--accent-ink);
+      padding: 0.55rem 0.9rem; border-radius: 0 0 7px 0;
+    }
+    .skip-link:focus { left: 0; }
     main { max-width: 1140px; margin: 1.8rem auto 4rem; padding: 0 1.6rem; }
     footer { padding: 1rem 1.6rem 1.4rem; font-family: var(--mono); font-size: 0.72rem; color: var(--muted); text-align: center; }
 
@@ -273,18 +281,23 @@
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#content">Skip to main content</a>
   <div class="glowline"></div>
   <nav>
     <a class="brand" href="{{ url_for('dashboard') }}"><span class="tick">⌁</span> scrapper<span class="tick">//</span>admin</a>
     <a class="navlink {{ 'active' if request.endpoint == 'dashboard' }}" href="{{ url_for('dashboard') }}">Dashboard</a>
-    <a class="navlink {{ 'active' if request.endpoint in ('scraps', 'scrap_detail') }}" href="{{ url_for('scraps') }}">Scraps</a>
+    <a class="navlink {{ 'active' if request.endpoint in ('scraps', 'scrap_detail') }}" href="{{ url_for('scraps') }}">Captures</a>
     <a class="navlink {{ 'active' if request.endpoint in ('extractors_list', 'extractor_new', 'extractor_edit', 'extractor_toggle', 'extractor_delete', 'extractor_test') }}" href="{{ url_for('extractors_list') }}">Extractors</a>
     <a class="navlink {{ 'active' if request.endpoint in ('schedules_list', 'schedule_new', 'schedule_edit', 'schedule_toggle', 'schedule_delete') }}" href="{{ url_for('schedules_list') }}">Schedules</a>
     <a class="navlink {{ 'active' if request.endpoint in ('crawls_list', 'crawl_new', 'crawl_detail', 'crawl_cancel') }}" href="{{ url_for('crawls_list') }}">Crawls</a>
-    <a class="navlink {{ 'active' if request.endpoint == 'scrape_new' }}" href="{{ url_for('scrape_new') }}">New scrape</a>
-    <span class="nav-hint"><kbd>/</kbd> to search</span>
+    <a class="navlink {{ 'active' if request.endpoint == 'scrape_new' }}" href="{{ url_for('scrape_new') }}">New capture</a>
+    {# The "/" handler focuses input[name=q] or input[name=url]; only these
+       endpoints render one, so elsewhere the hint would advertise a dead key. #}
+    {% if request.endpoint in ('scraps', 'scrape_new', 'schedule_new') %}
+    <span class="nav-hint"><kbd>/</kbd> to focus{{ ' search' if request.endpoint == 'scraps' else ' URL' }}</span>
+    {% endif %}
   </nav>
-  <main>
+  <main id="content" tabindex="-1">
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}
         <div class="flash {{ category }}"><span>{{ message }}</span></div>

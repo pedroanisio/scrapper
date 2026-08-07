@@ -13,6 +13,7 @@ from datetime import datetime
 
 import pytest
 
+from src.workers import scheduler_worker
 from src.workers.scheduler_worker import run_scheduler_worker
 
 
@@ -40,6 +41,27 @@ class FakeClosable:
 
     def close(self) -> None:
         self.closed = True
+
+
+def test_scheduler_policy_honors_the_stricter_of_default_and_robots_delay(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scheduled refetches use the same persisted robots delay as queued captures."""
+    monkeypatch.setattr(scheduler_worker.settings, "crawl_ledger_path", tmp_path / "ledger.db")
+    monkeypatch.setattr(scheduler_worker.settings, "crawl_delay_seconds", 5.0)
+    scheduler_worker.get_crawl_ledger.cache_clear()
+    scheduler_worker.get_crawl_policy.cache_clear()
+    try:
+        scheduler_worker.get_crawl_ledger().set_crawl_delay("slow.org", 30.0)
+        scheduler_worker.get_crawl_ledger().set_crawl_delay("fast.org", 1.0)
+        policy = scheduler_worker.get_crawl_policy()
+
+        assert policy.delay_for("slow.org") == pytest.approx(30.0)
+        assert policy.delay_for("fast.org") == pytest.approx(5.0)
+        assert policy.delay_for("unknown.org") == pytest.approx(5.0)
+    finally:
+        scheduler_worker.get_crawl_ledger.cache_clear()
+        scheduler_worker.get_crawl_policy.cache_clear()
 
 
 def test_runs_sweeps_until_stopped() -> None:

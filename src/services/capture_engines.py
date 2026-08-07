@@ -25,6 +25,7 @@ from src.services.capture import (
     CaptureOutcome,
     capture_page,
     capture_with_deadline,
+    describe_exception,
 )
 from src.services.playwright_capture import capture_page_playwright
 
@@ -49,8 +50,16 @@ class EngineAttempt:
 
 
 #: Outcomes that must not be retried on another engine. A policy block is a
-#: property of the destination; re-attempting it would re-issue the request.
-TERMINAL_OUTCOMES = frozenset({CaptureOutcome.CAPTURED, CaptureOutcome.BLOCKED_BY_POLICY})
+#: property of the destination; re-attempting it would re-issue the request. A
+#: 304 is already a conclusive answer to the conditional navigation, so a
+#: fallback would issue a duplicate request and could overwrite that evidence.
+TERMINAL_OUTCOMES = frozenset(
+    {
+        CaptureOutcome.CAPTURED,
+        CaptureOutcome.BLOCKED_BY_POLICY,
+        CaptureOutcome.NOT_MODIFIED,
+    }
+)
 
 #: Engine order per configured track. The first entry is the primary.
 _ENGINE_TRACKS: Mapping[str, tuple[CaptureEngine, ...]] = {
@@ -97,7 +106,12 @@ def capture_with_fallback(
 ) -> CaptureObservation:
     """Attempt each engine in order until one succeeds or a terminal outcome lands."""
     attempts: list[EngineAttempt] = []
-    observation: CaptureObservation | None = None
+    # The most recent observation an engine actually produced, paired with the
+    # engine that produced it. Kept separately from the loop so an engine whose
+    # runtime is merely unavailable cannot erase acquired evidence: reporting
+    # "no capture engine was available" after an engine ran and classified the
+    # page is a false statement about the system.
+    acquired: tuple[CaptureEngine, CaptureObservation] | None = None
     remaining = deadline_seconds
     fair_share = deadline_seconds / max(1, len(engines))
 
@@ -119,8 +133,9 @@ def capture_with_fallback(
             observation = runner(url, config, deadline_seconds=budget, worker=worker)
         except Exception as exc:
             # An engine whose runtime is absent or broken must not fail the
-            # capture while another engine remains untried.
-            logger.warning("Capture engine %s unavailable: %s", engine, type(exc).__name__)
+            # capture while another engine remains untried — and must not
+            # discard what an earlier engine already established.
+            logger.warning("Capture engine %s unavailable: %s", engine, describe_exception(exc))
             attempts.append(
                 EngineAttempt(
                     engine=engine,
@@ -129,7 +144,6 @@ def capture_with_fallback(
                     elapsed_seconds=0.0,
                 )
             )
-            observation = None
             continue
 
         attempts.append(
@@ -141,6 +155,7 @@ def capture_with_fallback(
             )
         )
         remaining = max(0.0, remaining - observation.elapsed_seconds)
+        acquired = (engine, observation)
 
         if observation.outcome in TERMINAL_OUTCOMES:
             return replace(observation, engine=engine, attempts=tuple(attempts))
@@ -151,7 +166,8 @@ def capture_with_fallback(
             url,
         )
 
-    if observation is None:
+    if acquired is None:
+        # Only reachable when no engine produced an observation at all.
         return CaptureObservation(
             outcome=CaptureOutcome.CAPTURE_FAILED,
             requested_url=url,
@@ -159,4 +175,5 @@ def capture_with_fallback(
             message="No capture engine was available to attempt this URL.",
             attempts=tuple(attempts),
         )
-    return replace(observation, engine=engines[-1], attempts=tuple(attempts))
+    producing_engine, retained = acquired
+    return replace(retained, engine=producing_engine, attempts=tuple(attempts))

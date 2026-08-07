@@ -162,6 +162,14 @@ The Flask admin reads the same repositories for state history, durable requeue, 
 The MCP server (`src/mcp_server/`) serves AI agents over stdio with twenty-one tools covering capture, human interaction, search, sliced text reads, extractor inspection, schedule CRUD/run history, and depth-bounded crawl start/read/cancel. Four interaction tools expose the same start/status/resolve/cancel lifecycle as REST; the start result labels the return-once URL with `viewer_url_sensitive: true`. Three contracts distinguish MCP content reads from REST: it never returns raw HTML (rendered pages routinely exceed a model's context window, so agents poll for a `content_id` and then request text); every web-derived payload carries an untrusted-content provenance envelope, because scraped pages are an indirect prompt-injection vector; and extractor mutation is deliberately absent, since changing extraction rules is an operator action rather than an agent one. See [MCP server](./mcp.md).
 
 The CLI remains read-only over stored content. No language SDK is shipped. A future client must consume the saved OpenAPI document and preserve the state and error enums rather than inventing a parallel contract.
+<!-- ANCHOR:runtime-observability -->
+## Runtime observability and dependency readiness
+
+Every durable capture carries its numeric `capture_id` through API acceptance, outbox publication, broker delivery, the capture-service request, scheduled refetch, and extraction delivery. A logging filter stamps the context-held identifier onto every record and the JSON formatter emits it as a top-level field. Logs outside a capture workflow use `null`; secrets and captured bodies are not added to log context.
+
+`GET /health` performs bounded database and RabbitMQ probes plus a capture-service health request when that isolated service is configured. It reports only `ready` or `unavailable` per dependency, returns `503` when any required dependency is unavailable, and never launches a browser as part of readiness. `GET /metrics` exposes dependency-free Prometheus text aggregates for `capture_render_seconds`, `crawl_delay_wait_seconds`, and `concurrency_slot_wait_seconds` at the blocking boundaries they measure. Aggregates stay process-local when `METRICS_PATH` is unset; Compose sets it to a shared SQLite store on `crawl_policy_data` so capture and scheduler worker observations reach the web endpoint.
+
+RabbitMQ remains the delivery mechanism and the database outbox remains the sole atomic write-side boundary. The accepted rationale, SQLite parity, and rejected LISTEN/NOTIFY alternative are recorded in [ADR 0001](adr/0001-retain-rabbitmq-transactional-outbox.md).
 
 ## Validation boundaries
 

@@ -9,7 +9,8 @@
 </p>
 
 <form method="post" action="{{ url_for('extractor_test', extractor_id=definition.id) }}" class="toolbar">
-  <input type="number" name="content_id" min="1" required placeholder="capture id"
+  <label for="content_id" style="font-size: 0.8rem;">Capture ID</label>
+  <input id="content_id" type="number" name="content_id" min="1" required placeholder="capture id"
          value="{{ content_id or '' }}" style="width: 140px; font-family: var(--mono);">
   <input type="submit" class="primary" value="Run dry test">
   <a href="{{ url_for('extractors_list') }}">Back</a>

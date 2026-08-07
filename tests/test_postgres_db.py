@@ -153,6 +153,9 @@ def capture_row(
     *,
     scrap_id: int | None = None,
     unresolved_resources: object = (),
+    http_status: int | None = None,
+    etag: str | None = None,
+    last_modified: str | None = None,
 ) -> tuple[object, ...]:
     return (
         3,
@@ -169,6 +172,9 @@ def capture_row(
         "created",
         "updated",
         unresolved_resources,
+        http_status,
+        etag,
+        last_modified,
     )
 
 
@@ -203,6 +209,9 @@ def test_postgres_atomically_stores_capture_and_outbox_event() -> None:
         content_sha256="a" * 64,
         content="<main>Article</main>",
         unresolved_resources=("https://dead.example/tracker.js",),
+        http_status=200,
+        etag='W/"edition-7"',
+        last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
     )
 
     stored = database.complete_capture(3, observation)
@@ -217,6 +226,9 @@ def test_postgres_atomically_stores_capture_and_outbox_event() -> None:
         call for call in cursor.execute.call_args_list if "UPDATE capture_jobs" in call.args[0]
     )
     assert "unresolved_resources" in capture_update.args[0]
+    assert "http_status" in capture_update.args[0]
+    assert "etag" in capture_update.args[0]
+    assert "last_modified" in capture_update.args[0]
     assert "dead.example" in capture_update.args[1][6]
     payload_call = next(
         call for call in cursor.execute.call_args_list if "SET payload" in call.args[0]
