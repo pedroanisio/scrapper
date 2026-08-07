@@ -4,8 +4,8 @@ disclaimer:
     No information within this document should be taken for granted.
     Any statement or premise not backed by a real logical definition
     or verifiable reference may be invalid, erroneous, or a hallucination.
-  generated_by: "Claude Fable 5 via Claude Code"
-  date: "2026-08-06"
+  generated_by: "Claude Opus 5 (claude-opus-5[1m]) via Claude Code"
+  date: "2026-08-07"
 ---
 
 # MCP Server
@@ -47,7 +47,11 @@ or in `.mcp.json`:
     "scrapper": {
       "command": ".venv/bin/scrapper-mcp",
       "args": [],
-      "env": {}
+      "env": {
+        "DATABASE_TYPE": "postgres",
+        "POSTGRES_HOST": "127.0.0.1",
+        "POSTGRES_PORT": "${POSTGRES_PORT:-5432}"
+      }
     }
   }
 }
@@ -56,6 +60,29 @@ or in `.mcp.json`:
 The repository commits that exact project-local `.mcp.json`; run the client
 from the repository root after `make install` so the virtual-environment
 entrypoint resolves.
+
+### Pointing the server at the running stack
+
+The MCP server runs on the **host**, outside compose, so it does not inherit
+the service environment. Two consequences:
+
+- Without `DATABASE_TYPE=postgres` it falls back to `.env`
+  (`DATABASE_TYPE=sqlite`) and reads a host-local `scrapper.db` while every
+  service writes to PostgreSQL. Nothing errors — both databases answer
+  queries — so the symptom is an empty `list_extractors` and a
+  `dry_run_extractor` that cannot see any capture.
+- `POSTGRES_HOST` must be `127.0.0.1`, not the compose service name `db`,
+  which only resolves inside the Docker network. `docker-compose.yml`
+  publishes the database on `127.0.0.1:${POSTGRES_PORT:-5432}` for exactly
+  this purpose (loopback only — never reachable off-host).
+
+Credentials are intentionally absent from `.mcp.json`: an unset host variable
+expands to the literal string `"${POSTGRES_PASSWORD}"`. `src/config.py` reads
+them from `.env`, and real environment variables take precedence over it, so
+only the two values that genuinely differ on the host are overridden.
+
+When running against SQLite instead, drop the `env` overrides entirely so the
+server and the services share one `.env`.
 
 ## Tools
 

@@ -4,8 +4,8 @@ disclaimer:
     No information within this document should be taken for granted.
     Any statement or premise not backed by a real logical definition
     or verifiable reference may be invalid, erroneous, or a hallucination.
-  generated_by: "Claude Fable 5 (claude-fable-5) via Claude Code"
-  date: "2026-08-06"
+  generated_by: "Claude Opus 5 (claude-opus-5[1m]) via Claude Code"
+  date: "2026-08-07"
 ---
 
 # Custom Extractors (HXL)
@@ -68,6 +68,7 @@ extract "estadao.article" {
   }
 
   keep title matches ".{4,}"
+  expect byline min 1 max 5
 }
 ```
 
@@ -75,9 +76,21 @@ extract "estadao.article" {
   piped through operators.
 - A `block` emits one nested record per matched anchor node.
 - `keep <field> exists|matches "re"` drops records failing the guard.
+- `expect <block> min N [max M]` asserts how many records a block should
+  yield (either bound alone is valid). A violation is reported as a
+  **cardinality error** and never drops data — it means the rule no longer
+  fits the page, not that a record is bad. Counts are taken *after*
+  `keep` guards run, so they describe the rule's actual yield.
+  Use `max` to catch over-matching: a selector like
+  `.list:first-of-type .card` looks precise but `:first-of-type` is scoped
+  per-parent, so it silently matches every sibling list on the page. Such a
+  rule still emits well-formed records, which is why only a count catches it.
 - Operators: `text html attr trim collapse absolute lower upper replace
   match default split join int all first unique required optional
   closest parent select reject has nonempty`.
+- `default("v")` is a fallback for **any** absent value: an empty selection,
+  an empty string, or a `None` produced upstream by an `attr`/`match`/`int`
+  miss. It never shadows a value that was genuinely extracted.
 - `attr("name")` always yields a scalar string when present. HTML attributes
   that BeautifulSoup models as token lists, such as `class`, `rel`, and
   `headers`, are normalized with one space between tokens before any later

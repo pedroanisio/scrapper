@@ -83,13 +83,34 @@ def run_crawl_expansion(content_id: int, database: IDatabase) -> None:
             crawl_repo=build_crawl_repository(database),
             robots=get_robots_policy(),
         )
-        if result.children_enqueued or result.truncated:
+        if result.is_dead_end:
+            # The single most diagnostic event in a crawl: a page that yielded
+            # no links at all usually means the stored body is not the document
+            # we wanted (bot interstitial, error page, client-rendered shell).
+            # Logging only non-empty expansions made this the one case that
+            # said nothing, leaving the crawl to look like it was still working.
+            logger.warning(
+                "Crawl %s expanded capture %s and found no links at all; "
+                "the stored page is likely an interstitial or an empty shell",
+                result.crawl_id,
+                content_id,
+            )
+        elif result.children_enqueued or result.truncated:
             logger.info(
                 "Crawl %s enqueued %d child capture(s) from capture %s%s",
                 result.crawl_id,
                 result.children_enqueued,
                 content_id,
                 " (page cap reached; remaining links dropped)" if result.truncated else "",
+            )
+        elif result.expanded:
+            logger.info(
+                "Crawl %s expanded capture %s: %d link(s) discovered, none admitted "
+                "(%d robots-blocked, rest out of scope or already seen)",
+                result.crawl_id,
+                content_id,
+                result.links_discovered,
+                result.robots_blocked,
             )
     except Exception:
         logger.exception("Crawl expansion failed for capture %s", content_id)

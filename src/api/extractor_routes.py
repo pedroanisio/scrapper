@@ -73,9 +73,9 @@ async def run_translated[T](func: Callable[..., T], /, *args: object, **kwargs: 
             status_code=409, detail=f"extractor name already in use: {exc}"
         ) from exc
     except ExtractorNotFound as exc:
-        raise HTTPException(status_code=404, detail=f"extractor not found: {exc}") from exc
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except CaptureNotFound as exc:
-        raise HTTPException(status_code=404, detail=f"capture not found: {exc}") from exc
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -51,7 +51,8 @@ from src.db.schedule_repositories import (
     build_schedule_repository,
     ensure_schedule_schema,
 )
-from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
+from src.domain.capture_job import CaptureState
+from src.domain.crawl_job import CrawlJob, CrawlState, InvalidCrawlTransition
 from src.domain.extraction.model import (
     DuplicateExtractorName,
     InvalidHxlRule,
@@ -259,6 +260,45 @@ def _format_size(value: object) -> str:
             return f"{size:,.0f}" if unit == "" else f"{size:.1f}{unit}"
         size /= 1000
     return f"{size:.1f}G"
+
+
+# Captures that will still move on their own. Anything else has settled, so a
+# frontier made only of settled captures will not grow without intervention.
+_CRAWL_IN_FLIGHT_STATES = frozenset(
+    {
+        # "unlinked" is state_counts' label for a URL admitted to the frontier
+        # that has no capture row yet — the earliest stage of outstanding work.
+        "unlinked",
+        CaptureState.QUEUED.value,
+        CaptureState.NAVIGATING.value,
+        # CAPTURED means the HTML is stored but text extraction has not run, and
+        # expansion runs off extraction — so this capture can still admit URLs.
+        CaptureState.CAPTURED.value,
+        CaptureState.EXTRACTING.value,
+    }
+)
+
+
+def _crawl_is_stalled(crawl: CrawlJob, state_counts: dict[str, int]) -> str | None:
+    """Explain why a running crawl can no longer grow, or None if it still can.
+
+    A crawl only expands when a capture finishes text extraction, so once every
+    admitted URL has settled the frontier is final — even though the crawl row
+    still says "running". Reporting that as ordinary progress is what let crawl
+    #2 sit at 1/128 with a green badge after its seed came back as an
+    interstitial with no links.
+    """
+    if crawl.state is not CrawlState.RUNNING or not state_counts:
+        return None
+    if any(state_counts.get(state) for state in _CRAWL_IN_FLIGHT_STATES):
+        return None
+    if state_counts.get(CaptureState.AWAITING_HUMAN.value):
+        return "awaiting_human"
+    if state_counts.get(CaptureState.FAILED.value) and not state_counts.get(
+        CaptureState.READY.value
+    ):
+        return "all_failed"
+    return "no_new_urls"
 
 
 def _scrap_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -573,7 +613,7 @@ def _register_extractor_routes(app: Flask) -> None:
                     outcome = service.test_extractor(extractor_id, content_id=content_id)
                     records_json = json.dumps(outcome.records, ensure_ascii=False, indent=2)
                 except CaptureNotFound as exc:
-                    error = f"capture not found: {exc}"
+                    error = str(exc)
         return render_template(
             "extractor_test.html",
             definition=definition,
@@ -822,11 +862,13 @@ def _register_crawl_routes(app: Flask) -> None:
             abort(404)
         page = max(request.args.get("page", 1, type=int) or 1, 1)
         urls_total = repository.count_urls(crawl_id)
+        state_counts = repository.state_counts(crawl_id)
         return render_template(
             "crawl_detail.html",
             crawl=crawl,
             urls_total=urls_total,
-            state_counts=repository.state_counts(crawl_id),
+            state_counts=state_counts,
+            stalled=_crawl_is_stalled(crawl, state_counts),
             captures=repository.list_captures(crawl_id, page, CRAWL_CAPTURE_PAGE_SIZE),
             page=page,
             pages=max(-(-urls_total // CRAWL_CAPTURE_PAGE_SIZE), 1),

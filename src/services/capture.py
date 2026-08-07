@@ -75,10 +75,31 @@ _CHALLENGE_TITLE_MARKERS = (
     "security verification",
 )
 _CHALLENGE_BODY_MARKERS = (
+    # Cloudflare
     "_cf_chl_opt",
     "cf-chl-",
     "/cdn-cgi/challenge-platform/",
     "challenge-platform",
+    # AWS WAF. Every marker is an identifier the interstitial defines or a host
+    # it loads from — never ordinary prose about the product, so an article
+    # discussing AWS WAF is not misclassified as one.
+    "awswafcookiedomainlist",
+    "window.gokuprops",
+    ".token.awswaf.com",
+    "awswafintegration.",
+    # Vendor-neutral: the interstitial's own container element.
+    'id="challenge-container"',
+    "id='challenge-container'",
+)
+
+# A body this small cannot be a real document; combined with a "turn on
+# JavaScript to continue" notice it is an interstitial regardless of vendor.
+# The size bound is what keeps a real article about bot-blocking from matching.
+_INTERSTITIAL_MAX_CHARS = 8192
+_JS_REQUIRED_MARKERS = (
+    "javascript is disabled",
+    "enable javascript and then reload",
+    "enable javascript and reload",
 )
 
 
@@ -97,8 +118,13 @@ def classify_rendered_page(
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     lowered_title = title.lower()
     lowered_content = content.lower()
-    challenged = any(marker in lowered_title for marker in _CHALLENGE_TITLE_MARKERS) or any(
-        marker in lowered_content for marker in _CHALLENGE_BODY_MARKERS
+    challenged = (
+        any(marker in lowered_title for marker in _CHALLENGE_TITLE_MARKERS)
+        or any(marker in lowered_content for marker in _CHALLENGE_BODY_MARKERS)
+        or (
+            len(content) <= _INTERSTITIAL_MAX_CHARS
+            and any(marker in lowered_content for marker in _JS_REQUIRED_MARKERS)
+        )
     )
     if challenged:
         return CaptureObservation(

@@ -29,6 +29,9 @@ TOKEN_SPEC = [
     ("SEL", r"\$\("),
     ("SELF", r"@self"),
     ("AXIS", r"\^[a-z]+"),
+    # NUMBER precedes IDENT: both are matched by one alternation pass, and an
+    # identifier can never start with a digit, so ordering costs nothing here.
+    ("NUMBER", r"\d+"),
     ("IDENT", r"[A-Za-z_][A-Za-z0-9_]*"),
     ("PIPE", r"\|"),
     ("EQ", r"="),
@@ -118,7 +121,27 @@ class Keep:
     line: int
 
 
-Decl = Field | Block | Keep
+@dataclass
+class Expect:
+    """A cardinality assertion on a block's yielded record count.
+
+    Guards against the costliest HXL failure mode: a selector that matches the
+    wrong NUMBER of nodes still produces structurally valid output, so nothing
+    signals that the rule has drifted from the page. `min` catches a selector
+    that silently stopped matching; `max` catches one that over-matches (e.g.
+    a positional pseudo-class that resolves per-parent rather than globally).
+
+    Distinct from `Keep`: a violation is a defect in the rule's fit to the
+    page, not in an individual record, so it never drops data.
+    """
+
+    target: str
+    minimum: int | None
+    maximum: int | None
+    line: int
+
+
+Decl = Field | Block | Keep | Expect
 
 
 @dataclass
@@ -189,7 +212,31 @@ class Parser:
             if pred == "matches":
                 return Keep(target, "matches", self.expect("STRING").value, kw.line)
             raise HxlError(f"line {kw.line}: unknown predicate {pred!r}")
+        if kw.value == "expect":
+            return self.expect_decl(kw)
         raise HxlError(f"line {kw.line}: unknown declaration {kw.value!r}")
+
+    def expect_decl(self, kw: Token) -> Expect:
+        """Parse `expect <block> min N [max M]` (either bound may come first)."""
+        target = self.expect("IDENT").value
+        bounds: dict[str, int] = {}
+        while self.peek().kind == "IDENT" and self.peek().value in ("min", "max"):
+            which = self.next().value
+            if which in bounds:
+                raise HxlError(f"line {kw.line}: duplicate {which} bound")
+            bounds[which] = self.bound(which, kw.line)
+        if not bounds:
+            raise HxlError(f"line {kw.line}: expect needs a min and/or max bound")
+        return Expect(target, bounds.get("min"), bounds.get("max"), kw.line)
+
+    def bound(self, which: str, line: int) -> int:
+        """Read one bound; anything but a bare integer is a static error."""
+        tok = self.next()
+        if tok.kind != "NUMBER":
+            raise HxlError(
+                f"line {line}: expect bound must be an integer, got {tok.value!r} for {which}"
+            )
+        return int(tok.value)
 
     def pipeline(self) -> Pipeline:
         tok = self.next()
@@ -259,6 +306,7 @@ OP_ARITY = {
 def check(prog: Program) -> list[str]:
     errs: list[str] = []
     seen: set[str] = set()
+    blocks: set[str] = set()  # subset of `seen` that are Blocks, for `expect`
 
     def walk(body: list[Decl], path: str) -> None:
         for node in body:
@@ -270,6 +318,7 @@ def check(prog: Program) -> list[str]:
             if isinstance(node, Field):
                 check_pipe(node.pipe)
             elif isinstance(node, Block):
+                blocks.add(f"{path}.{node.name}")
                 check_pipe(node.pipe)
                 walk(node.body, f"{path}.{node.name}")
             elif isinstance(node, Keep):
@@ -281,6 +330,20 @@ def check(prog: Program) -> list[str]:
                         re.compile(node.arg)
                     except re.error as e:
                         errs.append(f"line {node.line}: bad regex: {e}")
+            elif isinstance(node, Expect):
+                key = f"{path}.{node.target}"
+                if key not in seen:
+                    errs.append(f"line {node.line}: expect targets undeclared {node.target!r}")
+                elif key not in blocks:
+                    # Cardinality is a property of a block's anchor set. A field
+                    # yields one scalar, so a count assertion on it is meaningless.
+                    errs.append(f"line {node.line}: expect targets a field {node.target!r}")
+                if (
+                    node.minimum is not None
+                    and node.maximum is not None
+                    and node.maximum < node.minimum
+                ):
+                    errs.append(f"line {node.line}: max {node.maximum} below min {node.minimum}")
 
     def check_pipe(p: Pipeline) -> None:
         for op in p.ops:
@@ -308,6 +371,9 @@ class Diag:
     errors: list[str] = dc_field(default_factory=list)
     coverage: dict[str, list[int]] = dc_field(default_factory=dict)  # path -> [hits, total]
     dropped: int = 0
+    cardinality: list[str] = dc_field(default_factory=list)
+    """`expect` violations. Tracked apart from `errors` so a rule that no longer
+    fits the page is distinguishable from a merely incomplete record."""
 
     def hit(self, path: str, ok: bool) -> None:
         c = self.coverage.setdefault(path, [0, 0])
@@ -350,6 +416,7 @@ class Evaluator:
     def block(self, body: list[Decl], ctx: Any, path: str) -> dict[str, Any] | None:
         rec: dict[str, Any] = {}
         guards: list[Keep] = []
+        expects: list[Expect] = []
         for node in body:
             if isinstance(node, Field):
                 rec[node.name] = self.pipe(node.pipe, ctx, f"{path}.{node.name}")
@@ -365,6 +432,12 @@ class Evaluator:
                 rec[node.name] = out
             elif isinstance(node, Keep):
                 guards.append(node)
+            elif isinstance(node, Expect):
+                expects.append(node)
+        # Checked against the SURVIVING record count, after keep-guards ran, so
+        # `expect` describes the rule's actual yield rather than its raw matches.
+        for e in expects:
+            self.check_cardinality(e, rec.get(e.target), path)
         for g in guards:
             v = rec.get(g.target)
             if g.kind == "exists":
@@ -376,6 +449,20 @@ class Evaluator:
                 self.diag.dropped += 1
                 return None
         return rec
+
+    def check_cardinality(self, e: Expect, value: Any, path: str) -> None:
+        """Record an `expect` violation without altering the extracted data."""
+        count = len(value) if isinstance(value, list) else 0
+        target = f"{path}.{e.target}"
+        if e.minimum is not None and count < e.minimum:
+            self.report_cardinality(f"{target}: expected at least {e.minimum}, got {count}")
+        if e.maximum is not None and count > e.maximum:
+            self.report_cardinality(f"{target}: expected at most {e.maximum}, got {count}")
+
+    def report_cardinality(self, message: str) -> None:
+        """Publish to both channels: `errors` for visibility, `cardinality` to count."""
+        self.diag.cardinality.append(message)
+        self.diag.errors.append(message)
 
     # -- selection -----------------------------------------------------------
     def resolve(self, source: tuple[str, str], ctx: Any) -> list[Any]:
@@ -400,10 +487,7 @@ class Evaluator:
 
     def apply_ops(self, vals: list[Any], ops: list[Op], path: str, many: bool) -> Any:
         many = many or any(o.name == "all" for o in ops)
-        if not vals:  # empty selection still honours default
-            d = next((o for o in ops if o.name == "default"), None)
-            if d:
-                return [d.args[0]] if many else d.args[0]
+        default_op = next((o for o in ops if o.name == "default"), None)
         for op in ops:
             n, a = op.name, op.args
             if n in ("all", "required", "optional"):
@@ -460,6 +544,13 @@ class Evaluator:
                 continue
             mapped = [self.scalar_op(n, a, v) for v in vals]
             vals = [v for v in mapped if v is not None]
+        # `default` is a fallback for "value absent", not merely "selection
+        # empty": attr()/match()/int() misses yield None and are filtered above,
+        # so a pipeline can arrive here empty even though its selection matched.
+        # Rescuing only the empty-selection case made `default` unusable after
+        # any of those operators.
+        if not vals and default_op is not None:
+            return [default_op.args[0]] if many else default_op.args[0]
         if many:
             return vals
         return vals[0] if vals else None
@@ -537,7 +628,14 @@ def report(diag: Diag) -> str:
         flag = "  OK" if pct >= 90 else ("WARN" if pct > 0 else "DEAD")
         lines.append(f"  [{flag}] {path:<44} {hits:>4}/{total:<4} {pct:5.1f}%")
     lines.append(f"records dropped by keep-guards: {diag.dropped}")
-    lines.append(f"required-field errors: {len(diag.errors)}")
-    for e in diag.errors[:10]:
+    # `cardinality` entries are also in `errors`; subtract them so each class of
+    # problem is counted once and the two totals stay independently meaningful.
+    cardinality = set(diag.cardinality)
+    required = [e for e in diag.errors if e not in cardinality]
+    lines.append(f"required-field errors: {len(required)}")
+    for e in required[:10]:
+        lines.append(f"  ! {e}")
+    lines.append(f"cardinality errors: {len(diag.cardinality)}")
+    for e in diag.cardinality[:10]:
         lines.append(f"  ! {e}")
     return "\n".join(lines)

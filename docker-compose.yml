@@ -214,6 +214,11 @@ services:
   db:
     image: postgres:16
     restart: unless-stopped
+    # Published on loopback only, so host-side tooling (notably the MCP server,
+    # which runs outside compose) reads the SAME database the services write to
+    # instead of silently falling back to a local SQLite file.
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-scraped_data}
       POSTGRES_USER: ${POSTGRES_USER:-scrapper}
