@@ -381,12 +381,45 @@ def test_project_mcp_config_uses_the_packaged_console_entrypoint() -> None:
     config = json.loads((ROOT / ".mcp.json").read_text())
     server = config["mcpServers"]["scrapper"]
 
-    assert server == {
-        "command": ".venv/bin/scrapper-mcp",
-        "args": [],
-        "env": {},
-    }
+    assert server["command"] == ".venv/bin/scrapper-mcp"
+    assert server["args"] == []
     assert 'scrapper-mcp = "src.mcp_server.__main__:main"' in (ROOT / "pyproject.toml").read_text()
+
+
+def test_project_mcp_config_targets_the_same_database_as_the_stack() -> None:
+    """The MCP server runs OUTSIDE compose, so it must be pointed at the stack's DB.
+
+    Regression guard. With an empty `env` the server fell back to `.env`
+    (DATABASE_TYPE=sqlite) and silently read a host-local scrapper.db while
+    every service wrote to PostgreSQL: `list_extractors` returned nothing and
+    `dry_run_extractor` could not see any capture. The failure is invisible --
+    both databases answer queries -- so it is pinned here rather than left to
+    manual discovery.
+
+    `POSTGRES_HOST` must be a loopback literal, not the compose service name
+    `db`, which only resolves inside the Docker network.
+    """
+    env = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]["scrapper"]["env"]
+
+    assert env["DATABASE_TYPE"] == "postgres"
+    assert env["POSTGRES_HOST"] in ("127.0.0.1", "localhost")
+    # Credentials are deliberately NOT injected here: unset host variables would
+    # expand to the literal "${POSTGRES_PASSWORD}". pydantic-settings reads them
+    # from .env, and real env vars take precedence over it.
+    assert "POSTGRES_PASSWORD" not in env
+
+
+def test_compose_publishes_postgres_on_loopback_for_host_tooling() -> None:
+    """The MCP config above is only reachable if `db` actually exposes a port.
+
+    These two facts are separate files and drift independently, so the port
+    binding is asserted rather than assumed. Loopback-only: the database must
+    not be reachable from off-host.
+    """
+    compose = (ROOT / "docker-compose.yml").read_text()
+    db_block = compose.split("\n  db:\n", 1)[1].split("\n  rabbitmq:", 1)[0]
+
+    assert "127.0.0.1:${POSTGRES_PORT:-5432}:5432" in db_block
 
 
 def test_mcp_tool_table_documents_every_registered_tool() -> None:

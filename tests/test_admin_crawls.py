@@ -113,6 +113,29 @@ class TestCrawlDetail:
     def test_detail_missing_is_404(self, client: FlaskClient) -> None:
         assert client.get("/crawls/999").status_code == 404
 
+    def test_detail_pages_through_admitted_urls(
+        self, client: FlaskClient, repo: SqliteCrawlRepository, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Admitted URLs are capped per page; the cap must be navigable, not silent."""
+        monkeypatch.setattr("src.admin.app.CRAWL_CAPTURE_PAGE_SIZE", 2)
+        crawl = _seed(repo)
+        assert crawl.id is not None
+        for index in range(5):
+            repo.reserve_url(crawl.id, f"{SEED}page-{index}", 1, None)
+
+        first = client.get(f"/crawls/{crawl.id}").data.decode()
+        assert "page 1 / 3" in first
+        assert f"{SEED}page-0" in first
+        assert f"{SEED}page-2" not in first
+
+        second = client.get(f"/crawls/{crawl.id}?page=2").data.decode()
+        assert "page 2 / 3" in second
+        assert f"{SEED}page-2" in second
+        assert f"{SEED}page-0" not in second
+
+        # The total is stated so a capped page never reads as the whole set.
+        assert "5 URLs admitted" in first
+
 
 class TestCrawlCancel:
     def test_cancel_sets_state(self, client: FlaskClient, repo: SqliteCrawlRepository) -> None:
@@ -132,3 +155,59 @@ class TestCrawlCancel:
         client.post(f"/crawls/{crawl.id}/cancel")
         response = client.post(f"/crawls/{crawl.id}/cancel", follow_redirects=True)
         assert b"already finished" in response.data
+
+
+class TestStalledCrawlDiagnosis:
+    """A running crawl whose frontier is exhausted is finished in every way that
+    matters, but reads as in-progress. Crawl #2 sat at 1/128 URLs with a green
+    'running' badge because the seed was an interstitial with no links."""
+
+    def _exhausted_seed_only_crawl(self, database: SQLiteDB, repo: SqliteCrawlRepository) -> int:
+        from src.domain.capture_job import CaptureState
+        from src.services.capture import CaptureObservation, CaptureOutcome
+
+        crawl = _seed(repo)
+        assert crawl.id is not None
+        capture, _ = database.enqueue_capture(SEED)
+        database.transition_capture(capture.id, CaptureState.NAVIGATING)
+        stored = database.complete_capture(
+            capture.id,
+            CaptureObservation(
+                outcome=CaptureOutcome.CAPTURED,
+                requested_url=SEED,
+                final_url=SEED,
+                title="t",
+                content="<html><body>no links</body></html>",
+            ),
+        )
+        assert stored is not None
+        # Expansion runs off text extraction, so a crawl only truly stalls once
+        # its captures reach READY. Stopping at CAPTURED is still work in flight.
+        database.begin_extraction(stored.content_id)
+        database.complete_extraction(stored.content_id, "no links")
+        frontier_id = repo.reserve_url(crawl.id, SEED, 0, None)
+        assert frontier_id is not None
+        repo.attach_capture(frontier_id, capture.id)
+        return crawl.id
+
+    def test_detail_flags_a_running_crawl_whose_frontier_is_exhausted(
+        self, client: FlaskClient, database: SQLiteDB, repo: SqliteCrawlRepository
+    ) -> None:
+        crawl_id = self._exhausted_seed_only_crawl(database, repo)
+
+        body = client.get(f"/crawls/{crawl_id}").data.decode()
+
+        assert "no new URLs" in body.lower() or "stalled" in body.lower(), (
+            "a crawl that can admit nothing further still reads as running"
+        )
+
+    def test_detail_does_not_flag_a_crawl_with_work_outstanding(
+        self, client: FlaskClient, repo: SqliteCrawlRepository
+    ) -> None:
+        crawl = _seed(repo)
+        assert crawl.id is not None
+        repo.reserve_url(crawl.id, SEED, 0, None)  # admitted, no capture yet
+
+        body = client.get(f"/crawls/{crawl.id}").data.decode()
+
+        assert "stalled" not in body.lower()

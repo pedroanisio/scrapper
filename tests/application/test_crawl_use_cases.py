@@ -146,7 +146,14 @@ def test_expand_enqueues_in_scope_children_and_filters_others(db: SQLiteDB) -> N
 
     result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
 
-    assert result == CrawlExpansion(crawl_id=crawl.id, children_enqueued=2, truncated=False)
+    assert result == CrawlExpansion(
+        crawl_id=crawl.id,
+        children_enqueued=2,
+        truncated=False,
+        links_discovered=3,
+        expanded=True,
+    )
+    assert result.is_dead_end is False
     rows = _repo(db).list_captures(crawl.id, page=1, per_page=50)
     child_urls = {r.url for r in rows if r.depth == 1}
     assert child_urls == {"https://example.com/a", "https://example.com/b"}
@@ -250,3 +257,35 @@ def test_missing_html_stops_expansion() -> None:
     result = expand_crawl(5, database=database, crawl_repo=crawl_repo)
     assert result == CrawlExpansion(crawl_id=9, children_enqueued=0, truncated=False)
     database.enqueue_capture.assert_not_called()
+
+
+def test_expansion_reports_a_page_that_contained_no_links_at_all(db: SQLiteDB) -> None:
+    """A dead-end page is the most diagnostic event in a crawl.
+
+    A bot interstitial stored as a successful capture yields zero links, which
+    strands the crawl at its seed. Reporting only children_enqueued=0 makes that
+    indistinguishable from a page whose links were all out of scope.
+    """
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
+    content_id = _capture_page(
+        db, crawl.id, "https://example.com/", "<html><body>no anchors here</body></html>", 0
+    )
+
+    expansion = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+
+    assert expansion.children_enqueued == 0
+    assert expansion.links_discovered == 0
+    assert expansion.is_dead_end is True
+
+
+def test_expansion_distinguishes_out_of_scope_links_from_no_links(db: SQLiteDB) -> None:
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
+    html = '<a href="https://elsewhere.test/a">a</a><a href="https://elsewhere.test/b">b</a>'
+    content_id = _capture_page(db, crawl.id, "https://example.com/", html, 0)
+
+    expansion = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+
+    assert expansion.children_enqueued == 0
+    assert expansion.links_discovered == 2
+    # Links existed; scope rejected them. That is not a dead end.
+    assert expansion.is_dead_end is False

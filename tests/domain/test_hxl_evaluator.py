@@ -79,9 +79,25 @@ class TestScalarOps:
     def test_default_rescues_empty_selection_in_many_mode(self) -> None:
         assert value('field v = $("#nope") | text | all | default("d")') == ["d"]
 
-    def test_default_does_not_rescue_none_from_attr(self) -> None:
-        # attr() misses produce None values that are filtered before default sees them.
-        assert value('field v = $("#meta") | attr("nope") | default("d")') is None
+    def test_default_rescues_none_from_attr(self) -> None:
+        # `default` is a fallback for "value absent", and a missing attribute is
+        # absent in exactly the sense an empty selection is. Rescuing only the
+        # latter made `default` unusable after any op that can return None.
+        assert value('field v = $("#meta") | attr("nope") | default("d")') == "d"
+
+    def test_default_rescues_none_from_match_miss(self) -> None:
+        # The motivating case: classifying a node by a class substring.
+        assert value('field v = $("h1") | text | match("\\\\d{9}") | default("no")') == "no"
+
+    def test_default_rescues_none_from_failed_int(self) -> None:
+        assert value('field v = $("h1") | text | int | default("0")') == "0"
+
+    def test_default_still_passes_a_real_value_through(self) -> None:
+        # Rescuing None must not shadow a genuine extraction.
+        assert value('field v = $("h1") | text | collapse | default("d")') == "Main Title"
+
+    def test_default_rescues_none_in_many_mode(self) -> None:
+        assert value('field v = $("#meta") | attr("nope") | all | default("d")') == ["d"]
 
     def test_split_produces_list_value(self) -> None:
         assert value('field v = $("h1") | text | collapse | split(" ")') == ["Main", "Title"]
@@ -274,3 +290,87 @@ class TestDiagnostics:
         assert "records dropped by keep-guards: 0" in out
         assert "required-field errors: 1" in out
         assert "! t.dead: required value missing" in out
+
+
+class TestExpectCardinality:
+    """`expect <block> min N [max M]` — cardinality assertions on block anchors.
+
+    Motivation: a selector that silently matches the wrong number of nodes is
+    the highest-cost HXL failure, because the output still looks structurally
+    valid. A real case: `.wp-block-post-template:first-of-type .loop-card`
+    matched 35 cards instead of the intended 28 (`:first-of-type` is scoped
+    per-parent, so it matched BOTH list containers). Nothing flagged it; the
+    extra 7 rows simply carried null metadata.
+
+    Unlike `keep`, a violation never drops data — it records a diagnostic,
+    because the defect is in the rule's fit to the page, not in a record.
+    """
+
+    def test_min_satisfied_records_no_error(self) -> None:
+        _, diag = run(
+            'block items = $("li.item") { field n = $("span.name") | text } expect items min 3'
+        )
+        assert not [e for e in diag.errors if "expect" in e]
+
+    def test_min_violation_is_reported(self) -> None:
+        _, diag = run(
+            'block items = $("li.item") { field n = $("span.name") | text } expect items min 4'
+        )
+        assert any("expected at least 4" in e and "got 3" in e for e in diag.errors)
+
+    def test_max_violation_catches_over_matching(self) -> None:
+        """The :first-of-type class of bug: more nodes than the rule intends."""
+        _, diag = run(
+            'block items = $("li.item") { field n = $("span.name") | text } expect items max 2'
+        )
+        assert any("expected at most 2" in e and "got 3" in e for e in diag.errors)
+
+    def test_min_and_max_together_form_a_range(self) -> None:
+        _, diag = run(
+            'block items = $("li.item") { field n = $("span.name") | text } '
+            "expect items min 3 max 3"
+        )
+        assert not [e for e in diag.errors if "expect" in e]
+
+    def test_expect_does_not_drop_records(self) -> None:
+        data, diag = run(
+            'block items = $("li.item") { field n = $("span.name") | text } expect items min 99'
+        )
+        assert data is not None
+        assert len(data["items"]) == 3  # data survives; only a diagnostic is raised
+        assert diag.dropped == 0
+
+    def test_counts_records_after_keep_guards(self) -> None:
+        """`expect` sees what the block actually yielded, not the raw match count."""
+        _, diag = run(
+            'block items = $("li.item") { field n = $("span.name") | text | collapse '
+            "keep n exists } expect items min 3"
+        )
+        assert any("expected at least 3" in e and "got 2" in e for e in diag.errors)
+
+    def test_expect_appears_in_report(self) -> None:
+        _, diag = run(
+            'block items = $("li.item") { field n = $("span.name") | text } expect items min 9'
+        )
+        assert "cardinality errors: 1" in report(diag)
+
+    def test_unknown_target_is_a_static_error(self) -> None:
+        with pytest.raises(HxlError, match="expect targets undeclared"):
+            compile_rule('extract "t" { field a = $("h1") | text expect nope min 1 }')
+
+    def test_expect_on_a_field_is_a_static_error(self) -> None:
+        """Cardinality is a property of a block's anchor set, not of a scalar."""
+        with pytest.raises(HxlError, match="expect targets a field"):
+            compile_rule('extract "t" { field a = $("h1") | text expect a min 1 }')
+
+    def test_non_numeric_bound_is_a_static_error(self) -> None:
+        with pytest.raises(HxlError, match="expect bound must be an integer"):
+            compile_rule(
+                'extract "t" { block b = $("li") { field a = @self | text } expect b min "x" }'
+            )
+
+    def test_max_below_min_is_a_static_error(self) -> None:
+        with pytest.raises(HxlError, match="max .* below min"):
+            compile_rule(
+                'extract "t" { block b = $("li") { field a = @self | text } expect b min 5 max 2 }'
+            )

@@ -379,12 +379,17 @@ def test_detail_page_offers_copy_and_download_actions(
     with_text = client.get(f"/scraps/{first}")
     without_text = client.get(f"/scraps/{second}")
 
-    assert b"Download HTML" in with_text.data
-    assert b"Copy HTML" in with_text.data
-    assert b"Download text" in with_text.data
+    # Assert the capability by its endpoint, not its label: the button text is
+    # contextual ("Download" under an "HTML" group heading) but the route is the
+    # actual contract.
+    html_download = f"/scraps/{first}/download/html".encode()
+    text_download = f"/scraps/{first}/download/text".encode()
+
+    assert html_download in with_text.data
+    assert text_download in with_text.data
     assert b"data-copy-url" in with_text.data
-    assert b"Download HTML" in without_text.data
-    assert b"Download text" not in without_text.data
+    assert f"/scraps/{second}/download/html".encode() in without_text.data
+    assert f"/scraps/{second}/download/text".encode() not in without_text.data
 
 
 def test_template_filters_humanize_values() -> None:
@@ -478,14 +483,17 @@ def test_scrap_detail_marks_matching_extractor_without_result_as_pending(
     assert f"/scraps/{scrap_id}/extractions/{extractor_id}/download".encode() not in response.data
 
 
-def test_scrap_detail_hides_extractor_section_without_live_match(
+def test_scrap_detail_states_when_no_extractor_is_scoped_to_the_url(
     client: FlaskClient, seeded_ids: tuple[int, int]
 ) -> None:
+    """Hiding the section made "no extractors configured" and "extractors exist
+    but none match" render identically — silence the operator cannot act on."""
     first, _ = seeded_ids
 
     response = client.get(f"/scraps/{first}")
 
-    assert b"Extractor data" not in response.data
+    assert b"Extractor data" in response.data
+    assert b"No extractor is scoped to this URL" in response.data
 
 
 def test_download_extraction_result_returns_json_attachment(
@@ -513,3 +521,33 @@ def test_download_extraction_result_missing_returns_404(
 
     assert client.get(f"/scraps/{scrap_id}/extractions/{extractor_id}/download").status_code == 404
     assert client.get(f"/scraps/999/extractions/{extractor_id}/download").status_code == 404
+
+
+def test_scrap_detail_places_extractor_data_above_extracted_text(
+    client: FlaskClient, tmp_path: Path, extractor_scrap: tuple[int, int]
+) -> None:
+    """Structured extractor output is the high-signal payload and must not sit
+    below an unbounded dump of extracted text."""
+    extractor_id, scrap_id = extractor_scrap
+    _store_result(tmp_path, scrap_id, extractor_id)
+
+    body = client.get(f"/scraps/{scrap_id}").data
+
+    assert body.index(b"Extractor data") < body.index(b"Extracted text")
+
+
+def test_scrap_detail_collapses_extracted_text_into_a_disclosure(
+    client: FlaskClient, tmp_path: Path, extractor_scrap: tuple[int, int]
+) -> None:
+    extractor_id, scrap_id = extractor_scrap
+    _store_result(tmp_path, scrap_id, extractor_id)
+    database = SQLiteDB(tmp_path / "admin.db")
+    database.store_extracted_text(scrap_id, "A Title")
+    database.close()
+
+    body = client.get(f"/scraps/{scrap_id}").data.decode()
+
+    summary = body.index("<summary>Extracted text")
+    opening = body.rindex("<details", 0, summary)
+    assert "</details>" not in body[opening:summary]
+    assert "A Title" in body

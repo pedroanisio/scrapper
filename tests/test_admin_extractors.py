@@ -244,7 +244,8 @@ class TestDryRunPreview:
         extractor_id, _ = seeded
         response = client.post(f"/extractors/{extractor_id}/test", data={"content_id": "999"})
         assert response.status_code == 200
-        assert b"capture not found" in response.data.lower()
+        # The id must appear, so an operator can tell WHICH capture was missing.
+        assert b"capture 999 not found" in response.data.lower()
 
 
 class TestPortability:

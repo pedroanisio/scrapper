@@ -128,6 +128,31 @@ def test_every_page_offers_a_skip_link_to_the_main_landmark() -> None:
     assert skip in nav.find_all_previous("a")
 
 
+def test_theme_control_supports_persistent_light_and_dark_modes() -> None:
+    """The shared shell must expose a named control and avoid a theme flash.
+
+    System preference is the first-run default; an operator's explicit choice
+    wins on later requests because the admin console is used for long sessions.
+    """
+    source = (TEMPLATES / "base.html").read_text()
+    soup = BeautifulSoup(source, "html.parser")
+
+    html = soup.find("html")
+    toggle = soup.select_one("button.theme-toggle")
+    assert html is not None and html.has_attr("data-theme")
+    assert toggle is not None
+    assert toggle.get("aria-label") == "Switch to dark theme"
+    assert toggle.get("aria-pressed") == "false"
+
+    head = soup.find("head")
+    assert head is not None
+    head_source = str(head)
+    assert "localStorage" in head_source, "saved theme is not applied before first paint"
+    assert "prefers-color-scheme: dark" in source
+    assert '[data-theme="light"]' in source
+    assert '[data-theme="dark"]' in source
+
+
 def test_search_shortcut_hint_is_scoped_to_pages_that_have_a_search_target() -> None:
     """The "/" hint must appear only where the handler has something to focus.
 
@@ -165,3 +190,61 @@ def test_detail_pages_link_back_to_their_listing() -> None:
         soup = _soup(template_name)
         back = [a for a in soup.find_all("a") if f"url_for('{listing}'" in str(a.get("href", ""))]
         assert back, f"{template_name} has no link back to its listing"
+
+
+def test_capture_identity_is_ranked_above_secondary_metadata() -> None:
+    """The five metadata facts are not equally useful.
+
+    Capture state and extraction status decide what the operator does next;
+    the content hash does not. A flat grid of equal cards ranks them the same
+    and wraps a lone orphan card onto its own row at common widths.
+    """
+    soup = _soup("scrap_detail.html")
+
+    primary = soup.select_one(".status-strip")
+    assert primary is not None, "no ranked status region — metadata is still a flat grid"
+
+    strip_text = _strip_jinja(primary.get_text(" ", strip=True)).lower()
+    assert "capture state" in strip_text
+    assert "extraction" in strip_text
+    assert "content hash" not in strip_text, "hash is reference data, not headline status"
+
+
+def test_destructive_action_is_separated_from_routine_actions() -> None:
+    soup = _soup("scrap_detail.html")
+
+    danger = soup.select_one(".actions .danger, .actions-danger .danger")
+    assert danger is not None, "delete control lost its danger styling"
+
+    group = soup.select_one(".action-group")
+    assert group is not None, (
+        "actions are still one flat row — routine and destructive controls read alike"
+    )
+    assert danger not in group.find_all(True), "destructive control sits inside a routine group"
+
+
+def test_extractor_records_are_visible_without_downloading_a_file() -> None:
+    """Status without data is not a result.
+
+    'extracted / 0 errors' says the extractor ran, not what it produced. The
+    page must render the records themselves, not only offer them as a download.
+    """
+    soup = _soup("scrap_detail.html")
+
+    preview = soup.select_one(".record-preview")
+    assert preview is not None, "extractor records are never rendered — the page is download-only"
+    # A status check like `records is not none` is not a rendering of the data.
+    assert "row.result.records" in str(preview), (
+        "record region does not emit the records themselves"
+    )
+
+
+def test_document_sizes_are_labelled_by_which_document_they_measure() -> None:
+    """317,673 chars (raw HTML) beside 5.5K chars (extracted text) reads as a
+    contradiction unless each number names its own document."""
+    soup = _soup("scrap_detail.html")
+
+    size_label = soup.select_one(".size-figure")
+    assert size_label is not None, "document size is stated without naming its document"
+    label_text = _strip_jinja(size_label.get_text(" ", strip=True)).lower()
+    assert "html" in label_text, f"size figure does not name its document: {label_text!r}"

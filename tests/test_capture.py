@@ -613,3 +613,77 @@ def test_unresolved_subresources_are_reported_without_failing_the_capture() -> N
 
     assert observation.outcome is CaptureOutcome.CAPTURED
     assert observation.unresolved_resources == dead
+
+
+# The exact interstitial arstechnica.com served on 2026-08-07: an AWS WAF
+# challenge with an EMPTY <title>, so title markers cannot catch it, and no
+# Cloudflare token anywhere in the body.
+_AWS_WAF_CHALLENGE = """<html lang="en"><head>
+    <meta charset="utf-8"><title></title>
+    <script type="text/javascript">
+    window.awsWafCookieDomainList = [];
+    window.gokuProps = {"key":"AQIDAHjcYu","iv":"CgAFyzTBXAAAA2","context":"41bI3s8qxjt"};
+    </script>
+    <script src="https://8eb60cfff851.d9a656b7.us-east-2.token.awswaf.com/challenge.js"></script>
+</head><body>
+    <div id="challenge-container"></div>
+    <script>AwsWafIntegration.saveReferrer();</script>
+    <noscript><h1>JavaScript is disabled</h1>
+    In order to continue, we need to verify that you're not a robot.</noscript>
+</body></html>"""
+
+
+def test_classify_rendered_page_detects_an_aws_waf_challenge() -> None:
+    """A non-Cloudflare interstitial must not be stored as a successful capture.
+
+    Storing it drives the capture to ready with a body that has no links, which
+    silently strands any crawl expanding from it.
+    """
+    observation = classify_rendered_page(
+        requested_url="https://arstechnica.com/",
+        final_url="https://arstechnica.com/",
+        title="",
+        content=_AWS_WAF_CHALLENGE,
+        elapsed_seconds=1.2,
+    )
+
+    assert observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
+    assert observation.content is None
+    assert observation.error_code == "challenge_detected"
+
+
+def test_classify_rendered_page_detects_a_generic_js_required_interstitial() -> None:
+    html = (
+        "<html><head><title></title></head><body>"
+        "<noscript>Please enable JavaScript and reload the page to continue.</noscript>"
+        '<div id="challenge-container"></div></body></html>'
+    )
+
+    observation = classify_rendered_page(
+        requested_url="https://example.com/",
+        final_url="https://example.com/",
+        title="",
+        content=html,
+        elapsed_seconds=0.3,
+    )
+
+    assert observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
+
+
+def test_classify_rendered_page_does_not_flag_an_article_that_mentions_aws_waf() -> None:
+    """Prose about the technology is not the technology blocking us."""
+    html = (
+        "<article><h1>How AWS WAF works</h1>"
+        "<p>AwsWafIntegration is the client-side hook the service injects. "
+        "Sites use it to verify that you're not a robot.</p></article>"
+    )
+
+    observation = classify_rendered_page(
+        requested_url="https://example.com/blog/aws-waf",
+        final_url="https://example.com/blog/aws-waf",
+        title="How AWS WAF works",
+        content=html,
+        elapsed_seconds=0.5,
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURED
