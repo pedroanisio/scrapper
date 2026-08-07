@@ -110,6 +110,7 @@ Submission returns `202 Accepted`; durable evidence is read from
 | `navigation_failed` | `failed` | No | Navigation was exhausted or the rendered document was empty. |
 | `deadline_exceeded` | `failed` | No | The process-group deadline expired and the browser tree was terminated. |
 | `capture_failed` | `failed` | No | An unexpected capture or child-process failure occurred. |
+| `not_modified` | `captured` when prior content is reused; `failed` otherwise | Reuses the prior capture's HTML | A scheduled refetch sent conditional headers and the server answered `304`. The prior content is re-attached and the run is reported unchanged. With no prior content to reuse, the capture fails with `not_modified_without_prior_content`. |
 
 ## Quick start with Docker
 
@@ -340,6 +341,7 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `MAX_CONCURRENT_PER_DOMAIN` | `1` | Maximum simultaneous captures per registrable domain; zero disables the cap |
 | `CRAWL_LEDGER_PATH` | `crawl-policy.db` | Shared SQLite ledger for cross-process crawl turns and slot leases |
 | `CRAWL_SLOT_LEASE_SECONDS` | `120.0` | Crash-recovery lifetime for a shared per-domain capture slot |
+| `SCHEDULER_CLAIM_LEASE_SECONDS` | `7200.0` | Crash-recovery lifetime for a claimed scheduled refetch; keep above the maximum crawl wait plus capture deadline |
 | `CRAWL_MAX_DEPTH_LIMIT` | `5` | Hard ceiling on a crawl's requested link-following depth |
 | `CRAWL_DEFAULT_MAX_PAGES` | `100` | Default page cap for a crawl when the request omits one |
 | `CRAWL_MAX_PAGES_LIMIT` | `1000` | Hard ceiling on the number of pages a single crawl may capture |

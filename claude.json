@@ -1,0 +1,20 @@
+{
+  "rules": [
+    {
+      "id": "cap-500-loc",
+      "body": "CAP SOURCE CODE at MAX 500LOC net (ignore comments)* if pre-existing, freeze and do not increase."
+    },
+    {
+      "id": "simplest-full-implementation",
+      "rule": "Build the simplest implementation that fully satisfies the current requirements. No speculative abstraction, or indirection."
+    },
+    {
+      "id": "grow-in-layers",
+      "rule": "Grow the system in layers. Start from the smallest version that works end to end, and add each capability on top of something that already works. Never trade a working product for unfinished complexity."
+    },
+    {
+      "id": "settled-boundaries",
+      "rule": "Decide interfaces, data shapes, and module boundaries for the long term; a stopgap at a boundary is not acceptable. Implementations behind a settled boundary are disposable and should stay as small as the current requirements allow."
+    }
+  ]
+}

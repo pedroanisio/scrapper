@@ -1,0 +1,527 @@
+{
+  "_meta": {
+    "schema": "doc-ray-oracle-pin",
+    "schemaVersion": "0.2.0",
+    "schemaUri": "https://xaai.ai/schemas/doc-ray-oracle-pin/0.2.0/oracle-pin.schema.json",
+    "instanceVersion": "0.2.0",
+    "generatedBy": "Claude Opus 5 (1M context) via Claude Code",
+    "date": "2026-08-07",
+    "disclaimer": "No statement in this instance should be taken for granted. Document pins record corpus facts verified via doc-ray get_document on 2026-08-07; concern pins are hypotheses linking those documents to codebase concerns, each carrying the queries and ordinals needed to re-derive it. Repo facts were verified against commit 1056858 in a working tree under concurrent multi-agent modification — currentBehavior may drift within hours. Validate before acting."
+  },
+  "subject": {
+    "repo": "pedroanisio/scrapper",
+    "commit": "1056858",
+    "treeState": "Working tree under concurrent multi-agent edits; src/services/robots.py landed between the survey and this instance."
+  },
+  "corpus": {
+    "name": "doc-ray",
+    "documentCount": 884,
+    "surveyedAt": "2026-08-07",
+    "staleFigures": ["lexemes (debounced, computed ~17h before survey; not quoted here)"]
+  },
+  "documentPins": [
+    {
+      "ref": "structured-data-internet",
+      "documentId": "289a2114-16e4-423e-9c35-0c2216ac45f6",
+      "title": "Getting Structured Data from the Internet - Running Web CrawlersScrapers on a Big Data Production Scale-9781484265765",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 1768,
+        "charCount": 546534,
+        "authors": [],
+        "tags": ["Programming"]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Production web crawling at scale: robots.txt semantics and Crawl-delay, per-domain politeness, crawl depth and order, link importance, JavaScript-rendered pages, and the Scrapy framework. The only crawler-domain oracle in this corpus — it holds all 16 boundary-verified occurrences of 'crawl delay'.",
+      "publicationEra": "2020; predates RFC 9309 (2022), which standardised robots.txt. Cited semantics are unchanged by the RFC.",
+      "supersededBySpec": ["RFC 9309 (Robots Exclusion Protocol)"]
+    },
+    {
+      "ref": "http-definitive-guide",
+      "documentId": "a8dd8078-0684-49f8-98e4-4892ef0950ca",
+      "title": "HTTP - The Definitive Guide-1565925092",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 6535,
+        "charCount": 1239212,
+        "authors": [],
+        "tags": ["Systems Engineering"]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "HTTP/1.1 protocol semantics: caching and revalidation, conditional requests (If-None-Match, If-Modified-Since), entity tags including weak vs strong validators, status codes, and connection management. Canonical treatment of cache validators.",
+      "publicationEra": "2002, describing RFC 2616. Superseded by RFC 9110/9111, though the cited validator semantics survive.",
+      "supersededBySpec": ["RFC 9110 (HTTP Semantics)", "RFC 9111 (HTTP Caching)"],
+      "note": "Surfaced only via sentence search, never in title listings — the corpus's document list would not have revealed it."
+    },
+    {
+      "ref": "just-use-postgres",
+      "documentId": "32aac7be-d95f-4adb-a3ab-1c197e84a84c",
+      "title": "Just Use Postgres!",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 3150,
+        "charCount": 813525,
+        "authors": ["Denis Magda"],
+        "tags": ["Databases"]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Using PostgreSQL for workloads often delegated to specialised systems: message queues (ch. 11, incl. pgmq and LISTEN/NOTIFY), time series, full-text and vector search. Notably includes 'appendix B: When not to use Postgres' — a rare disconfirming section, which is what makes it usable as an oracle rather than advocacy."
+    },
+    {
+      "ref": "continuous-delivery",
+      "documentId": "f9a032df-25fb-42e5-8fdd-6e4ca2404015",
+      "title": "Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 7673,
+        "charCount": 1172131,
+        "authors": [],
+        "tags": ["Automation"]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Release engineering: deployment pipelines, rollback strategy and its data constraint, database migration as a release concern, test data management, and zero-downtime release patterns. Tool-agnostic and principle-led.",
+      "publicationEra": "2010; principles hold, surrounding toolchain examples are dated."
+    },
+    {
+      "ref": "playwright-hands-on",
+      "documentId": "c6a9bcd9-2b40-4cb0-b842-1a04359ccce9",
+      "title": "Hands-On Automated Testing with Playwright",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 2973,
+        "charCount": 593727,
+        "authors": [],
+        "tags": ["Automation"]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Playwright as a test framework: locator and fallback-selector strategy (CSS, XPath, text), multi-browser configuration, the fixture system, codegen, visual regression, and CI/CD integration. Framed throughout as testing, not as capture or archival.",
+      "note": "Distinct from and materially better-extracted than 'practical-playwright-mangled'. Confusing the two produced a wrong dismissal of all Playwright material — see retractions."
+    },
+    {
+      "ref": "practical-playwright-mangled",
+      "documentId": "dbfe113e-f4f0-4c9c-8d57-90a600455548",
+      "title": "Practical Playwright Test - Next-Generation Web Testing and Automation-9798868821608",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 2302,
+        "charCount": 374904,
+        "authors": [],
+        "tags": []
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "mangled",
+      "authority": "Nominally Playwright testing, but heading detection produced noise ('npm init something', 'exclude a tag', 'Or omit some'), so its outline cannot be used to locate content. Pinned expressly so the extraction defect is recorded rather than rediscovered.",
+      "note": "Pinned as a documented hazard, not as an oracle. The schema forbids citing outline evidence against a 'mangled' document, so this pin actively prevents the mistake it records."
+    },
+    {
+      "ref": "learn-mcp-python",
+      "documentId": "e1e1b02e-1d9a-48dd-9f4e-3e0a7a9394d4",
+      "title": "Learn Model Context Protocol with Python: Build Agentic Systems in Python with the New Standard for AI Capabilities",
+      "corpusFacts": {
+        "docType": "pdf",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 2005,
+        "charCount": 394746,
+        "authors": ["Christoffer Noring"],
+        "tags": ["Agentic AI", "Artificial Intelligence", "Model Context Protocol", "Nonfiction", "Programming", "Python", "Technical"]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Building and consuming MCP servers in Python: transports, JSON-RPC, tools and resources, sampling, and client-side configuration. Its 'Security aspects' section is scoped to consuming servers from an editor and self-describes as 'a bare minimum' — it is NOT an authority on hardening a server one publishes.",
+      "supersededBySpec": ["Model Context Protocol specification", "OWASP Top 10 for LLM Applications"]
+    },
+    {
+      "ref": "postgres-up-and-running",
+      "documentId": "a3512cc9-5fe1-4c0b-b2c6-103d3f3d1038",
+      "title": "PostgreSQL: Up and Running — A Practical Guide to the Advanced Open Source Database (Fourth Edition, Early Release)",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 969,
+        "charCount": 126366,
+        "authors": ["Regina O. Obe", "Leo S. Hsu"],
+        "tags": ["Databases", "Early Release", "Nonfiction", "PostgreSQL", "Systems Engineering", "Technical"]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Practical PostgreSQL usage. Holds the corpus's only occurrence of 'SELECT FOR UPDATE SKIP LOCKED' (ordinal 643) — the standard remedy for concurrent queue/schedule claiming.",
+      "edition": "Fourth Edition, Early Release",
+      "publicationEra": "Early Release: content is incomplete and subject to change before final publication.",
+      "note": "In v0.1.0 this document was cited only inside a concern pin's prose note, invisible to validation. Promoting it to a document pin is the concrete gain from making documents first-class."
+    }
+  ],
+  "pins": [
+    {
+      "id": "pin-robots-scheduler",
+      "documentRef": "structured-data-internet",
+      "target": {
+        "concern": "Scheduled refetches bypass robots.txt politeness",
+        "subsystem": "src/workers",
+        "paths": ["src/workers/scheduler_worker.py", "src/services/robots.py", "src/workers/capture_worker.py"],
+        "symbols": ["RobotsPolicy.crawl_delay", "CrawlPolicy.delay_for_domain", "RefetchScheduler"],
+        "currentBehavior": "src/services/robots.py implements can_fetch and crawl_delay, and src/workers/capture_worker.py:86 passes delay_for_domain=robots_delay into CrawlPolicy. src/workers/scheduler_worker.py does NOT: grep for 'robots|delay_for_domain' in that file returns nothing, so cron-driven refetches are paced only by the configured default delay and ignore a site's declared Crawl-delay.",
+        "verifiedAt": "2026-08-07"
+      },
+      "strength": "substantive",
+      "disposition": "adapt",
+      "confidence": "high",
+      "evidence": {
+        "method": ["read", "phrase_search", "term_frequency"],
+        "queries": ["crawl delay", "robots.txt", "politeness", "crawler politeness rate limiting distributed scraping production scale"],
+        "verifiedOccurrences": 16,
+        "ordinalRangesRead": [{ "from": 343, "to": 400 }, { "from": 1615, "to": 1645 }],
+        "citations": [
+          { "ordinalStart": 350, "ordinalEnd": 356, "supports": "robots.txt carries a Crawl-delay parameter specifying seconds between successive fetches; a worked example (Crawl-delay: 2) equals 43,200 pages/day." },
+          { "ordinalStart": 355, "quote": "I cannot emphasize how important it is to set a reasonable time between fetches even when no crawl delay is explicitly specified through robots.txt.", "supports": "Honouring declared delay is the baseline, not an optimisation." },
+          { "ordinalStart": 380, "supports": "Production pattern: fetch and cache the robots object once per domain, then reuse the delay for every subsequent fetch — matching the SqliteCrawlLedger shape already in this repo." },
+          { "ordinalStart": 1628, "supports": "Scrapy makes this a framework default (ROBOTSTXT_OBEY = True), i.e. an expected baseline rather than an advanced feature." }
+        ]
+      },
+      "coverage": {
+        "includes": ["robots.txt Disallow and Crawl-delay semantics", "per-domain caching of the parsed robots object", "legal/ethical framing of ignoring robots.txt (ordinal 344)"],
+        "excludes": [
+          "cron/recurring refetch scheduling — the book covers one-pass crawls, not per-URL cadences",
+          "concurrency leases across worker processes",
+          "how to reconcile a site Crawl-delay with an operator-configured cadence, which is this repo's actual open question"
+        ]
+      },
+      "recommendation": {
+        "action": "Wire the existing RobotsPolicy into scheduler_worker.py exactly as capture_worker.py:86 already does, so scheduled refetches inherit a site's declared Crawl-delay. Then decide the reconciliation rule explicitly — recommend max(site_crawl_delay, configured_interval) so a user-set cadence is never tightened, while a site asking for a longer gap is still honoured.",
+        "complexity": "S",
+        "constraints": [
+          "no new runtime dependency — urllib.robotparser is stdlib (verified)",
+          "src/domain must not import drivers or frameworks (tests/test_architecture.py)",
+          "scheduler must remain single-replica-safe; see pin-queue-postgres"
+        ],
+        "verification": "Add a test asserting a schedule whose domain publishes 'Crawl-delay: 5' is paced at >= 5s even when interval_seconds is smaller, and that a site delay shorter than the cadence does not shorten it. Assert scheduler_worker constructs CrawlPolicy with a non-None delay_for_domain."
+      },
+      "supersedes": ["pin-robots-unwired-2026-08-06"]
+    },
+    {
+      "id": "pin-conditional-requests",
+      "documentRef": "http-definitive-guide",
+      "target": {
+        "concern": "'unchanged' refetch detection is whole-body SHA-256; no HTTP revalidation",
+        "subsystem": "src/services",
+        "paths": ["src/services/scheduler.py", "src/services/capture.py", "src/services/browser.py"],
+        "symbols": ["refetch_and_store", "CaptureObservation", "_content_hash"],
+        "currentBehavior": "refetch_and_store compares a SHA-256 of the whole body to decide 'unchanged'. grep for 'etag|if-none-match|last-modified' across src/ returns 0 hits. CaptureObservation carries no HTTP status or headers, and Selenium's WebDriver API exposes none (verified by introspection); the repo's existing CDP hook devtools.fetch.RequestPaused in browser.py is the only route to response headers.",
+        "verifiedAt": "2026-08-07"
+      },
+      "strength": "reference",
+      "disposition": "adapt",
+      "confidence": "medium",
+      "evidence": {
+        "method": ["read", "phrase_search"],
+        "queries": ["ETag", "If-None-Match", "304 Not Modified", "conditional request"],
+        "ordinalRangesRead": [{ "from": 2012, "to": 2040 }],
+        "citations": [
+          { "ordinalStart": 2013, "quote": "Some documents may be rewritten periodically (e.g., from a background process) but actually often contain the same data.", "supports": "Names this repo's exact documented limitation: a rotating ad token or CSRF nonce makes an otherwise-identical page hash differently." },
+          { "ordinalStart": 2015, "ordinalEnd": 2016, "supports": "ETags are arbitrary server-chosen labels — possibly a version name, possibly a checksum. Therefore NOT a drop-in substitute for a content hash." },
+          { "ordinalStart": 2026, "ordinalEnd": 2030, "supports": "Weak (W/) vs strong validators: weak tags permit semantically-insignificant change, so ETag equality does not imply byte equality." },
+          { "ordinalStart": 2034, "supports": "When a server supplies both ETag and Last-Modified, a client should send both revalidators." }
+        ]
+      },
+      "coverage": {
+        "includes": ["conditional GET semantics (If-None-Match, If-Modified-Since)", "304 Not Modified handling", "weak vs strong validator distinction"],
+        "excludes": [
+          "how to obtain response headers from a rendering browser — the book predates headless automation entirely",
+          "CDP / DevTools Protocol",
+          "whether a browser-rendered DOM snapshot is even comparable to the HTTP entity the validators describe"
+        ],
+        "staleness": "Validator semantics cited here survive RFC 9110/9111, but the RFCs are normative for any new implementation."
+      },
+      "recommendation": {
+        "action": "Two ordered steps. (1) Capture main-document HTTP status plus ETag/Last-Modified in the existing CDP interception and add them to CaptureObservation — independently valuable, since captures currently record no HTTP status at all. (2) Only then send If-None-Match/If-Modified-Since on scheduled refetches and treat 304 as a cheap 'unchanged' fast path. Do NOT replace the SHA-256 comparison: per ordinals 2015-2016 and 2026-2030 the two answer different questions, so keep the hash as ground truth whenever a body arrives.",
+        "complexity": "M",
+        "constraints": [
+          "Selenium exposes no header API; must use the existing devtools.fetch hook",
+          "the validator must key on the main document only"
+        ],
+        "verification": "Assert CaptureObservation carries status/ETag for a fixture server; assert a 304 response yields unchanged=True with no new scraps row; assert a 200 with an unchanged body still reuses the existing body by hash."
+      },
+      "note": "Confidence is medium because step (2) depends on a browser-capture pathway the source does not address at all — see coverage.excludes."
+    },
+    {
+      "id": "pin-queue-postgres",
+      "documentRef": "just-use-postgres",
+      "target": {
+        "concern": "RabbitMQ and a hand-rolled Postgres outbox coexist",
+        "subsystem": "src/services",
+        "paths": ["src/services/outbox.py", "src/workers/outbox_worker.py", "src/db/postgres_db.py"],
+        "symbols": ["OutboxDispatcher.dispatch_once", "outbox_events"],
+        "currentBehavior": "docker-compose.yml references rabbitmq 8 times and the stack runs 4 workers (capture, outbox, scheduler, scrape). postgres_db.py contains 13 references to a hand-maintained outbox_events table.",
+        "verifiedAt": "2026-08-07"
+      },
+      "strength": "substantive",
+      "disposition": "contextualize",
+      "confidence": "medium",
+      "evidence": {
+        "method": ["read", "outline"],
+        "queries": ["PostgreSQL indexing query performance connection pooling transactions", "transactional outbox idempotent message delivery at-least-once worker queue"],
+        "ordinalRangesRead": [{ "from": 2738, "to": 2762 }],
+        "citations": [
+          { "ordinalStart": 2756, "quote": "You need Postgres transactional capabilities to execute a business operation and record a message that the operation produces atomically.", "supports": "States the decision criterion for a DB-backed queue — precisely the property this repo's outbox was built by hand to obtain." },
+          { "ordinalStart": 2762, "supports": "With a specialized message queue, the application must itself guarantee atomicity by writing the business operation then separately publishing — i.e. exactly the outbox this repo maintains." },
+          { "ordinalStart": 2738, "supports": "Chapter 11 also covers the pgmq extension as a ready-made queue, and LISTEN/NOTIFY for subscriber wake-up." }
+        ]
+      },
+      "coverage": {
+        "includes": ["when a Postgres-backed queue is the right choice vs a broker", "pgmq as an off-the-shelf alternative to a hand-rolled outbox", "queue-table design and growth characteristics"],
+        "excludes": [
+          "SQLite — this repo's other supported backend, which cannot use any of these mechanisms",
+          "migrating an existing broker-based deployment",
+          "SELECT FOR UPDATE SKIP LOCKED, which is pinned separately via postgres-up-and-running"
+        ]
+      },
+      "recommendation": {
+        "action": "Do not rip out RabbitMQ on the strength of this pin. Use it to force one explicit architectural decision that is currently implicit: given the repo already maintains a transactional outbox for atomicity, document whether RabbitMQ earns its operational cost or whether the outbox table plus LISTEN/NOTIFY would do.",
+        "complexity": "L",
+        "constraints": ["dual-backend: SQLite cannot use pgmq or LISTEN/NOTIFY", "any change here touches src/db, the highest-risk subsystem per drift-risk-map"],
+        "verification": "Record the decision as an ADR with the trade-off stated; if RabbitMQ is retained, assert in a test that the outbox remains the sole atomicity boundary."
+      }
+    },
+    {
+      "id": "pin-scheduler-skip-locked",
+      "documentRef": "postgres-up-and-running",
+      "target": {
+        "concern": "Single-replica scheduler: due-schedule selection has no row-level locking",
+        "subsystem": "src/services",
+        "paths": ["src/services/scheduler.py", "src/db/schedule_repositories.py", "docs/scheduler.md"],
+        "symbols": ["RefetchScheduler.run_due", "list_due"],
+        "currentBehavior": "'SKIP LOCKED' appears 0 times in src/. docs/scheduler.md documents a single-replica constraint because two concurrent sweeps could both claim the same due slot and produce a duplicate capture for one cron tick.",
+        "verifiedAt": "2026-08-07"
+      },
+      "strength": "illustrative",
+      "disposition": "adapt",
+      "confidence": "medium",
+      "evidence": {
+        "method": ["substring_search"],
+        "queries": ["SELECT FOR UPDATE SKIP LOCKED"],
+        "verifiedOccurrences": 1,
+        "citations": [
+          { "ordinalStart": 643, "quote": "Another option is to skip rows that are locked, as in the following: SELECT FOR UPDATE SKIP LOCKED Make sure you have a primary key in place before skipping locked rows.", "supports": "Names the mechanism and one precondition (a primary key) for concurrent row claiming." }
+        ]
+      },
+      "coverage": {
+        "includes": ["the SKIP LOCKED mechanism", "the primary-key precondition"],
+        "excludes": [
+          "queue/scheduler design around it — this is a single sentence, not a treatment",
+          "SQLite, which has no equivalent",
+          "lease expiry and crash recovery for a claimed-but-unfinished row"
+        ],
+        "staleness": "Early Release edition: content may change before final publication."
+      },
+      "recommendation": {
+        "action": "Adopt SELECT ... FOR UPDATE SKIP LOCKED for due-schedule selection on the PostgreSQL adapter to lift the single-replica constraint, keeping a documented Postgres-only guarantee or an explicit fallback for SQLite. Design lease expiry from first principles — this source does not cover it.",
+        "complexity": "M",
+        "constraints": ["SQLite has no SKIP LOCKED; the dual-adapter contract must state the difference", "refetch_schedules already has a primary key (verified precondition)"],
+        "verification": "A Postgres-backed test running two concurrent sweeps against one due schedule, asserting exactly one capture record is produced. Gate behind PG_CONTRACT_DSN like the existing contract suite."
+      },
+      "note": "Strength is 'illustrative' — a single sentence, correct but not a treatment. The schema therefore forbids 'adopt'; disposition is 'adapt' with the design gaps named in coverage.excludes. In v0.1.0 this evidence lived in a prose note on another pin and could not be graded at all."
+    },
+    {
+      "id": "pin-migrations",
+      "documentRef": "continuous-delivery",
+      "target": {
+        "concern": "No migration framework; schema is applied by CREATE TABLE IF NOT EXISTS at startup",
+        "subsystem": "src/db",
+        "paths": ["src/db/sqlite_db.py", "src/db/postgres_db.py", "src/db/schedule_repositories.py"],
+        "currentBehavior": "8 CREATE TABLE IF NOT EXISTS statements in each adapter; 0 files reference a schema_version table. IF NOT EXISTS is a no-op on an existing table, so a newly added column never appears in a database that already exists. schedule_repositories.py already carries a hand-rolled table-rebuild migration because no framework exists.",
+        "verifiedAt": "2026-08-07"
+      },
+      "strength": "reference",
+      "disposition": "adapt",
+      "confidence": "high",
+      "evidence": {
+        "method": ["read", "phrase_search"],
+        "queries": ["database schema migration versioning zero downtime deployment", "roll back"],
+        "ordinalRangesRead": [{ "from": 4530, "to": 4552 }],
+        "citations": [
+          { "ordinalStart": 4537, "quote": "If your release process makes changes to your data, it can be hard to roll back.", "supports": "Data changes are the primary constraint on rollback — the reason startup DDL without versioning is a release hazard, not merely untidy." },
+          { "ordinalStart": 4541, "ordinalEnd": 4542, "supports": "Two principles: back up production state before release, and practise the rollback — including migrating the database back — before every release." }
+        ]
+      },
+      "coverage": {
+        "includes": ["rollback strategy and its data constraint", "why migrations must be exercised, not merely written", "redeploy-previous-version as the simplest rollback"],
+        "excludes": [
+          "Python/Alembic specifics — the book is tool-agnostic",
+          "dual-adapter (SQLite + PostgreSQL) migration parity, which is this repo's actual difficulty",
+          "startup-time DDL as a pattern; the book assumes a discrete migration step already exists"
+        ]
+      },
+      "recommendation": {
+        "action": "Introduce a schema_version table and ordered forward-only migration steps per adapter, replacing reliance on CREATE TABLE IF NOT EXISTS for anything beyond first bootstrap. Prefer a minimal in-repo runner over Alembic to avoid a new dependency, given pyproject.toml is contested.",
+        "complexity": "L",
+        "constraints": ["must work for both SQLite and PostgreSQL adapters", "CLAUDE.md forbids unnecessary dependencies"],
+        "verification": "tests/db/test_schema_upgrade_parity.py already asserts that an existing database converges to the fresh schema — it currently guards a mechanism that does not exist. Make that suite pass against a real versioned runner."
+      },
+      "note": "Corresponds to drift-risk-map finding #4 (HIGH), still open at commit 1056858."
+    },
+    {
+      "id": "pin-playwright-engine",
+      "documentRef": "playwright-hands-on",
+      "target": {
+        "concern": "Dual-track capture engine: selector strategy and cross-browser configuration",
+        "subsystem": "src/services",
+        "paths": ["src/services/playwright_capture.py", "src/services/capture_engines.py"],
+        "currentBehavior": "playwright_capture.py provides a fallback capture engine behind the CAPTURE_ENGINE_TRACK setting, reusing the same network-policy gates as the Selenium engine.",
+        "verifiedAt": "2026-08-07"
+      },
+      "strength": "substantive",
+      "disposition": "contextualize",
+      "confidence": "medium",
+      "evidence": {
+        "method": ["outline", "rank_only"],
+        "queries": ["Playwright browser automation headless page navigation timeout"],
+        "citations": [
+          { "ordinalStart": 326, "ordinalEnd": 494, "supports": "Chapter on fallback selectors (CSS, XPath, text-based) for complex or unsupported cases — relevant to resilient extraction." },
+          { "ordinalStart": 495, "ordinalEnd": 687, "supports": "Configuring Playwright for multi-browser execution, relevant to the dual-track engine's configuration surface." }
+        ]
+      },
+      "coverage": {
+        "includes": ["selector strategy and fallbacks", "multi-browser configuration", "fixtures and CI integration"],
+        "excludes": [
+          "Playwright as a capture/archival engine rather than a test runner — the entire book frames it as testing",
+          "network-policy interception equivalent to this repo's CDP gates",
+          "capture determinism and anti-bot posture"
+        ]
+      },
+      "note": "Evidence is outline-level, not a full read; the schema holds this to 'contextualize' at medium confidence until the chapters are read end to end."
+    },
+    {
+      "id": "pin-mcp-server-hardening",
+      "documentRef": "learn-mcp-python",
+      "target": {
+        "concern": "17 MCP tools reach a live browser and the database; no corpus guidance on hardening a published MCP server",
+        "subsystem": "src/mcp_server",
+        "paths": ["src/mcp_server/server.py"],
+        "currentBehavior": "The MCP server exposes 17 tools including scrape_url and schedule mutation, backed by the same database and capture gateway as the REST API.",
+        "verifiedAt": "2026-08-07"
+      },
+      "strength": "illustrative",
+      "disposition": "contextualize",
+      "confidence": "high",
+      "evidence": {
+        "method": ["read", "outline", "term_frequency"],
+        "queries": ["Model Context Protocol MCP server tools resources agent integration", "tool poisoning", "prompt injection"],
+        "ordinalRangesRead": [{ "from": 1269, "to": 1300 }],
+        "citations": [
+          { "ordinalStart": 1269, "quote": "Security is a huge topic, but let's discuss it in the context of using an editor.", "supports": "The security section is explicitly scoped to CONSUMING servers from an editor, not to hardening a server one publishes." },
+          { "ordinalStart": 1288, "quote": "This should be seen as a bare minimum set of practices, and you should do more.", "supports": "The author disclaims sufficiency — the section is not an oracle for server-side hardening." }
+        ]
+      },
+      "coverage": {
+        "includes": ["MCP transports and JSON-RPC basics", "client-side configuration hygiene (secrets out of mcp.json)", "trusted-server selection"],
+        "excludes": [
+          "hardening a server you publish — authorization, tool-level authz, rate limiting, tenant isolation",
+          "tool-description poisoning as a threat to a server author",
+          "capability scoping for tools that reach a browser or database"
+        ]
+      },
+      "note": "Pinned at 'illustrative' expressly to prevent a future reader treating a title match ('MCP' + 'Security aspects') as server-hardening guidance."
+    }
+  ],
+  "blindSpots": [
+    {
+      "concern": "Anti-bot evasion and headless-browser detection",
+      "paths": ["src/services/browser.py", "src/services/user_agent.py"],
+      "queriesRun": ["anti-bot", "headless detection", "CAPTCHA", "user agent rotation"],
+      "strongestNearMiss": "'anti-bot' is unattested (0 uses); 'headless detection' has 0 boundary-valid occurrences under surface_word_v1. CAPTCHA appears 54 times but as description, not technique.",
+      "consequence": "No corpus guidance. Consistent with the repo's stated posture of not solving or bypassing CAPTCHAs; treat this absence as alignment, not a gap to fill."
+    },
+    {
+      "concern": "Hardening a published MCP server (authz, tool scoping, tenant isolation)",
+      "paths": ["src/mcp_server/server.py"],
+      "queriesRun": ["Model Context Protocol MCP server tools resources agent integration", "tool poisoning", "structured output"],
+      "strongestNearMiss": "The corpus's dedicated MCP book covers client-side consumption only and self-describes its security section as a bare minimum.",
+      "nearMissDocumentRef": "learn-mcp-python",
+      "consequence": "Rely on the MCP specification and OWASP LLM Top 10 directly; do not source server-hardening decisions from this corpus."
+    },
+    {
+      "concern": "Custom DSL design — lexer, parser, evaluator for the HXL extraction language",
+      "paths": ["src/domain/extraction/hxl.py"],
+      "queriesRun": ["Design Patterns interpreter pattern", "parser combinator", "DSL"],
+      "strongestNearMiss": "Design Patterns (ff240781) covers the Interpreter pattern generically; nothing addresses a production extraction DSL of this shape.",
+      "consequence": "The 507-line hxl.py parser/evaluator has no corpus counterpart. Treat its design as unguided by this corpus."
+    },
+    {
+      "concern": "Python test flakiness under concurrent load",
+      "paths": ["tests/test_browser.py"],
+      "queriesRun": ["flaky test concurrency race condition deterministic test isolation"],
+      "strongestNearMiss": "Top hit is a Go book (1a24a63c, rank 0.975); 'flaky' is attested only 137 times corpus-wide.",
+      "consequence": "The load-dependent failure observed in test_browser.py has no oracle here; diagnose from first principles."
+    },
+    {
+      "concern": "SSRF defence-in-depth for a server that fetches user-supplied URLs",
+      "paths": ["src/services/network_policy.py"],
+      "queriesRun": ["SSRF", "server-side request forgery", "container security least privilege read-only filesystem capabilities hardening"],
+      "strongestNearMiss": "SSRF is attested 28 times, but inspection shows index entries, a RAG demo querying about SSRF, and a scanner module list. Only d6950c1d ordinal 3664 defines it, in an API-security context.",
+      "consequence": "Thin despite the repo having a real SSRF control. Use OWASP SSRF guidance directly rather than this corpus."
+    },
+    {
+      "concern": "Playwright as a capture/archival engine rather than a test runner",
+      "paths": ["src/services/playwright_capture.py"],
+      "queriesRun": ["Playwright browser automation headless page navigation timeout"],
+      "strongestNearMiss": "Both Playwright documents in the corpus frame it exclusively as a testing framework; neither addresses capture determinism or archival fidelity.",
+      "nearMissDocumentRef": "playwright-hands-on",
+      "consequence": "Selector and configuration guidance transfers; capture-engine design does not. Source that from the Playwright API docs and this repo's own dual-track tests."
+    },
+    {
+      "concern": "Corpus hygiene: a badly-extracted duplicate can be mistaken for the topic",
+      "queriesRun": ["Playwright browser automation headless page navigation timeout", "read_document_outline on dbfe113e"],
+      "strongestNearMiss": "The corpus holds two Playwright books. The one whose outline is noise ('npm init something', 'exclude a tag') was consulted first and led to dismissing all Playwright material.",
+      "nearMissDocumentRef": "practical-playwright-mangled",
+      "consequence": "Check extractionQuality before judging a topic absent. Where a corpus holds duplicates, a mangled copy is evidence about the extraction, never about the subject."
+    }
+  ],
+  "retractions": [
+    {
+      "claim": "robots.txt is entirely absent from the codebase and CrawlPolicy.delay_for_domain is never populated.",
+      "reason": "True at the 2026-08-06 survey; falsified by 2026-08-07. src/services/robots.py now exists and src/workers/capture_worker.py:86 passes delay_for_domain=robots_delay. Only the scheduler path remains uncovered.",
+      "correctedBy": "pin-robots-scheduler"
+    },
+    {
+      "claim": "The corpus holds no useful Playwright material; the topic was dismissed.",
+      "reason": "Generalised from one badly-extracted document, now pinned as 'practical-playwright-mangled' with extractionQuality 'mangled'. A stronger, distinct book exists (playwright-hands-on, FTS rank 0.9999).",
+      "correctedBy": "pin-playwright-engine"
+    },
+    {
+      "claim": "ETag/If-None-Match would improve the scheduler's unchanged detection (implying a substitute for the content hash).",
+      "reason": "Reading ordinals 2015-2016 and 2026-2030 shows ETags are arbitrary server-chosen labels and may be weak validators, so ETag equality does not imply body equality. The correct framing is a cheap fast path alongside the hash, not a replacement.",
+      "correctedBy": "pin-conditional-requests"
+    },
+    {
+      "claim": "Six documents were pinned for this codebase (v0.1.0).",
+      "reason": "v0.1.0 modelled only concern→document edges, so a seventh load-bearing source (SKIP LOCKED) survived only in a prose note invisible to validation, and an eighth (the mangled Playwright copy) was unrecorded. v0.2.0 pins eight.",
+      "correctedBy": "pin-scheduler-skip-locked"
+    }
+  ]
+}

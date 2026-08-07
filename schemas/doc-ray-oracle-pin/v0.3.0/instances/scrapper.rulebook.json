@@ -1,0 +1,303 @@
+{
+  "_meta": {
+    "schema": "doc-ray-oracle-rulebook",
+    "schemaVersion": "0.3.0",
+    "schemaUri": "https://xaai.ai/schemas/doc-ray-oracle-pin/0.3.0/rulebook.schema.json",
+    "rulebookVersion": "0.3.0",
+    "generatedBy": "Claude Fable 5 via Claude Code (v0.3.0: +1 rule)",
+    "date": "2026-08-07",
+    "disclaimer": "This rulebook states what MUST hold in this repository, never whether it holds today. It carries no compliance state by design: a rule's `enforcement` names the mechanism that would catch a violation, and that mechanism — a test, a CI gate, a reviewer — is the only authority on current conformance. Each rule cites a catalogued document; the citation justifies the rule, it does not prove the rule is obeyed. Rules grounded in `unenforced` or `manual-review` mechanisms will drift silently and are marked as such."
+  },
+  "catalogue": {
+    "ref": "doc-ray.catalogue.json",
+    "version": "0.3.0",
+    "corpusName": "doc-ray"
+  },
+  "subject": {
+    "repo": "pedroanisio/scrapper",
+    "commit": "1056858"
+  },
+  "rules": [
+    {
+      "id": "rule-robots-before-fetch",
+      "force": "MUST",
+      "statement": "Every outbound capture of a user-supplied or scheduled URL must consult that host's robots.txt and honour its Disallow rules before the request is issued.",
+      "scope": {
+        "applies": "Any code path that renders or fetches a remote URL on behalf of a caller, including the capture worker, the scheduler, and any future engine.",
+        "paths": [
+          "src/services/robots.py",
+          "src/workers/capture_worker.py",
+          "src/workers/scheduler_worker.py"
+        ],
+        "exemptions": [
+          "Fetching /robots.txt itself, which cannot be gated on its own contents",
+          "Loopback and test-fixture hosts used by the suite"
+        ]
+      },
+      "grounding": {
+        "documentRef": "structured-data-internet",
+        "ordinals": [
+          343,
+          344,
+          346
+        ],
+        "rationale": "Ordinal 343 establishes robots.txt as the site's declaration of what may be crawled; 344 states that ignoring it is 'unethical and against terms of use that can open you up for a legal challenge in some jurisdictions'. That converts politeness from an optimisation into an obligation binding on every fetch path, not merely the one that happens to be wired today.",
+        "derivedFromPin": "pin-robots-scheduler"
+      },
+      "enforcement": {
+        "kind": "manual-review"
+      },
+      "violationLooksLike": "A new capture engine or worker that constructs a request without passing through RobotsPolicy.can_fetch, so a Disallowed path is fetched anyway.",
+      "note": "Deliberately phrased as an obligation on every fetch path rather than as 'wire robots into scheduler_worker.py'. That narrower action is survey pin pin-robots-scheduler and will be consumed once done; this rule outlives it and binds engines nobody has written yet."
+    },
+    {
+      "id": "rule-crawl-delay-never-tightened",
+      "force": "MUST_NOT",
+      "statement": "A site's declared Crawl-delay must never be shortened by an operator-configured cadence; the effective interval is the longer of the two.",
+      "scope": {
+        "applies": "Reconciliation between a robots.txt Crawl-delay and any configured schedule interval or default delay.",
+        "paths": [
+          "src/services/crawl_policy.py",
+          "src/services/robots.py"
+        ]
+      },
+      "grounding": {
+        "documentRef": "structured-data-internet",
+        "ordinals": [
+          355,
+          356,
+          357
+        ],
+        "rationale": "Ordinal 355 insists on a reasonable gap even absent a declared delay; 356-357 state that an unrestrained crawler 'can easily bring down a small website' and constitutes a DDoS regardless of intent. A configured cadence is a preference; a declared Crawl-delay is the site's stated capacity, so the preference must never override it downward."
+      },
+      "enforcement": {
+        "kind": "manual-review"
+      },
+      "violationLooksLike": "Code computing min(site_delay, configured_interval), or applying the configured interval unconditionally when a site delay is present."
+    },
+    {
+      "id": "rule-domain-layer-pure",
+      "force": "MUST_NOT",
+      "statement": "Modules under src/domain must not import web frameworks, database drivers, or browser automation libraries.",
+      "scope": {
+        "applies": "Every module under src/domain, including new subpackages.",
+        "paths": [
+          "src/domain"
+        ]
+      },
+      "grounding": {
+        "documentRef": "continuous-delivery",
+        "ordinals": [
+          4537
+        ],
+        "rationale": "Ordinal 4537 identifies data-layer coupling as the primary obstacle to rollback. Keeping domain logic free of drivers is what allows persistence to be migrated, or an adapter swapped, without rewriting business rules — the structural precondition for the release properties the source demands."
+      },
+      "enforcement": {
+        "kind": "test",
+        "mechanism": "tests/test_architecture.py::test_domain_layer_imports_no_frameworks"
+      },
+      "violationLooksLike": "An `import psycopg` or `from fastapi import ...` appearing anywhere under src/domain.",
+      "note": "This rule predates the rulebook and is already enforced; it is recorded here so the corpus grounding for an existing constraint is explicit rather than folklore."
+    },
+    {
+      "id": "rule-adapter-schema-parity",
+      "force": "MUST",
+      "statement": "The SQLite and PostgreSQL adapters must declare identical tables and columns; a schema change to one is a change to both.",
+      "scope": {
+        "applies": "Every CREATE TABLE declaration in either persistence adapter.",
+        "paths": [
+          "src/db/sqlite_db.py",
+          "src/db/postgres_db.py",
+          "src/db/schedule_repositories.py"
+        ]
+      },
+      "grounding": {
+        "documentRef": "continuous-delivery",
+        "ordinals": [
+          4541,
+          4542
+        ],
+        "rationale": "Ordinals 4541-4542 require that production state be backed up before release and that the rollback path — including migrating the database back — be exercised every time. Neither is achievable if the two supported backends can silently diverge, because there is then no single schema to roll back to."
+      },
+      "enforcement": {
+        "kind": "test",
+        "mechanism": "tests/db/test_schema_parity.py::test_adapter_ddl_declares_identical_columns"
+      },
+      "violationLooksLike": "A column added to capture_jobs in sqlite_db.py with no matching column in postgres_db.py."
+    },
+    {
+      "id": "rule-no-startup-only-schema-change",
+      "force": "MUST_NOT",
+      "statement": "A schema change must not rely on CREATE TABLE IF NOT EXISTS to reach databases that already exist.",
+      "scope": {
+        "applies": "Any change to table structure after a database has been bootstrapped in any environment.",
+        "paths": [
+          "src/db/sqlite_db.py",
+          "src/db/postgres_db.py"
+        ],
+        "exemptions": [
+          "First-bootstrap table creation on an empty database, which is exactly what IF NOT EXISTS is for"
+        ]
+      },
+      "grounding": {
+        "documentRef": "continuous-delivery",
+        "ordinals": [
+          4537,
+          4542
+        ],
+        "rationale": "IF NOT EXISTS is a no-op on an existing table, so a new column never reaches a live database while every test — which starts empty — passes. Ordinal 4537 names data changes as the rollback constraint and 4542 requires the migration path be exercised; a mechanism that silently does nothing in production satisfies neither.",
+        "derivedFromPin": "pin-migrations"
+      },
+      "enforcement": {
+        "kind": "test",
+        "mechanism": "tests/db/test_schema_upgrade_parity.py"
+      },
+      "violationLooksLike": "Adding a column to an adapter's CREATE TABLE block and shipping it with no corresponding upgrade step, so only fresh databases get the column.",
+      "note": "The cited suite asserts an existing database converges to the fresh schema. At rulebookVersion 0.1.0 it guards a mechanism the repo does not yet have — which is the rule's point: it binds now and constrains how the mechanism is eventually built."
+    },
+    {
+      "id": "rule-content-hash-is-authority",
+      "force": "MUST",
+      "statement": "When a response body is retrieved, content equality must be decided by the stored content hash; HTTP validators may only short-circuit a fetch, never overrule the hash.",
+      "scope": {
+        "applies": "Any 'unchanged' determination in the refetch and scheduling paths.",
+        "paths": [
+          "src/services/scheduler.py"
+        ]
+      },
+      "grounding": {
+        "documentRef": "http-definitive-guide",
+        "ordinals": [
+          2015,
+          2016,
+          2026,
+          2030
+        ],
+        "rationale": "Ordinals 2015-2016 establish that entity tags are arbitrary server-chosen labels — a version name, a checksum, or anything else — and 2026-2030 that weak validators permit content to change while the tag does not. ETag equality therefore does not entail body equality, so a validator can cheaply avoid a transfer but must never be treated as proof the content is the same.",
+        "derivedFromPin": "pin-conditional-requests"
+      },
+      "enforcement": {
+        "kind": "manual-review"
+      },
+      "violationLooksLike": "Marking a capture `unchanged` because an ETag matched, without comparing the retrieved body's hash."
+    },
+    {
+      "id": "rule-cite-corpus-not-title",
+      "force": "MUST",
+      "statement": "A claim attributed to a corpus document must cite sentence ordinals that were read; a title match or search ranking is not a citation.",
+      "scope": {
+        "applies": "Any artifact in this repository that attributes a claim to a doc-ray document, including surveys, rulebooks, and generated reports.",
+        "paths": [
+          "schemas/doc-ray-oracle-pin"
+        ]
+      },
+      "grounding": {
+        "documentRef": "learn-mcp-python",
+        "ordinals": [
+          1269,
+          1288
+        ],
+        "rationale": "This document's security section is titled in a way that suggests authority over MCP server hardening, but ordinal 1269 scopes it to consuming servers in an editor and 1288 disclaims sufficiency outright. A title and a high rank pointed one way; reading two sentences pointed the other. The general rule follows: attribution requires reading, and the ordinal is what makes reading checkable."
+      },
+      "enforcement": {
+        "kind": "test",
+        "mechanism": "npx tsx schemas/doc-ray-oracle-pin/v0.3.0/validate.ts (survey pins require >=1 citation; ordinals bounded by catalogue sentenceCount)"
+      },
+      "violationLooksLike": "A pin or report asserting 'document X says Y' with no ordinal, or with an ordinal nobody opened."
+    },
+    {
+      "id": "rule-correlate-across-process-hops",
+      "force": "MUST",
+      "statement": "Work that crosses a process boundary must carry a correlation identifier, so one capture's path through the system can be reconstructed from telemetry alone.",
+      "scope": {
+        "applies": "Any code path that hands work to another process: enqueuing or consuming a queue message, calling the capture or interaction service, or spawning a capture child process.",
+        "paths": [
+          "src/workers/capture_worker.py",
+          "src/workers/outbox_worker.py",
+          "src/workers/scheduler_worker.py",
+          "src/services/capture_client.py",
+          "src/domain/capture_job.py"
+        ],
+        "exemptions": [
+          "Process-local helpers that never cross a boundary",
+          "The initial API request that mints the identifier, which by definition has none to inherit"
+        ]
+      },
+      "grounding": {
+        "documentRef": "software-telemetry",
+        "ordinals": [
+          1775,
+          1776,
+          1777
+        ],
+        "rationale": "Ordinal 1775 states the obligation directly: every process must track and pass a correlation identifier whenever it accepts an API call, pops a job off a queue, pushes a job onto a queue, or makes an API call. Ordinal 1776 defines the identifier as naming one execution or workflow, and 1777 explains that linking events by that identifier is what makes a distributed picture reconstructable at all. This repo moves one capture across six processes over exactly those boundary types, so the obligation applies without adaptation."
+      },
+      "enforcement": {
+        "kind": "unenforced"
+      },
+      "violationLooksLike": "A new worker or engine that publishes a queue envelope, or calls the capture service, without propagating the originating capture_id into the message and its log records.",
+      "note": "Recorded as 'unenforced' honestly: at rulebookVersion 0.2.0 no correlation identifier is threaded anywhere, so there is no mechanism to name. The rule binds now precisely so the identifier is designed in as boundaries are added, rather than retrofitted across six processes later. Survey pin pin-telemetry-correlation-id is the one-time action; this rule outlives it and binds engines nobody has written yet."
+    },
+    {
+      "id": "rule-health-check-proves-dependencies",
+      "force": "MUST",
+      "statement": "A health or readiness endpoint must report the reachability of the dependencies it needs, and must not return healthy on the strength of the process being alive.",
+      "scope": {
+        "applies": "Every health, readiness, or liveness endpoint exposed by any service in this repository.",
+        "paths": [
+          "src/app.py",
+          "src/capture_app.py",
+          "src/interaction_app.py"
+        ],
+        "exemptions": [
+          "A pure liveness probe that is explicitly documented as answering only 'is the process running', and is not used to gate traffic"
+        ]
+      },
+      "grounding": {
+        "documentRef": "observability-engineering",
+        "ordinals": [
+          1170,
+          1175,
+          1176
+        ],
+        "rationale": "Ordinal 1170 frames logs as discrete events at points in time, and 1175-1176 establish that aggregation buys efficiency at the cost of the context needed to drill into a failure. A health endpoint reporting only a version string is the degenerate case of that trade: it aggregates the entire system to one bit, and that bit is uninformative because it is true whenever the process can answer. The source does not discuss health checks directly, so this rule adapts its signal-choice reasoning rather than quoting a prescription."
+      },
+      "enforcement": {
+        "kind": "unenforced"
+      },
+      "violationLooksLike": "GET /health returning 200 with a version string while the database is unreachable, so an orchestrator keeps routing capture submissions to a service that cannot persist them.",
+      "note": "Grounding is adapted, not quoted: observability-engineering never addresses health-check design (recorded in pin-observability-signal-choice coverage.excludes). The rule is stated anyway because the obligation is real and the reasoning transfers; a future reader should treat the ordinals as rationale for caring about signal quality, not as a specification of endpoint shape. 'unenforced' is accurate today - no test asserts dependency checking."
+    },
+    {
+      "id": "rule-form-controls-have-accessible-names",
+      "force": "MUST",
+      "statement": "Every visible form control in an admin template must have an accessible name from a label or aria-label; a placeholder must not be the only thing naming a field.",
+      "scope": {
+        "applies": "Every input, select, and textarea rendered by an admin template, excluding hidden and submit controls.",
+        "paths": [
+          "src/admin/templates"
+        ],
+        "exemptions": [
+          "type=hidden and type=submit controls, which carry their name in the value or are not user-completed",
+          "A control given an explicit aria-label where a visible label would duplicate adjacent heading text"
+        ]
+      },
+      "grounding": {
+        "documentRef": "form-design-patterns",
+        "ordinals": [
+          70,
+          170,
+          172,
+          173
+        ],
+        "rationale": "Ordinal 70 records 'Always Use a Label' and 'Placeholders Are Problematic' as the source's own chapter titles, so both are stated rules rather than asides. Ordinals 170-173 give the reason a placeholder cannot substitute: it is defined as a hint, it is greyed out to distinguish it from a real value, and its low contrast is hard to read - and it disappears the moment the user types, taking the field's identity with it."
+      },
+      "enforcement": {
+        "kind": "unenforced"
+      },
+      "violationLooksLike": "A new template adding <input name=\"query\" placeholder=\"Search captures\"> with no wrapping label, no for/id pair, and no aria-label.",
+      "note": "Recorded as 'unenforced' honestly: no test parses the templates today. Survey pin pin-form-labels-and-placeholders proposes exactly that test and lists the four current violations; when it ships, this rule's enforcement should be updated to 'test' with the mechanism named. Implicit association - a label element wrapping the control - satisfies this rule and is already the dominant style in extractor_form.html; a checker that only looks for for/id pairs would wrongly fail correct markup."
+    }
+  ],
+  "repealed": []
+}

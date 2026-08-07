@@ -1,0 +1,392 @@
+{
+  "_meta": {
+    "schema": "doc-ray-oracle-catalogue",
+    "schemaVersion": "0.3.0",
+    "schemaUri": "https://xaai.ai/schemas/doc-ray-oracle-pin/0.3.0/catalogue.schema.json",
+    "catalogueVersion": "0.3.0",
+    "generatedBy": "Claude Fable 5 via Claude Code (v0.3.0: +3 UX/IA documents)",
+    "date": "2026-08-07",
+    "disclaimer": "Corpus facts are copied verbatim from doc-ray get_document on the stated verifiedAt date. This catalogue is repo-independent: authority statements describe each document in its own terms. An entry referenced by no survey is a document not yet needed, not an error. Re-verify an entry when contentFingerprint no longer matches what doc-ray reports."
+  },
+  "corpus": {
+    "name": "doc-ray",
+    "documentCount": 884,
+    "surveyedAt": "2026-08-07",
+    "staleFigures": [
+      "lexemes (debounced, computed ~17h before survey; not quoted here)"
+    ]
+  },
+  "documents": [
+    {
+      "ref": "structured-data-internet",
+      "documentId": "289a2114-16e4-423e-9c35-0c2216ac45f6",
+      "title": "Getting Structured Data from the Internet - Running Web CrawlersScrapers on a Big Data Production Scale-9781484265765",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 1768,
+        "charCount": 546534,
+        "authors": [],
+        "tags": [
+          "Programming"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Production web crawling at scale: robots.txt semantics and Crawl-delay, per-domain politeness, crawl depth and order, link importance, JavaScript-rendered pages, and the Scrapy framework. The only crawler-domain oracle in this corpus — it holds all 16 boundary-verified occurrences of 'crawl delay'.",
+      "publicationEra": "2020; predates RFC 9309 (2022), which standardised robots.txt. Cited semantics are unchanged by the RFC.",
+      "supersededBySpec": [
+        "RFC 9309 (Robots Exclusion Protocol)"
+      ],
+      "contentFingerprint": "sentences=1768;chars=546534"
+    },
+    {
+      "ref": "http-definitive-guide",
+      "documentId": "a8dd8078-0684-49f8-98e4-4892ef0950ca",
+      "title": "HTTP - The Definitive Guide-1565925092",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 6535,
+        "charCount": 1239212,
+        "authors": [],
+        "tags": [
+          "Systems Engineering"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "HTTP/1.1 protocol semantics: caching and revalidation, conditional requests (If-None-Match, If-Modified-Since), entity tags including weak vs strong validators, status codes, and connection management. Canonical treatment of cache validators.",
+      "publicationEra": "2002, describing RFC 2616. Superseded by RFC 9110/9111, though the cited validator semantics survive.",
+      "supersededBySpec": [
+        "RFC 9110 (HTTP Semantics)",
+        "RFC 9111 (HTTP Caching)"
+      ],
+      "note": "Surfaced only via sentence search, never in title listings — the corpus's document list would not have revealed it.",
+      "contentFingerprint": "sentences=6535;chars=1239212"
+    },
+    {
+      "ref": "just-use-postgres",
+      "documentId": "32aac7be-d95f-4adb-a3ab-1c197e84a84c",
+      "title": "Just Use Postgres!",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 3150,
+        "charCount": 813525,
+        "authors": [
+          "Denis Magda"
+        ],
+        "tags": [
+          "Databases"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Using PostgreSQL for workloads often delegated to specialised systems: message queues (ch. 11, incl. pgmq and LISTEN/NOTIFY), time series, full-text and vector search. Notably includes 'appendix B: When not to use Postgres' — a rare disconfirming section, which is what makes it usable as an oracle rather than advocacy.",
+      "contentFingerprint": "sentences=3150;chars=813525"
+    },
+    {
+      "ref": "continuous-delivery",
+      "documentId": "f9a032df-25fb-42e5-8fdd-6e4ca2404015",
+      "title": "Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 7673,
+        "charCount": 1172131,
+        "authors": [],
+        "tags": [
+          "Automation"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Release engineering: deployment pipelines, rollback strategy and its data constraint, database migration as a release concern, test data management, and zero-downtime release patterns. Tool-agnostic and principle-led.",
+      "publicationEra": "2010; principles hold, surrounding toolchain examples are dated.",
+      "contentFingerprint": "sentences=7673;chars=1172131"
+    },
+    {
+      "ref": "playwright-hands-on",
+      "documentId": "c6a9bcd9-2b40-4cb0-b842-1a04359ccce9",
+      "title": "Hands-On Automated Testing with Playwright",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 2973,
+        "charCount": 593727,
+        "authors": [],
+        "tags": [
+          "Automation"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Playwright as a test framework: locator and fallback-selector strategy (CSS, XPath, text), multi-browser configuration, the fixture system, codegen, visual regression, and CI/CD integration. Framed throughout as testing, not as capture or archival.",
+      "note": "Distinct from and materially better-extracted than 'practical-playwright-mangled'. Confusing the two produced a wrong dismissal of all Playwright material — see retractions.",
+      "contentFingerprint": "sentences=2973;chars=593727"
+    },
+    {
+      "ref": "practical-playwright-mangled",
+      "documentId": "dbfe113e-f4f0-4c9c-8d57-90a600455548",
+      "title": "Practical Playwright Test - Next-Generation Web Testing and Automation-9798868821608",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 2302,
+        "charCount": 374904,
+        "authors": [],
+        "tags": []
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "mangled",
+      "authority": "Nominally Playwright testing, but heading detection produced noise ('npm init something', 'exclude a tag', 'Or omit some'), so its outline cannot be used to locate content. Pinned expressly so the extraction defect is recorded rather than rediscovered.",
+      "note": "Pinned as a documented hazard, not as an oracle. The schema forbids citing outline evidence against a 'mangled' document, so this pin actively prevents the mistake it records.",
+      "contentFingerprint": "sentences=2302;chars=374904"
+    },
+    {
+      "ref": "learn-mcp-python",
+      "documentId": "e1e1b02e-1d9a-48dd-9f4e-3e0a7a9394d4",
+      "title": "Learn Model Context Protocol with Python: Build Agentic Systems in Python with the New Standard for AI Capabilities",
+      "corpusFacts": {
+        "docType": "pdf",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 2005,
+        "charCount": 394746,
+        "authors": [
+          "Christoffer Noring"
+        ],
+        "tags": [
+          "Agentic AI",
+          "Artificial Intelligence",
+          "Model Context Protocol",
+          "Nonfiction",
+          "Programming",
+          "Python",
+          "Technical"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Building and consuming MCP servers in Python: transports, JSON-RPC, tools and resources, sampling, and client-side configuration. Its 'Security aspects' section is scoped to consuming servers from an editor and self-describes as 'a bare minimum' — it is NOT an authority on hardening a server one publishes.",
+      "supersededBySpec": [
+        "Model Context Protocol specification",
+        "OWASP Top 10 for LLM Applications"
+      ],
+      "contentFingerprint": "sentences=2005;chars=394746"
+    },
+    {
+      "ref": "postgres-up-and-running",
+      "documentId": "a3512cc9-5fe1-4c0b-b2c6-103d3f3d1038",
+      "title": "PostgreSQL: Up and Running — A Practical Guide to the Advanced Open Source Database (Fourth Edition, Early Release)",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 969,
+        "charCount": 126366,
+        "authors": [
+          "Regina O. Obe",
+          "Leo S. Hsu"
+        ],
+        "tags": [
+          "Databases",
+          "Early Release",
+          "Nonfiction",
+          "PostgreSQL",
+          "Systems Engineering",
+          "Technical"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Practical PostgreSQL usage. Holds the corpus's only occurrence of 'SELECT FOR UPDATE SKIP LOCKED' (ordinal 643) — the standard remedy for concurrent queue/schedule claiming.",
+      "edition": "Fourth Edition, Early Release",
+      "publicationEra": "Early Release: content is incomplete and subject to change before final publication.",
+      "note": "In v0.1.0 this document was cited only inside a concern pin's prose note, invisible to validation. Promoting it to a document pin is the concrete gain from making documents first-class.",
+      "contentFingerprint": "sentences=969;chars=126366"
+    },
+    {
+      "ref": "observability-engineering",
+      "documentId": "54597b24-66e0-4e46-a430-d8d2cb4b5eb0",
+      "title": "Observability Engineering: Achieving Production Excellence, Second Edition",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 9177,
+        "charCount": 1346611,
+        "authors": [
+          "Charity Majors",
+          "Liz Fong-Jones",
+          "George Miranda",
+          "Austin Parker"
+        ],
+        "tags": [
+          "Systems Engineering"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Instrumentation philosophy for production systems: what logs, metrics, and distributed traces each answer, and why the authors argue for wide, high-cardinality structured events over pre-aggregated metrics. It explicitly declines the 'three pillars' framing it nonetheless teaches (ordinal 1166), on the grounds that aggregation destroys the field relationships needed to ask new questions. The second edition extends to agentic-AI workloads and time-to-first-token. NOT a Python instrumentation cookbook: OpenTelemetry is named, but no SDK wiring is taught. Vendor-adjacent - the authors founded Honeycomb, and the columnar-store recommendation (ordinal 1040) reflects that commercial position.",
+      "contentFingerprint": "sentences=9177;chars=1346611",
+      "edition": "Second Edition"
+    },
+    {
+      "ref": "software-telemetry",
+      "documentId": "71a8c0ff-37e9-4202-8f7c-6871533e693f",
+      "title": "Software Telemetry",
+      "corpusFacts": {
+        "docType": "pdf",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 7079,
+        "charCount": 1319795,
+        "authors": [
+          "Jamie Riedesel"
+        ],
+        "tags": [
+          "Systems Engineering"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "The telemetry pipeline as an engineering system, decomposed into Emitting, Shipping, Presentation and Storage stages. Authoritative on correlation identifiers: what they are, and the requirement that every process pass one whenever it accepts an API call, pops a job off a queue, pushes a job onto a queue, or makes an API call (ordinal 1775). Also covers retry cascades made visible in a trace, and telemetry cost/retention management. Language-agnostic and pipeline-centric: it treats OpenTelemetry as one Emitting-stage option (ordinal 1779) rather than teaching a specific SDK. NOT an observability-philosophy text - it does not argue cardinality or sampling strategy the way a Honeycomb-lineage source does.",
+      "contentFingerprint": "sentences=7079;chars=1319795"
+    },
+    {
+      "ref": "clean-code-python",
+      "documentId": "88978591-0743-47db-9cfd-eda7b05a8df8",
+      "title": "Clean Code Principles and Patterns, 2nd Edition",
+      "corpusFacts": {
+        "docType": "pdf",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 6393,
+        "charCount": 1309118,
+        "authors": [
+          "Petri Silen"
+        ],
+        "tags": [
+          "Programming"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Clean-code principles taught in Python: all examples are Python except some frontend code in JavaScript/TypeScript (ordinal 438). Covers architectural design principles beginning with the single responsibility principle - that a piece of software should be responsible for one thing at its abstraction level (ordinal 453) - then the remaining SOLID principles, object-oriented and functional paradigms, naming, testing, and refactoring patterns. Distinguished from the Martin original by language: its guidance can be applied to a Python codebase without translation from Java.",
+      "contentFingerprint": "sentences=6393;chars=1309118",
+      "edition": "2nd Edition"
+    },
+    {
+      "ref": "clean-code-martin",
+      "documentId": "6c9f40d5-c668-4426-b509-b3237bf26b67",
+      "title": "Clean Code - A Handbook of Agile Software Craftsmanship-9780136083238",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 4934,
+        "charCount": 707218,
+        "authors": [],
+        "tags": []
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "coarse",
+      "authority": "The canonical statement of the clean-code position: small single-purpose functions, intention-revealing names, comments as a failure to express intent in code, and the boy-scout rule. Examples are Java throughout, so applying it to another language requires translating both syntax and idiom. Widely cited as the origin of 'functions should be small' (ordinal 824). doc-ray records no authors and no tags for this entry, so title is the only identity signal beyond the id.",
+      "contentFingerprint": "sentences=4934;chars=707218",
+      "publicationEra": "2008; predates modern Python typing, dataclasses, and structural subtyping entirely.",
+      "note": "Extraction quality is 'coarse': outline headings are bare numerals ('4', '7', '11', 'Appendix A') rather than chapter titles, so the outline can aim a ranged read but cannot be quoted as a table of contents. Sentence text itself extracts cleanly. Prefer clean-code-python for any Python-facing recommendation; cite this only where the canonical formulation is specifically wanted."
+    },
+    {
+      "ref": "form-design-patterns",
+      "documentId": "7724184c-0b27-4b85-a4bd-a20cde5063e4",
+      "title": "Form Design Patterns",
+      "corpusFacts": {
+        "docType": "pdf",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 2574,
+        "charCount": 359092,
+        "authors": [
+          "Adam Silver"
+        ],
+        "tags": [
+          "UX Design"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Designing HTML forms that work for everyone, taught as a sequence of real forms rather than as abstract principles. Authoritative on two rules it names as chapters: always use a label, and placeholders are problematic (ordinal 70). Grounds both in progressive enhancement, which it defines as always giving users a reasonable experience regardless of browser, device, or connection quality (ordinal 275), starting from HTML for structure and content so that a failed stylesheet or script does not remove the content (ordinals 281-282). Framework-agnostic and server-rendering-friendly: its baseline is a plain HTML form that works before any JavaScript runs. NOT a visual-design or CSS-architecture text, and not a source on single-page-application state.",
+      "contentFingerprint": "sentences=2574;chars=359092"
+    },
+    {
+      "ref": "web-accessibility-cookbook",
+      "documentId": "a1d3a4ff-8d1d-4acc-a5d6-8603e484badc",
+      "title": "Web Accessibility Cookbook",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 2854,
+        "charCount": 532060,
+        "authors": [],
+        "tags": [
+          "Programming",
+          "UX Design"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "Recipe-style solutions for building accessible web interfaces: semantic landmarks, keyboard operability, focus management, accessible names, and the ARIA attributes that are warranted versus those that native HTML already provides. Organised as problem-and-solution pairs rather than as a WCAG conformance walkthrough. doc-ray records no authors for this entry, so title and tags are the only identity signals beyond the id. NOT a legal-compliance or audit-methodology source: it does not enumerate WCAG success criteria or teach conformance reporting.",
+      "contentFingerprint": "sentences=2854;chars=532060"
+    },
+    {
+      "ref": "information-architecture-4e",
+      "documentId": "e184b348-b938-4a64-8e64-bf02ef963867",
+      "title": "Information Architecture: For the Web and Beyond, 4th Edition",
+      "corpusFacts": {
+        "docType": "epub",
+        "status": "extracted",
+        "language": "en",
+        "sentenceCount": 4538,
+        "charCount": 706973,
+        "authors": [
+          "Louis Rosenfeld",
+          "Peter Morville",
+          "Jorge Arango"
+        ],
+        "tags": [
+          "Systems Engineering",
+          "UX Design"
+        ]
+      },
+      "identityVerification": "get_document",
+      "verifiedAt": "2026-08-07",
+      "extractionQuality": "clean",
+      "authority": "The canonical treatment of information architecture: organisation, labelling, navigation, and search as four interlocking systems, plus the vocabulary problem that makes labels hard. Its scope is deliberately beyond the web, covering cross-channel information environments. Strongest on how users find things and on why a label that makes sense to the system's authors may not make sense to its users. NOT an implementation guide: it prescribes no markup, no framework, and no visual design, and its examples assume content-rich sites rather than operational tools.",
+      "contentFingerprint": "sentences=4538;chars=706973",
+      "edition": "4th Edition"
+    }
+  ]
+}
