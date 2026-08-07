@@ -188,6 +188,36 @@ touching the API directly:
 The dry-run page lists recent captures so you can grab a `content_id` without
 leaving the screen.
 
+## MCP surface
+
+Extractors are fully manageable by AI agents over
+[MCP](mcp.md) — `create_extractor`, `update_extractor`, and
+`delete_extractor` sit alongside the read tools (`list_extractors`,
+`dry_run_extractor`, `get_extraction_results`) and the portability tools
+(`export_extractor`, `export_extractors`, `import_extractors`).
+
+This is a deliberate change of posture. Mutation was previously withheld from
+MCP on the reasoning that agents consume extraction output while humans own the
+rules. That boundary was not actually enforced: `import_extractors` already
+created and replaced rules through a bundle, so the documented guarantee was
+false. Rather than keep a boundary the code did not honour, the write surface
+is now explicit and consistent across REST, admin, and MCP.
+
+Two consequences follow, and neither is hypothetical:
+
+- **An agent-authored rule runs automatically.** A created extractor is enabled
+  immediately and executes against every future capture whose scope matches, with
+  no human review step.
+- **`delete_extractor` is destructive.** `extraction_results` cascades on
+  extractor deletion, so removing a rule discards every structured record it ever
+  produced. There is no undo; restore the rule from an export and requeue the
+  affected captures to regenerate results.
+
+The same safety properties as REST still hold: rules are compile-validated
+before storage, invalid scopes are rejected, and duplicate names return a
+conflict. The API and MCP surfaces are unauthenticated (matching the project's
+lab posture), so treat extractor management as trusted-network functionality.
+
 ## Storage
 
 Two tables, created idempotently by the adapters (no migration needed):
