@@ -69,6 +69,61 @@ class ExtractorListResponse(BaseModel):
     total: int = Field(ge=0)
 
 
+class BundleEntry(BaseModel):
+    """One portable extractor: exactly the fields that define its behaviour."""
+
+    name: str = Field(min_length=1, max_length=200)
+    scope_kind: ScopeKindName
+    scope_value: str = Field(min_length=1)
+    rule_source: str = Field(min_length=1, description="HXL rule; must compile")
+
+
+class ExtractorBundle(BaseModel):
+    """Versioned export envelope; also accepted verbatim by import."""
+
+    format: str = Field(description="Format identifier and version")
+    exported_at: str | None = None
+    extractors: list[BundleEntry]
+
+
+class ExtractorImportRequest(BaseModel):
+    """An export bundle plus the import-time controls.
+
+    The controls carry defaults so an unmodified export file is a valid body.
+    """
+
+    format: str
+    exported_at: str | None = None
+    extractors: list[BundleEntry]
+    on_conflict: Literal["skip", "replace", "fail"] = "skip"
+    dry_run: bool = False
+
+
+class ImportItemReport(BaseModel):
+    """What happened to one entry."""
+
+    index: int
+    name: str
+    action: Literal["created", "replaced", "skipped"]
+    id: int | None = None
+    reason: str | None = None
+
+
+class ExtractorImportResponse(BaseModel):
+    """Per-item outcome plus aggregate counts.
+
+    Per-item detail is required: with on_conflict=skip the counts alone cannot
+    tell an operator which rules failed to land.
+    """
+
+    dry_run: bool
+    created: int = Field(ge=0)
+    replaced: int = Field(ge=0)
+    skipped: int = Field(ge=0)
+    total: int = Field(ge=0)
+    items: list[ImportItemReport]
+
+
 class DryRunResponse(BaseModel):
     """Outcome of executing an extractor against a stored capture (nothing persisted)."""
 

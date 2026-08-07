@@ -4,6 +4,8 @@ Handlers must hold no business logic — they delegate to ExtractionService and
 render what it returns (including line-annotated HXL compile errors).
 """
 
+import io
+import json
 from pathlib import Path
 
 import pytest
@@ -243,3 +245,111 @@ class TestDryRunPreview:
         response = client.post(f"/extractors/{extractor_id}/test", data={"content_id": "999"})
         assert response.status_code == 200
         assert b"capture not found" in response.data.lower()
+
+
+class TestPortability:
+    """Export/import affordances in the admin UI (docs/extractor-portability.md §5)."""
+
+    def test_export_all_downloads_a_bundle(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        response = client.get("/extractors/export")
+        assert response.status_code == 200
+        assert "attachment" in response.headers["Content-Disposition"]
+        payload = json.loads(response.data)
+        assert payload["format"] == "scrapper.extractors/v1"
+        assert [e["name"] for e in payload["extractors"]] == ["estadao-article"]
+
+    def test_export_one_downloads_a_single_entry_bundle(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        extractor_id, _ = seeded
+        response = client.get(f"/extractors/{extractor_id}/export")
+        assert response.status_code == 200
+        assert (
+            "scrapper-extractor-estadao-article.json" in (response.headers["Content-Disposition"])
+        )
+
+    def test_export_unknown_extractor_is_404(self, client: FlaskClient) -> None:
+        assert client.get("/extractors/9999/export").status_code == 404
+
+    def test_list_page_offers_import_and_export(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        body = client.get("/extractors").get_data(as_text=True)
+        assert "/extractors/import" in body
+        assert "/extractors/export" in body
+
+    def test_import_round_trips_through_the_ui(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        bundle = client.get("/extractors/export").data
+        response = client.post(
+            "/extractors/import",
+            data={
+                "bundle": (io.BytesIO(bundle), "b.json"),
+                "on_conflict": "skip",
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        assert response.status_code == 200
+        assert "skipped" in response.get_data(as_text=True)
+
+    def test_import_dry_run_persists_nothing(self, client: FlaskClient) -> None:
+        bundle = json.dumps(
+            {
+                "format": "scrapper.extractors/v1",
+                "extractors": [
+                    {
+                        "name": "fresh",
+                        "scope_kind": "domain",
+                        "scope_value": "fresh.com",
+                        "rule_source": RULE,
+                    }
+                ],
+            }
+        ).encode()
+        response = client.post(
+            "/extractors/import",
+            data={"bundle": (io.BytesIO(bundle), "b.json"), "dry_run": "on"},
+            content_type="multipart/form-data",
+        )
+        assert response.status_code == 200
+        assert "Dry run" in response.get_data(as_text=True)
+        assert "fresh" not in client.get("/extractors").get_data(as_text=True)
+
+    def test_import_rejects_non_json_upload(self, client: FlaskClient) -> None:
+        response = client.post(
+            "/extractors/import",
+            data={"bundle": (io.BytesIO(b"not json"), "b.json")},
+            content_type="multipart/form-data",
+        )
+        assert response.status_code == 200
+        assert "Not valid JSON" in response.get_data(as_text=True)
+
+    def test_import_without_a_file_reports_an_error(self, client: FlaskClient) -> None:
+        response = client.post("/extractors/import", data={}, content_type="multipart/form-data")
+        assert "Choose a bundle file" in response.get_data(as_text=True)
+
+    def test_import_surfaces_a_compile_error_without_persisting(self, client: FlaskClient) -> None:
+        bundle = json.dumps(
+            {
+                "format": "scrapper.extractors/v1",
+                "extractors": [
+                    {
+                        "name": "broken",
+                        "scope_kind": "domain",
+                        "scope_value": "b.com",
+                        "rule_source": BAD_RULE,
+                    }
+                ],
+            }
+        ).encode()
+        response = client.post(
+            "/extractors/import",
+            data={"bundle": (io.BytesIO(bundle), "b.json")},
+            content_type="multipart/form-data",
+        )
+        assert "Import failed" in response.get_data(as_text=True)
+        assert "broken" not in client.get("/extractors").get_data(as_text=True)

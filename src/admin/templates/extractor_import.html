@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Import extractors · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Structured extraction</p>
+<h1>Import extractors</h1>
+<p class="lede">
+  Upload a bundle produced by <strong>Export</strong>. Validation is
+  all-or-nothing: if any rule fails to compile, nothing is imported.
+</p>
+
+{% if error %}
+<div class="panel error">
+  <strong>Import failed.</strong>
+  <pre class="error-detail">{{ error }}</pre>
+</div>
+{% endif %}
+
+<div class="panel">
+  <form method="post" enctype="multipart/form-data">
+    <label for="bundle">Bundle file (.json)</label>
+    <input type="file" id="bundle" name="bundle" accept="application/json,.json" required>
+
+    <fieldset>
+      <legend>If a name already exists</legend>
+      <label><input type="radio" name="on_conflict" value="skip" checked>
+        <strong>Skip</strong> — leave the stored extractor untouched</label>
+      <label><input type="radio" name="on_conflict" value="replace">
+        <strong>Replace</strong> — overwrite scope and rule, keeping stored results</label>
+      <label><input type="radio" name="on_conflict" value="fail">
+        <strong>Fail</strong> — abort the whole import</label>
+    </fieldset>
+
+    <label class="checkbox">
+      <input type="checkbox" name="dry_run" checked>
+      Dry run — report what would happen without saving
+    </label>
+
+    <div class="toolbar">
+      <button type="submit" class="btn primary">Import</button>
+      <a class="btn" href="{{ url_for('extractors_list') }}">Cancel</a>
+    </div>
+  </form>
+</div>
+
+{% if report %}
+<div class="panel">
+  <h2>
+    {% if report.dry_run %}Dry run — nothing was saved{% else %}Import applied{% endif %}
+  </h2>
+  <p class="lede">
+    {{ report.created }} created · {{ report.replaced }} replaced ·
+    {{ report.skipped }} skipped · {{ report.total }} total
+  </p>
+  {% if report['items'] %}
+  <table>
+    <thead>
+      <tr><th>#</th><th>Name</th><th>Action</th><th>Extractor</th><th>Reason</th></tr>
+    </thead>
+    <tbody>
+      {% for item in report['items'] %}
+      <tr>
+        <td>{{ item.index }}</td>
+        <td>{{ item.name }}</td>
+        <td><span class="badge {{ 'off' if item.action == 'skipped' else 'yes' }}">{{ item.action }}</span></td>
+        <td>
+          {% if item.id %}
+          <a href="{{ url_for('extractor_edit', extractor_id=item.id) }}">#{{ item.id }}</a>
+          {% else %}—{% endif %}
+        </td>
+        <td>{{ item.reason or '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if report.dry_run %}
+  <p class="lede">Uncheck <em>Dry run</em> and import again to apply these changes.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

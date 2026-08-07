@@ -128,6 +128,39 @@ curl -X PUT http://localhost:5006/api/extractors/1 \
 curl -X DELETE http://localhost:5006/api/extractors/1
 ```
 
+### Export and import
+
+Move rules between instances, review them in a pull request, or restore one
+after a delete. The full contract is in
+[Extractor export/import](extractor-portability.md).
+
+```bash
+# one extractor, or all of them (ordered by name so exports diff cleanly)
+curl -O -J http://localhost:5006/api/extractors/1/export
+curl -O -J http://localhost:5006/api/extractors/export
+```
+
+An export is a valid import payload — preview with `dry_run`, then apply:
+
+```bash
+curl -X POST http://localhost:5006/api/extractors/import \
+  -H 'content-type: application/json' \
+  -d @scrapper-extractors-20260807.json
+```
+
+```json
+{"dry_run": false, "created": 2, "replaced": 0, "skipped": 1, "total": 3,
+ "items": [{"index": 0, "name": "veja-article", "action": "created", "id": 44},
+           {"index": 2, "name": "folha-article", "action": "skipped", "id": 41,
+            "reason": "name already exists; on_conflict=skip"}]}
+```
+
+Add `"on_conflict"` (`skip` default, `replace`, `fail`) and `"dry_run": true`
+to the body to control behaviour. Validation is all-or-nothing: a bundle with
+one uncompilable rule returns `422` and persists nothing, so a failed import
+never leaves a half-populated set. `replace` updates in place and keeps the
+extractor's `id`, so its stored results survive.
+
 Read structured records stored by the worker for a capture:
 
 ```bash
@@ -148,6 +181,8 @@ touching the API directly:
 | `/extractors/new` | Create form; failed compiles re-render with the line-annotated error and your input preserved |
 | `/extractors/<id>/edit` | Edit in place; rule and scope changes re-validate before saving |
 | `/extractors/<id>/toggle` · `/delete` | Enable/disable, or delete with its stored results |
+| `/extractors/export` · `/extractors/<id>/export` | Download all, or one, as a portable bundle |
+| `/extractors/import` | Upload a bundle: conflict policy, dry-run preview, per-item report |
 | `/extractors/<id>/test` | Dry-run against any stored capture: rendered records, the coverage report (`OK`/`WARN`/`DEAD` per field), and required-field errors — nothing persisted |
 
 The dry-run page lists recent captures so you can grab a `content_id` without
@@ -164,7 +199,11 @@ text on SQLite; rows cascade away with their capture or extractor).
 
 - No bulk backfill: creating an extractor does not process historical
   captures. The scrap detail page shows the missing result; requeue the
-  capture to run the current matching set.
+  capture to run the current matching set. This applies to imported
+  extractors too — importing a bundle does not retroactively extract.
+- Import always produces **enabled** extractors; the bundle format carries no
+  `enabled` flag, so exporting a disabled rule and re-importing it yields an
+  enabled one. See [Extractor export/import](extractor-portability.md) §1.
 - HXL is deliberately not Turing-complete; there is no arbitrary code
   execution in rules.
 - The API and admin surfaces are unauthenticated (matching the project's

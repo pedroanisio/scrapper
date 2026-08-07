@@ -6,17 +6,22 @@ errors to HTTP statuses and hold no business logic themselves.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 
 from src.api.extractor_schemas import (
     DryRunResponse,
     ExtractionResultListResponse,
     ExtractionResultResponse,
+    ExtractorBundle,
     ExtractorCreateRequest,
+    ExtractorImportRequest,
+    ExtractorImportResponse,
     ExtractorListResponse,
     ExtractorResponse,
     ExtractorUpdateRequest,
@@ -27,6 +32,10 @@ from src.application.extraction import (
     DatabaseCaptureReader,
     ExtractionService,
     ExtractorNotFound,
+)
+from src.application.extraction.use_cases import (
+    ImportConflictError,
+    UnsupportedBundleFormat,
 )
 from src.db.factory import DatabaseFactory
 from src.domain.extraction.model import (
@@ -53,6 +62,10 @@ async def run_translated[T](func: Callable[..., T], /, *args: object, **kwargs: 
     """Run a sync use case in the threadpool, mapping typed errors to HTTP statuses."""
     try:
         return await run_in_threadpool(func, *args, **kwargs)
+    except UnsupportedBundleFormat as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ImportConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (InvalidHxlRule, InvalidUrlScope) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except DuplicateExtractorName as exc:
@@ -93,6 +106,59 @@ async def list_extractors(service: ServiceDependency) -> ExtractorListResponse:
     definitions = await run_translated(service.list_extractors)
     extractors = [ExtractorResponse.from_definition(d) for d in definitions]
     return ExtractorListResponse(extractors=extractors, total=len(extractors))
+
+
+_UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _attachment(bundle: dict[str, object], filename: str) -> JSONResponse:
+    """Serve a bundle as a download.
+
+    The filename is slugified so an extractor name cannot inject header
+    content or a path separator into Content-Disposition.
+    """
+    safe = _UNSAFE_FILENAME.sub("-", filename)
+    return JSONResponse(
+        content=bundle, headers={"content-disposition": f'attachment; filename="{safe}"'}
+    )
+
+
+@router.get("/extractors/export", tags=["extractors"], response_model=ExtractorBundle)
+async def export_all_extractors(service: ServiceDependency) -> JSONResponse:
+    """Export every extractor, ordered by name so two exports diff cleanly.
+
+    Declared before /extractors/{extractor_id} so the literal path wins.
+    """
+    bundle = await run_translated(service.export_all_extractors)
+    stamp = str(bundle.get("exported_at", ""))[:10].replace("-", "")
+    return _attachment(bundle, f"scrapper-extractors-{stamp}.json")
+
+
+@router.get(
+    "/extractors/{extractor_id}/export", tags=["extractors"], response_model=ExtractorBundle
+)
+async def export_extractor(extractor_id: int, service: ServiceDependency) -> JSONResponse:
+    """Export one extractor as a bundle of length 1 — itself a valid import payload."""
+    bundle = await run_translated(service.export_extractor, extractor_id)
+    name = str(bundle["extractors"][0]["name"])
+    return _attachment(bundle, f"scrapper-extractor-{name}.json")
+
+
+@router.post("/extractors/import", response_model=ExtractorImportResponse, tags=["extractors"])
+async def import_extractors(
+    request: ExtractorImportRequest, service: ServiceDependency
+) -> ExtractorImportResponse:
+    """Import a bundle. Validation is all-or-nothing: one bad rule persists nothing."""
+    report = await run_translated(
+        service.import_extractors,
+        {
+            "format": request.format,
+            "extractors": [entry.model_dump() for entry in request.extractors],
+        },
+        on_conflict=request.on_conflict,
+        dry_run=request.dry_run,
+    )
+    return ExtractorImportResponse.model_validate(report)
 
 
 @router.get("/extractors/{extractor_id}", response_model=ExtractorResponse, tags=["extractors"])

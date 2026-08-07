@@ -10,6 +10,10 @@
 
 <div class="toolbar">
   <a class="btn primary" href="{{ url_for('extractor_new') }}">New extractor</a>
+  <a class="btn" href="{{ url_for('extractors_import') }}">Import</a>
+  {% if extractors %}
+  <a class="btn" href="{{ url_for('extractors_export') }}">Export all</a>
+  {% endif %}
   <span class="spacer"></span>
   {% if extractors %}
   <span class="count-chip">
@@ -45,6 +49,7 @@
         <td class="col-actions">
           <div class="row-actions">
             <a class="btn" href="{{ url_for('extractor_test', extractor_id=e.id) }}">Test</a>
+            <a class="btn" href="{{ url_for('extractor_export', extractor_id=e.id) }}">Export</a>
             <form class="inline" method="post" action="{{ url_for('extractor_toggle', extractor_id=e.id) }}">
               <button type="submit">{{ "Disable" if e.enabled else "Enable" }}</button>
             </form>
