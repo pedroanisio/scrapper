@@ -23,6 +23,7 @@ from flask import (
 )
 from werkzeug.wrappers import Response
 
+from src.application.crawl import resolve_crawl_request, start_crawl
 from src.application.extraction import (
     CaptureNotFound,
     DatabaseCaptureReader,
@@ -30,6 +31,12 @@ from src.application.extraction import (
     ExtractorNotFound,
 )
 from src.config import configure_logging, settings
+from src.db.crawl_repositories import (
+    PostgresCrawlRepository,
+    SqliteCrawlRepository,
+    build_crawl_repository,
+    ensure_crawl_schema,
+)
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 from src.db.schedule_repositories import (
@@ -39,6 +46,7 @@ from src.db.schedule_repositories import (
     build_schedule_repository,
     ensure_schedule_schema,
 )
+from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
 from src.domain.extraction.model import (
     DuplicateExtractorName,
     InvalidHxlRule,
@@ -69,6 +77,16 @@ def get_schedule_repository() -> SqliteScheduleRepository | PostgresScheduleRepo
     database = get_db()
     ensure_schedule_schema(database)
     return build_schedule_repository(database)
+
+
+def get_crawl_repository() -> SqliteCrawlRepository | PostgresCrawlRepository:
+    """Build a crawl repository over the request-scoped connection."""
+    database = get_db()
+    ensure_crawl_schema(database)
+    return build_crawl_repository(database)
+
+
+CRAWL_CAPTURE_PAGE_SIZE = 200
 
 
 def get_extraction_service() -> ExtractionService:
@@ -640,6 +658,98 @@ def create_app() -> Flask:
             abort(404)
         flash(f"Schedule #{schedule_id} and its run history were deleted.", "success")
         return redirect(url_for("schedules_list"))
+
+    # -- crawls -------------------------------------------------------------
+
+    @app.get("/crawls")
+    def crawls_list() -> str:
+        repository = get_crawl_repository()
+        return render_template("crawls.html", crawls=repository.list_all())
+
+    @app.route("/crawls/new", methods=["GET", "POST"])
+    def crawl_new() -> str | Response:
+        limits = {
+            "max_depth_limit": settings.crawl_max_depth_limit,
+            "default_max_pages": settings.crawl_default_max_pages,
+            "max_pages_limit": settings.crawl_max_pages_limit,
+        }
+        if request.method == "POST":
+            seed_url = request.form.get("seed_url", "").strip()
+            depth_raw = request.form.get("max_depth", "").strip()
+            pages_raw = request.form.get("max_pages", "").strip()
+            scope_kind = request.form.get("scope_kind", "").strip() or None
+            scope_value = request.form.get("scope_value", "").strip() or None
+            values = {
+                "seed_url": seed_url,
+                "max_depth": depth_raw,
+                "max_pages": pages_raw,
+                "scope_kind": scope_kind or "",
+                "scope_value": scope_value or "",
+            }
+            try:
+                max_depth = int(depth_raw)
+                max_pages = int(pages_raw) if pages_raw else None
+            except ValueError:
+                return render_template(
+                    "crawl_form.html",
+                    limits=limits,
+                    error="max_depth and max_pages must be whole numbers",
+                    values=values,
+                )
+            try:
+                scope, pages = resolve_crawl_request(
+                    seed_url=seed_url,
+                    max_depth=max_depth,
+                    scope_kind=scope_kind,
+                    scope_value=scope_value,
+                    max_pages=max_pages,
+                    max_depth_limit=settings.crawl_max_depth_limit,
+                    default_max_pages=settings.crawl_default_max_pages,
+                    max_pages_limit=settings.crawl_max_pages_limit,
+                )
+            except ValueError as exc:
+                return render_template(
+                    "crawl_form.html", limits=limits, error=str(exc), values=values
+                )
+            database = get_db()
+            crawl, _ = start_crawl(
+                seed_url=seed_url,
+                max_depth=max_depth,
+                scope=scope,
+                max_pages=pages,
+                database=database,
+                crawl_repo=get_crawl_repository(),
+            )
+            flash(f"Started crawl #{crawl.id} from {seed_url}.", "success")
+            return redirect(url_for("crawl_detail", crawl_id=crawl.id))
+        return render_template("crawl_form.html", limits=limits, values={})
+
+    @app.get("/crawls/<int:crawl_id>")
+    def crawl_detail(crawl_id: int) -> str:
+        repository = get_crawl_repository()
+        crawl = repository.get(crawl_id)
+        if crawl is None:
+            abort(404)
+        return render_template(
+            "crawl_detail.html",
+            crawl=crawl,
+            urls_total=repository.count_urls(crawl_id),
+            state_counts=repository.state_counts(crawl_id),
+            captures=repository.list_captures(crawl_id, 1, CRAWL_CAPTURE_PAGE_SIZE),
+        )
+
+    @app.post("/crawls/<int:crawl_id>/cancel")
+    def crawl_cancel(crawl_id: int) -> Response:
+        repository = get_crawl_repository()
+        if repository.get(crawl_id) is None:
+            abort(404)
+        try:
+            repository.set_state(crawl_id, CrawlState.CANCELLED)
+        except InvalidCrawlTransition:
+            flash(f"Crawl #{crawl_id} is already finished.", "error")
+            return redirect(url_for("crawl_detail", crawl_id=crawl_id))
+        flash(f"Crawl #{crawl_id} cancelled; queued captures still finish.", "success")
+        return redirect(url_for("crawl_detail", crawl_id=crawl_id))
 
     return app
 

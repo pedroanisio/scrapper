@@ -46,6 +46,10 @@ EXPECTED_TOOLS = {
     "get_interaction_session",
     "resolve_capture_interaction",
     "cancel_capture_interaction",
+    "start_crawl",
+    "get_crawl",
+    "list_crawl_captures",
+    "cancel_crawl",
 }
 
 
@@ -415,3 +419,41 @@ def test_create_schedule_rejects_invalid_cron(server: Any) -> None:
             "create_schedule",
             {"url": "https://example.com/", "cron": "not a cron"},
         )
+
+
+def test_start_crawl_enqueues_seed_with_default_scope(server: Any) -> None:
+    result = call(server, "start_crawl", {"seed_url": "https://www.example.com/", "max_depth": 2})
+
+    assert result["crawl"]["crawl_id"] > 0
+    assert result["crawl"]["state"] == "running"
+    assert result["crawl"]["scope_kind"] == "domain"
+    assert result["crawl"]["scope_value"] == "example.com"
+    assert result["seed_capture_id"] > 0
+    # Crawl config is operator-authored, not scraped: no provenance envelope.
+    assert "provenance" not in result
+
+
+def test_crawl_tools_cover_read_and_cancel(server: Any) -> None:
+    started = call(server, "start_crawl", {"seed_url": "https://example.com/", "max_depth": 1})
+    crawl_id = started["crawl"]["crawl_id"]
+
+    detail = call(server, "get_crawl", {"crawl_id": crawl_id})
+    assert detail["urls_total"] == 1
+    assert detail["state_counts"] == {"queued": 1}
+
+    captures = call(server, "list_crawl_captures", {"crawl_id": crawl_id})
+    assert captures["total"] == 1
+    assert captures["captures"][0]["depth"] == 0
+
+    cancelled = call(server, "cancel_crawl", {"crawl_id": crawl_id})
+    assert cancelled["state"] == "cancelled"
+
+
+def test_start_crawl_rejects_depth_over_limit(server: Any) -> None:
+    with pytest.raises(Exception, match="max_depth"):
+        call(server, "start_crawl", {"seed_url": "https://example.com/", "max_depth": 999})
+
+
+def test_get_crawl_missing_raises(server: Any) -> None:
+    with pytest.raises(Exception, match="not found"):
+        call(server, "get_crawl", {"crawl_id": 999})

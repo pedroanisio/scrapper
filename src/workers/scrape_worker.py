@@ -7,8 +7,10 @@ import aio_pika
 from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
 from bs4 import BeautifulSoup
 
+from src.application.crawl import expand_crawl
 from src.application.extraction import DatabaseCaptureReader, ExtractionService
 from src.config import configure_logging, settings
+from src.db.crawl_repositories import build_crawl_repository, crawl_schema_exists
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 
@@ -36,6 +38,32 @@ def run_structured_extraction(content_id: int, database: IDatabase) -> None:
             )
     except Exception:
         logger.exception("Structured extraction failed for capture %s", content_id)
+
+
+def run_crawl_expansion(content_id: int, database: IDatabase) -> None:
+    """Enqueue in-scope child captures for a rendered crawl page.
+
+    Additive to the text pipeline and isolated exactly like structured
+    extraction: any failure is logged and swallowed so text extraction and
+    message acknowledgement are never affected. The schema check keeps this a
+    cheap no-op for ordinary (non-crawl) captures and deployments.
+    """
+    try:
+        if not crawl_schema_exists(database):
+            return
+        result = expand_crawl(
+            content_id, database=database, crawl_repo=build_crawl_repository(database)
+        )
+        if result.children_enqueued or result.truncated:
+            logger.info(
+                "Crawl %s enqueued %d child capture(s) from capture %s%s",
+                result.crawl_id,
+                result.children_enqueued,
+                content_id,
+                " (page cap reached; remaining links dropped)" if result.truncated else "",
+            )
+    except Exception:
+        logger.exception("Crawl expansion failed for capture %s", content_id)
 
 
 def extract_text(html: str) -> str:
@@ -66,6 +94,7 @@ def process_content(content_id: int, database: IDatabase) -> bool:
             return False
         database.complete_extraction(content_id, extract_text(content))
         run_structured_extraction(content_id, database)
+        run_crawl_expansion(content_id, database)
         return True
     except Exception as exc:
         database.fail_extraction(
