@@ -85,6 +85,23 @@ class TestCrawlCreate:
         assert response.status_code == 200
         assert b"max_depth" in response.data
 
+    def test_form_offers_a_robots_toggle(self, client: FlaskClient) -> None:
+        assert b"Respect robots.txt" in client.get("/crawls/new").data
+
+    def test_checked_robots_box_enables_compliance(
+        self, client: FlaskClient, repo: SqliteCrawlRepository
+    ) -> None:
+        client.post(
+            "/crawls/new", data={"seed_url": SEED, "max_depth": "1", "respect_robots": "on"}
+        )
+        assert repo.list_all()[0].respect_robots is True
+
+    def test_unchecked_robots_box_opts_out(
+        self, client: FlaskClient, repo: SqliteCrawlRepository
+    ) -> None:
+        client.post("/crawls/new", data={"seed_url": SEED, "max_depth": "1"})
+        assert repo.list_all()[0].respect_robots is False
+
 
 class TestCrawlDetail:
     def test_detail_shows_counts(self, client: FlaskClient, repo: SqliteCrawlRepository) -> None:

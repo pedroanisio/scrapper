@@ -66,6 +66,18 @@ mounts one `crawl_policy_data` SQLite ledger into both worker containers. This
 is cross-process on one Docker host; a multi-host deployment needs a
 distributed ledger.
 
+For a crawl that honors robots.txt, the extraction worker fetches each host's
+`/robots.txt` while expanding a page — a small text `GET`, validated through the
+same `PublicNetworkPolicy` SSRF guard as every capture destination and fetched
+fail-open. This is the one sanctioned public-web egress outside the isolated
+browser services; it moves no credentials and stores nothing. A discovered
+`Crawl-delay` is written to the shared ledger as a per-domain directive, which
+`get_crawl_policy` reads back so a domain is paced at the stricter of the
+configured floor and the site's request. Discovered links are canonicalized
+before entering the frontier (tracking parameters dropped, query sorted), so
+tracking-tagged variants of one page dedupe to a single capture. See
+[Crawling](./crawl.md).
+
 ## Capture and extraction state machine
 
 The persisted success path is `queued → navigating → captured → extracting → ready`.

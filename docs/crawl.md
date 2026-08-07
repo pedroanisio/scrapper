@@ -44,10 +44,20 @@ curl -X POST http://localhost:5006/api/crawls \
     "scope_kind": "domain",
     "scope_value": "example.com",
     "max_pages": 100,
+    "respect_robots": true,
     "state": "running"
   },
   "seed_capture_id": 17
 }
+```
+
+Opt a single crawl out of robots.txt compliance (for an authorized target you
+control) by passing `respect_robots`:
+
+```bash
+curl -X POST http://localhost:5006/api/crawls \
+  -H 'Content-Type: application/json' \
+  -d '{"seed_url": "https://www.example.com/", "max_depth": 2, "respect_robots": false}'
 ```
 
 Poll progress and inspect the admitted URLs:
@@ -95,6 +105,44 @@ stop conditions enforce this:
 
 ---
 
+## robots.txt and Crawl-delay
+
+When a crawl has `respect_robots` enabled (the default; the server default is
+`CRAWL_RESPECT_ROBOTS`), the extraction worker consults each host's
+`/robots.txt` before admitting a **discovered** link:
+
+- A link disallowed for the configured user-agent (`CRAWL_ROBOTS_USER_AGENT`,
+  default `*`) is skipped and never enqueued.
+- A host's `Crawl-delay` directive is recorded in the shared politeness ledger.
+  The capture worker then paces that domain at the **stricter** of the
+  configured `CRAWL_DELAY_SECONDS` floor and the site's requested delay — so
+  honoring robots can only slow the crawler, never speed it below your floor.
+
+The operator's explicitly chosen **seed** is always enqueued; robots governs the
+links the crawler discovers on its own, matching the authorized-target posture.
+Behavior is **fail-open**: a missing, unreachable, or malformed `robots.txt`
+never blocks a crawl.
+
+> robots.txt is fetched directly by the extraction worker (a small text `GET`),
+> validated through the same SSRF network policy as every capture destination
+> before the request is made. See the egress note in
+> [Architecture](./architecture.md).
+
+## URL canonicalization
+
+Discovered links are canonicalized before they enter the frontier so that URLs
+which point at the *same page* collapse to one entry and are captured once:
+
+- Tracking parameters are stripped — any `utm_*` key plus common click IDs
+  (`gclid`, `fbclid`, `msclkid`, `mc_cid`, `igshid`, …). So
+  `…/p?utm_source=news` and `…/p?utm_source=ads` are the same page.
+- The remaining query parameters are sorted, so `?b=2&a=1` and `?a=1&b=2`
+  dedupe together.
+- The fragment and default port are dropped and scheme/host are lower-cased.
+
+Path case and trailing slashes are preserved deliberately — many sites serve
+distinct documents at `/A` vs `/a` or `/x` vs `/x/`.
+
 ## Scope
 
 `scope_kind` / `scope_value` decide which discovered links a crawl follows,
@@ -121,6 +169,9 @@ capturing only authorized targets.
 | `CRAWL_MAX_DEPTH_LIMIT` | `5` | Hard ceiling on a crawl's requested depth |
 | `CRAWL_DEFAULT_MAX_PAGES` | `100` | Page cap applied when a request omits `max_pages` |
 | `CRAWL_MAX_PAGES_LIMIT` | `1000` | Hard ceiling on a single crawl's page count |
+| `CRAWL_RESPECT_ROBOTS` | `true` | Default for whether a new crawl honors robots.txt and Crawl-delay |
+| `CRAWL_ROBOTS_USER_AGENT` | `*` | User-agent token matched against robots.txt groups |
+| `CRAWL_ROBOTS_TIMEOUT` | `10.0` | HTTP timeout in seconds for fetching a site's robots.txt |
 
 Requests exceeding a ceiling are rejected with `422`. The per-domain
 `CRAWL_DELAY_SECONDS` and `MAX_CONCURRENT_PER_DOMAIN` from
@@ -138,10 +189,22 @@ Requests exceeding a ceiling are rejected with `422`. The per-domain
 | `GET` | `/api/crawls/{crawl_id}/captures` | Paginated admitted URLs, ordered by depth |
 | `DELETE` | `/api/crawls/{crawl_id}` | Cancel a running crawl |
 
-The MCP server mirrors the same operations with the `start_crawl`, `get_crawl`,
+`POST /api/crawls` accepts an optional `respect_robots` boolean (default: the
+server's `CRAWL_RESPECT_ROBOTS`); the crawl's effective value is echoed in every
+`CrawlResponse`. The MCP server mirrors the same operations with the
+`start_crawl` (which also takes `respect_robots`), `get_crawl`,
 `list_crawl_captures`, and `cancel_crawl` tools; see [MCP server](mcp.md). The
-admin interface exposes a crawl list, a new-crawl form, and a per-crawl detail
-page with progress-by-state counts and a cancel action.
+admin interface exposes a crawl list, a new-crawl form with a "Respect
+robots.txt" toggle, and a per-crawl detail page with progress-by-state counts
+and a cancel action.
+
+## Upgrading
+
+The `respect_robots` column is added to `crawl_jobs` automatically on first use
+(SQLite `ALTER TABLE … ADD COLUMN`; PostgreSQL `ADD COLUMN IF NOT EXISTS`).
+Crawls created before this change keep crawling and read back as
+`respect_robots: true`. No manual migration or downtime is required, and
+existing single captures are unaffected.
 
 ---
 

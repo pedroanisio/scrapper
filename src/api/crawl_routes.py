@@ -75,6 +75,9 @@ async def create_crawl(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    respect_robots = (
+        settings.crawl_respect_robots if request.respect_robots is None else request.respect_robots
+    )
     crawl, capture = await run_in_threadpool(
         start_crawl,
         seed_url=seed_url,
@@ -83,6 +86,7 @@ async def create_crawl(
         max_pages=max_pages,
         database=database,
         crawl_repo=repository,
+        respect_robots=respect_robots,
     )
     return CrawlAcceptedResponse(crawl=CrawlResponse.from_crawl(crawl), seed_capture_id=capture.id)
 

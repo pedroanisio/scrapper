@@ -11,6 +11,7 @@
   <div><dt>Scope</dt><dd class="mono">{{ crawl.scope.kind.value }}:{{ crawl.scope.value }}</dd></div>
   <div><dt>Max pages</dt><dd class="mono">{{ crawl.max_pages }}</dd></div>
   <div><dt>URLs admitted</dt><dd class="mono">{{ urls_total }} / {{ crawl.max_pages }}</dd></div>
+  <div><dt>robots.txt</dt><dd>{{ 'respected' if crawl.respect_robots else 'ignored' }}</dd></div>
 </dl>
 
 <h2>Progress by capture state</h2>

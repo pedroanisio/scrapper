@@ -47,7 +47,9 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
   [Scheduler](./docs/scheduler.md).
 - Depth-bounded crawling: capture a seed URL and follow its in-scope links up to
   a bounded depth and page count, enqueuing every discovered page as an ordinary
-  capture paced by the same per-domain politeness gate — see
+  capture paced by the same per-domain politeness gate. Discovered links are
+  canonicalized (tracking parameters dropped) and, by default, checked against
+  each site's robots.txt with `Crawl-delay` honored — see
   [Crawling](./docs/crawl.md).
 - Typed Python 3.12 code with Ruff, strict mypy, and a branch-aware 90% coverage gate.
 
@@ -341,6 +343,9 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `CRAWL_MAX_DEPTH_LIMIT` | `5` | Hard ceiling on a crawl's requested link-following depth |
 | `CRAWL_DEFAULT_MAX_PAGES` | `100` | Default page cap for a crawl when the request omits one |
 | `CRAWL_MAX_PAGES_LIMIT` | `1000` | Hard ceiling on the number of pages a single crawl may capture |
+| `CRAWL_RESPECT_ROBOTS` | `true` | Default for whether a crawl honors robots.txt and Crawl-delay |
+| `CRAWL_ROBOTS_USER_AGENT` | `*` | User-agent token matched against robots.txt groups |
+| `CRAWL_ROBOTS_TIMEOUT` | `10.0` | HTTP timeout in seconds for fetching a site's robots.txt |
 | `ADMIN_SECRET_KEY` | `change-me` | Flask session signing secret |
 | `BROWSER_HEADLESS` | `true` | Run Chrome without a visible window |
 | `BROWSER_PAGE_LOAD_TIMEOUT` | `20` | Page-load timeout in seconds |

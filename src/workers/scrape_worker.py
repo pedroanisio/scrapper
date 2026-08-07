@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable
+from functools import lru_cache
 
 import aio_pika
 from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
@@ -13,8 +14,32 @@ from src.config import configure_logging, settings
 from src.db.crawl_repositories import build_crawl_repository, crawl_schema_exists
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
+from src.services.crawl_policy import SqliteCrawlLedger
+from src.services.network_policy import PublicNetworkPolicy
+from src.services.robots import RobotsPolicy, build_robots_fetcher
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def get_robots_policy() -> RobotsPolicy:
+    """Build the process-shared robots policy for crawl expansion.
+
+    Cached so robots.txt is fetched at most once per host per worker. Crawl
+    delays it discovers are written to the shared ledger, where the capture
+    worker reads them back to pace the domain. ``respect`` is always ``True``
+    here; the per-crawl opt-out is honored inside ``expand_crawl``.
+    """
+    ledger = SqliteCrawlLedger(settings.crawl_ledger_path)
+    fetcher = build_robots_fetcher(
+        timeout=settings.crawl_robots_timeout, network_policy=PublicNetworkPolicy()
+    )
+    return RobotsPolicy(
+        fetcher=fetcher,
+        user_agent=settings.crawl_robots_user_agent,
+        respect=True,
+        record_delay=ledger.set_crawl_delay,
+    )
 
 
 def run_structured_extraction(content_id: int, database: IDatabase) -> None:
@@ -52,7 +77,10 @@ def run_crawl_expansion(content_id: int, database: IDatabase) -> None:
         if not crawl_schema_exists(database):
             return
         result = expand_crawl(
-            content_id, database=database, crawl_repo=build_crawl_repository(database)
+            content_id,
+            database=database,
+            crawl_repo=build_crawl_repository(database),
+            robots=get_robots_policy(),
         )
         if result.children_enqueued or result.truncated:
             logger.info(

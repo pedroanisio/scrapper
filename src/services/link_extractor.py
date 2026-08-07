@@ -14,7 +14,7 @@ drift and the same page could be enqueued twice.
 
 from __future__ import annotations
 
-from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 
@@ -22,15 +22,61 @@ __all__ = ["discover_links", "normalize_url"]
 
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
 
+# Query parameters that identify a marketing campaign or ad click rather than
+# the document itself. Two links to one page that differ only in these are the
+# same page, so keeping them would let the frontier admit — and re-capture —
+# the same page many times. Any ``utm_*`` key is dropped by prefix; the rest
+# are matched exactly (all compared case-insensitively).
+_TRACKING_PARAMS = frozenset(
+    {
+        "gclid",
+        "gclsrc",
+        "dclid",
+        "fbclid",
+        "msclkid",
+        "yclid",
+        "mc_cid",
+        "mc_eid",
+        "igshid",
+        "mkt_tok",
+        "_hsenc",
+        "_hsmi",
+        "vero_id",
+        "oly_anon_id",
+        "oly_enc_id",
+        "wickedid",
+        "hsctatracking",
+    }
+)
+
+
+def _is_tracking(key: str) -> bool:
+    lowered = key.lower()
+    return lowered.startswith("utm_") or lowered in _TRACKING_PARAMS
+
+
+def _canonical_query(query: str) -> str:
+    """Drop tracking parameters and sort the rest into a canonical order.
+
+    Sorting makes ``?b=2&a=1`` and ``?a=1&b=2`` — the same request — normalize
+    to one key so the frontier does not treat them as two pages. Blank values
+    and repeated keys are preserved; only tracking parameters are removed.
+    """
+    pairs = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if not _is_tracking(k)]
+    if not pairs:
+        return ""
+    return urlencode(sorted(pairs))
+
 
 def normalize_url(url: str) -> str | None:
     """Canonicalize an absolute URL, or return ``None`` if it is not HTTP(S).
 
-    Lower-cases the scheme and host, drops the default port and any fragment,
-    and leaves the path and query untouched. Path case and trailing slashes are
-    preserved deliberately: many sites serve distinct documents at ``/A`` and
-    ``/a`` or at ``/x`` and ``/x/``, so collapsing them would silently merge
-    different pages.
+    Lower-cases the scheme and host; drops the default port and any fragment;
+    removes tracking parameters (``utm_*``, ``gclid``, ``fbclid``, …) and sorts
+    the remaining query into a canonical order. Path case and trailing slashes
+    are preserved deliberately: many sites serve distinct documents at ``/A``
+    and ``/a`` or at ``/x`` and ``/x/``, so collapsing those would silently
+    merge different pages.
     """
     defragged, _ = urldefrag(url.strip())
     parts = urlsplit(defragged)
@@ -43,7 +89,7 @@ def normalize_url(url: str) -> str | None:
     netloc = host
     if parts.port is not None and str(parts.port) != _DEFAULT_PORTS[scheme]:
         netloc = f"{host}:{parts.port}"
-    return urlunsplit((scheme, netloc, parts.path, parts.query, ""))
+    return urlunsplit((scheme, netloc, parts.path, _canonical_query(parts.query), ""))
 
 
 def discover_links(html: str, base_url: str) -> list[str]:

@@ -679,12 +679,14 @@ def create_app() -> Flask:
             pages_raw = request.form.get("max_pages", "").strip()
             scope_kind = request.form.get("scope_kind", "").strip() or None
             scope_value = request.form.get("scope_value", "").strip() or None
+            respect_robots = "respect_robots" in request.form
             values = {
                 "seed_url": seed_url,
                 "max_depth": depth_raw,
                 "max_pages": pages_raw,
                 "scope_kind": scope_kind or "",
                 "scope_value": scope_value or "",
+                "respect_robots": respect_robots,
             }
             try:
                 max_depth = int(depth_raw)
@@ -719,10 +721,15 @@ def create_app() -> Flask:
                 max_pages=pages,
                 database=database,
                 crawl_repo=get_crawl_repository(),
+                respect_robots=respect_robots,
             )
             flash(f"Started crawl #{crawl.id} from {seed_url}.", "success")
             return redirect(url_for("crawl_detail", crawl_id=crawl.id))
-        return render_template("crawl_form.html", limits=limits, values={})
+        return render_template(
+            "crawl_form.html",
+            limits=limits,
+            values={"respect_robots": settings.crawl_respect_robots},
+        )
 
     @app.get("/crawls/<int:crawl_id>")
     def crawl_detail(crawl_id: int) -> str:

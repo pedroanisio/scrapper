@@ -93,7 +93,7 @@ class TestListPage:
 
         body = response.data.decode()
         assert 'class="empty"' in body
-        assert '/extractors/new' in body
+        assert "/extractors/new" in body
 
     def test_state_renders_as_a_badge_not_bare_text(
         self, client: FlaskClient, seeded: tuple[int, int]

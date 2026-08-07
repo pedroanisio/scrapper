@@ -148,6 +148,19 @@ class Settings(BaseSettings):
         ge=1,
         description="Hard ceiling on the number of pages a single crawl may capture",
     )
+    crawl_respect_robots: bool = Field(
+        default=True,
+        description="Default for whether a crawl honors robots.txt and Crawl-delay",
+    )
+    crawl_robots_user_agent: str = Field(
+        default="*",
+        description="User-agent token matched against robots.txt groups",
+    )
+    crawl_robots_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        description="HTTP timeout in seconds for fetching a site's robots.txt",
+    )
     admin_secret_key: SecretStr = Field(
         default=SecretStr("change-me"), description="Flask session signing secret"
     )

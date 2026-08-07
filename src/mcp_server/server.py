@@ -464,13 +464,16 @@ def build_server(
         scope_kind: str | None = None,
         scope_value: str | None = None,
         max_pages: int | None = None,
+        respect_robots: bool | None = None,
     ) -> dict[str, Any]:
         """Start a depth-bounded crawl and enqueue its seed capture.
 
         max_depth is the number of link-following hops from the seed (0 captures
         only the seed). Scope defaults to the seed's registrable domain — a
-        same-site crawl — when scope_kind/scope_value are omitted. This mirrors
-        POST /crawls and leaves identical durable state.
+        same-site crawl — when scope_kind/scope_value are omitted. respect_robots
+        (default: server config) honors robots.txt Disallow rules and Crawl-delay
+        for discovered links. This mirrors POST /crawls and leaves identical
+        durable state.
         """
         try:
             scope, pages = resolve_crawl_request(
@@ -485,6 +488,7 @@ def build_server(
             )
         except ValueError as exc:
             raise ValueError(str(exc)) from exc
+        robots = settings.crawl_respect_robots if respect_robots is None else respect_robots
         database = new_database()
         try:
             ensure_crawl_schema(database)
@@ -495,6 +499,7 @@ def build_server(
                 max_pages=pages,
                 database=database,
                 crawl_repo=build_crawl_repository(database),
+                respect_robots=robots,
             )
             return {
                 "crawl": CrawlResponse.from_crawl(crawl).model_dump(mode="json"),

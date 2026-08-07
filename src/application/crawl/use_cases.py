@@ -35,7 +35,13 @@ class CrawlStore(Protocol):  # pragma: no cover - structural typing contract
     """The subset of the crawl repository the use cases depend on."""
 
     def add(
-        self, *, seed_url: str, max_depth: int, scope: UrlScope, max_pages: int
+        self,
+        *,
+        seed_url: str,
+        max_depth: int,
+        scope: UrlScope,
+        max_pages: int,
+        respect_robots: bool = ...,
     ) -> CrawlJob: ...
     def get(self, crawl_id: int) -> CrawlJob | None: ...
     def reserve_url(
@@ -46,6 +52,12 @@ class CrawlStore(Protocol):  # pragma: no cover - structural typing contract
     def get_frontier_for_capture(self, capture_id: int) -> CrawlFrontier | None: ...
 
 
+class RobotsGate(Protocol):  # pragma: no cover - structural typing contract
+    """Decides whether a discovered URL may be fetched per the site's robots.txt."""
+
+    def can_fetch(self, url: str) -> bool: ...
+
+
 @dataclass(frozen=True)
 class CrawlExpansion:
     """Outcome of expanding one rendered crawl page."""
@@ -53,6 +65,7 @@ class CrawlExpansion:
     crawl_id: int | None
     children_enqueued: int
     truncated: bool
+    robots_blocked: int = 0
 
     @classmethod
     def none(cls) -> CrawlExpansion:
@@ -107,9 +120,16 @@ def start_crawl(
     max_pages: int,
     database: IDatabase,
     crawl_repo: CrawlStore,
+    respect_robots: bool = True,
 ) -> tuple[CrawlJob, CaptureRecord]:
     """Create a crawl and enqueue its seed as a depth-0 capture."""
-    crawl = crawl_repo.add(seed_url=seed_url, max_depth=max_depth, scope=scope, max_pages=max_pages)
+    crawl = crawl_repo.add(
+        seed_url=seed_url,
+        max_depth=max_depth,
+        scope=scope,
+        max_pages=max_pages,
+        respect_robots=respect_robots,
+    )
     # The seed is stored normalized so its dedup key matches any later
     # discovery of the same URL; the capture keeps the caller's exact URL.
     seed_key = normalize_url(seed_url) or seed_url
@@ -125,11 +145,14 @@ def expand_crawl(
     *,
     database: IDatabase,
     crawl_repo: CrawlStore,
+    robots: RobotsGate | None = None,
 ) -> CrawlExpansion:
     """Discover in-scope links in a rendered crawl page and enqueue children.
 
     Returns immediately for any page that is not part of a live crawl or that
-    sits at the depth budget. The page cap is re-checked before each child so a
+    sits at the depth budget. In-scope links disallowed by the site's
+    robots.txt are skipped (counted as ``robots_blocked``) when the crawl opts
+    into robots compliance. The page cap is re-checked before each child so a
     burst of links cannot overshoot it, and a hit cap is reported as
     ``truncated`` rather than silently dropping the remaining links.
     """
@@ -147,12 +170,17 @@ def expand_crawl(
     if html is None:
         return CrawlExpansion(crawl_id=crawl.id, children_enqueued=0, truncated=False)
 
+    gate = robots if crawl.respect_robots else None
     base_url = capture.final_url or capture.requested_url
     child_depth = frontier.depth + 1
     enqueued = 0
+    robots_blocked = 0
     truncated = False
     for link in discover_links(html, base_url):
         if not crawl.scope.matches(link):
+            continue
+        if gate is not None and not gate.can_fetch(link):
+            robots_blocked += 1
             continue
         if crawl_repo.count_urls(crawl.id) >= crawl.max_pages:
             truncated = True
@@ -163,4 +191,9 @@ def expand_crawl(
         child, _ = database.enqueue_capture(link)
         crawl_repo.attach_capture(frontier_id, child.id)
         enqueued += 1
-    return CrawlExpansion(crawl_id=crawl.id, children_enqueued=enqueued, truncated=truncated)
+    return CrawlExpansion(
+        crawl_id=crawl.id,
+        children_enqueued=enqueued,
+        truncated=truncated,
+        robots_blocked=robots_blocked,
+    )

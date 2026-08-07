@@ -50,6 +50,50 @@ def test_add_and_get_roundtrip(db: SQLiteDB) -> None:
     assert loaded.scope == SCOPE
     assert loaded.max_pages == 50
     assert loaded.state is CrawlState.RUNNING
+    assert loaded.respect_robots is True  # default
+
+
+def test_respect_robots_roundtrips(db: SQLiteDB) -> None:
+    crawl = repo(db).add(
+        seed_url="https://example.com/",
+        max_depth=1,
+        scope=SCOPE,
+        max_pages=10,
+        respect_robots=False,
+    )
+    loaded = repo(db).get(crawl.id)
+    assert loaded is not None
+    assert loaded.respect_robots is False
+
+
+def test_existing_crawl_jobs_without_the_column_are_migrated(tmp_path: Path) -> None:
+    # Simulate a pre-robots crawl_jobs table, then let ensure_crawl_schema
+    # add the column and backfill the default.
+    old = SQLiteDB(tmp_path / "old.db")
+    try:
+        old.connection.execute(
+            """
+            CREATE TABLE crawl_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                seed_url TEXT NOT NULL, max_depth INTEGER NOT NULL,
+                scope_kind TEXT NOT NULL, scope_value TEXT NOT NULL,
+                max_pages INTEGER NOT NULL, state TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )
+            """
+        )
+        old.connection.execute(
+            "INSERT INTO crawl_jobs (seed_url, max_depth, scope_kind, scope_value, "
+            "max_pages, state, created_at, updated_at) VALUES "
+            "('https://example.com/', 1, 'domain', 'example.com', 10, 'running', 't', 't')",
+        )
+        old.connection.commit()
+        ensure_crawl_schema(old)
+        migrated = build_crawl_repository(old).get(1)
+        assert migrated is not None
+        assert migrated.respect_robots is True
+    finally:
+        old.close()
 
 
 def test_list_all_newest_first(db: SQLiteDB) -> None:
