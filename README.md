@@ -87,7 +87,9 @@ When a supported full-page challenge is detected, its HTML is discarded and the 
 
 After visible-text extraction succeeds, the worker also runs every enabled [HXL extractor](./docs/extractors.md) whose scope matches the capture URL and upserts one structured-records row per (capture, extractor) pair. Extractor failures are logged and never block the text pipeline; requeue re-runs extractors idempotently.
 
-See [Architecture](./docs/architecture.md) for the full boundary, state, failure, and deployment model.
+See [Architecture](./docs/architecture.md) for the full boundary, state, failure, and deployment model,
+[Network policy](./docs/network-policy.md) for how capture destinations and subresources are validated,
+and [Dual-track capture](./docs/dual-track-capture.md) for the Selenium/Playwright engine fallback.
 
 ### Capture outcomes
 
@@ -168,14 +170,17 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `GET` | `/api/text-content` | Retrieve extracted text by `url` or `content_id` |
 | `POST` | `/api/extractors` | Define an HXL extractor for a URL/domain/pattern scope |
 | `GET` | `/api/extractors` | List extractor definitions |
-| `GET` | `/api/extractors/{id}` | Read one extractor definition |
-| `PUT` | `/api/extractors/{id}` | Update an extractor in place (rule re-validated) |
-| `DELETE` | `/api/extractors/{id}` | Delete an extractor and its stored results |
-| `POST` | `/api/extractors/{id}/test` | Dry-run an extractor against a stored capture |
+| `GET` | `/api/extractors/{extractor_id}` | Read one extractor definition |
+| `PUT` | `/api/extractors/{extractor_id}` | Update an extractor in place (rule re-validated) |
+| `DELETE` | `/api/extractors/{extractor_id}` | Delete an extractor and its stored results |
+| `POST` | `/api/extractors/{extractor_id}/test` | Dry-run an extractor against a stored capture |
 | `GET` | `/api/extractions` | List structured records stored for a capture (`content_id`) |
 | `POST` | `/api/schedules` | Create a recurring URL capture schedule |
 | `GET` | `/api/schedules` | List recurring capture schedules |
 | `GET/PATCH/DELETE` | `/api/schedules/{schedule_id}` | Read, update, or delete a schedule |
+| `GET` | `/api/schedules/{schedule_id}` | Read one recurring capture schedule |
+| `PATCH` | `/api/schedules/{schedule_id}` | Update a schedule's cron expression or enabled state |
+| `DELETE` | `/api/schedules/{schedule_id}` | Delete a schedule and stop future refetches |
 | `GET` | `/api/schedules/{schedule_id}/runs` | Read append-only schedule run history |
 
 Accepted submission example (`202 Accepted`):

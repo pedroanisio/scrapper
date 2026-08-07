@@ -367,3 +367,73 @@ def test_project_mcp_config_uses_the_packaged_console_entrypoint() -> None:
         "env": {},
     }
     assert 'scrapper-mcp = "src.mcp_server.__main__:main"' in (ROOT / "pyproject.toml").read_text()
+
+
+def test_mcp_tool_table_documents_every_registered_tool() -> None:
+    """R1: a tool added without touching docs/mcp.md is otherwise silent.
+
+    Agents discover capability from the documented table; an undocumented
+    tool is invisible, and a documented-but-removed one fails at call time.
+    """
+    import asyncio
+
+    from src.mcp_server.server import build_server
+
+    registered = {tool.name for tool in asyncio.run(build_server().list_tools())}
+    documented = (ROOT / "docs/mcp.md").read_text()
+
+    missing = sorted(name for name in registered if f"`{name}`" not in documented)
+    assert not missing, f"MCP tools missing from docs/mcp.md: {missing}"
+
+
+def test_readme_links_every_document_under_docs() -> None:
+    """R3: a doc the README never links is a doc nobody finds."""
+    readme = (ROOT / "README.md").read_text()
+
+    unlinked = sorted(
+        path.name for path in (ROOT / "docs").glob("*.md") if f"./docs/{path.name}" not in readme
+    )
+    assert not unlinked, f"docs/ files not linked from README.md: {unlinked}"
+
+
+def test_every_relative_doc_link_resolves() -> None:
+    """R2: a renamed file breaks cross-references silently."""
+    import re
+
+    broken: list[str] = []
+    for doc in [*ROOT.glob("*.md"), *(ROOT / "docs").rglob("*.md")]:
+        for target in re.findall(r"\]\((\.\.?/[^)#]+)\)", doc.read_text()):
+            if not (doc.parent / target).exists():
+                broken.append(f"{doc.relative_to(ROOT)} -> {target}")
+    assert not broken, f"broken relative links: {broken}"
+
+
+def test_readme_api_table_matches_the_openapi_contract() -> None:
+    """Every REST route must appear in the README table with its real path.
+
+    The saved OpenAPI document is already gate-checked against the live
+    FastAPI schema, so it is the source of truth here. Without this check a
+    new endpoint ships undocumented, and a renamed path parameter leaves the
+    README quietly describing a URL that does not exist.
+    """
+    import re
+
+    spec = json.loads((ROOT / "docs/api/openapi.json").read_text())
+    real = {
+        (method.upper(), path)
+        for path, operations in spec["paths"].items()
+        for method in operations
+        if method in {"get", "post", "put", "patch", "delete"}
+    }
+    readme = (ROOT / "README.md").read_text()
+    documented = set(
+        re.findall(r"\|\s*`(GET|POST|PUT|PATCH|DELETE)`\s*\|\s*`([^`]+)`", readme)
+    )
+
+    undocumented = sorted(f"{m} {p}" for m, p in real - documented)
+    assert not undocumented, f"routes missing from the README API table: {undocumented}"
+
+    phantom = sorted(
+        f"{m} {p}" for m, p in documented - real if p.startswith("/api")
+    )
+    assert not phantom, f"README documents routes that do not exist: {phantom}"
