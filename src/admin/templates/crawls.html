@@ -3,43 +3,75 @@
 {% block content %}
 <p class="kicker">Depth-bounded crawling</p>
 <h1>Crawls</h1>
-<p class="muted" style="font-size: 0.85rem;">
+<p class="lede">
   Each crawl captures a seed URL and follows in-scope links up to its depth
   budget, enqueuing every discovered page as an ordinary capture. The
   per-domain crawl delay and concurrency lease pace the whole crawl. All times
   UTC.
 </p>
 
-<div class="toolbar" style="margin: 1rem 0;">
-  <a class="primary" href="{{ url_for('crawl_new') }}" style="text-decoration: none; padding: 0.4rem 0.9rem;">New crawl</a>
+<div class="toolbar">
+  <a class="btn primary" href="{{ url_for('crawl_new') }}">New crawl</a>
+  <span class="spacer"></span>
+  {% if crawls %}
+  <span class="count-chip">
+    {{ crawls | length }} crawl{{ '' if crawls | length == 1 else 's' }} ·
+    {{ crawls | selectattr('state.value', 'equalto', 'running') | list | length }} running
+  </span>
+  {% endif %}
 </div>
 
 {% if crawls %}
-<table>
-  <thead>
-    <tr><th>#</th><th>Seed</th><th>Depth</th><th>Scope</th><th>Max pages</th><th>State</th><th>Created</th></tr>
-  </thead>
-  <tbody>
-    {% for c in crawls %}
-    <tr>
-      <td class="id"><a href="{{ url_for('crawl_detail', crawl_id=c.id) }}">{{ c.id }}</a></td>
-      <td class="url"><a href="{{ url_for('crawl_detail', crawl_id=c.id) }}">{{ c.seed_url }}</a></td>
-      <td class="num">{{ c.max_depth }}</td>
-      <td style="font-family: var(--mono); font-size: 0.78rem;">{{ c.scope.kind.value }}:{{ c.scope.value }}</td>
-      <td class="num">{{ c.max_pages }}</td>
-      <td>{{ c.state.value }}</td>
-      <td class="muted">{{ c.created_at | timeago }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Seed</th><th>Scope</th>
+        <th class="col-budget">Budget</th><th>State</th><th>Created</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in crawls %}
+      <tr>
+        <td class="id"><a href="{{ url_for('crawl_detail', crawl_id=c.id) }}">#{{ c.id }}</a></td>
+        <td class="url">
+          <a href="{{ url_for('crawl_detail', crawl_id=c.id) }}" title="{{ c.seed_url }}">{{ c.seed_url }}</a>
+        </td>
+        <td class="scope">
+          <span class="scope-kind">{{ c.scope.kind.value }}</span>
+          <span class="scope-value" title="{{ c.scope.value }}">{{ c.scope.value }}</span>
+        </td>
+        <td class="col-budget">
+          <span class="budget" title="depth {{ c.max_depth }}, at most {{ c.max_pages }} pages">
+            <span class="budget-part">depth <b>{{ c.max_depth }}</b></span>
+            <span class="budget-sep">·</span>
+            <span class="budget-part">max <b>{{ c.max_pages }}</b></span>
+          </span>
+        </td>
+        <td>
+          {% set st = c.state.value %}
+          <span class="badge {{ 'run' if st == 'running' else 'done' if st == 'completed' else 'dead' if st == 'failed' else 'off' }}">{{ st }}</span>
+        </td>
+        <td>
+          <time datetime="{{ c.created_at }}" title="{{ c.created_at }}">{{ c.created_at | timeago }}</time>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% else %}
-<p class="muted">
-  No crawls yet — start one to capture a seed URL and follow its in-scope links.
-</p>
+<div class="empty">
+  <span class="glyph">⇶</span>
+  <p>No crawls yet.</p>
+  <p class="muted" style="font-size: 0.82rem;">
+    Start one to capture a seed URL and follow its in-scope links.
+  </p>
+  <a class="btn primary" href="{{ url_for('crawl_new') }}">New crawl</a>
+</div>
 {% endif %}
 
-<p class="muted" style="font-size: 0.78rem; margin-top: 1.5rem;">
+<p class="note-foot">
   Link discovery runs in the extraction worker; children render through the same
   queue and politeness gate as any capture.
 </p>

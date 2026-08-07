@@ -156,9 +156,7 @@ def test_compose_service_urls_point_at_ports_that_are_bound() -> None:
     bound |= {int(container) for _host, container in re.findall(r'"[\d.]*:?(\d+):(\d+)"', compose)}
     bound |= {int(port) for port in re.findall(r'^\s+-\s+"(\d{4,5})"\s*$', compose, re.MULTILINE)}
 
-    broken = sorted(
-        f"{name}->{port}" for name, port in referenced.items() if port not in bound
-    )
+    broken = sorted(f"{name}->{port}" for name, port in referenced.items() if port not in bound)
     assert not broken, (
         f"{COMPOSE} service URLs reference ports nothing binds: {broken}. "
         f"Bound ports: {sorted(bound)}"

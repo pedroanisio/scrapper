@@ -428,14 +428,10 @@ def test_readme_api_table_matches_the_openapi_contract() -> None:
         if method in {"get", "post", "put", "patch", "delete"}
     }
     readme = (ROOT / "README.md").read_text()
-    documented = set(
-        re.findall(r"\|\s*`(GET|POST|PUT|PATCH|DELETE)`\s*\|\s*`([^`]+)`", readme)
-    )
+    documented = set(re.findall(r"\|\s*`(GET|POST|PUT|PATCH|DELETE)`\s*\|\s*`([^`]+)`", readme))
 
     undocumented = sorted(f"{m} {p}" for m, p in real - documented)
     assert not undocumented, f"routes missing from the README API table: {undocumented}"
 
-    phantom = sorted(
-        f"{m} {p}" for m, p in documented - real if p.startswith("/api")
-    )
+    phantom = sorted(f"{m} {p}" for m, p in documented - real if p.startswith("/api"))
     assert not phantom, f"README documents routes that do not exist: {phantom}"

@@ -105,7 +105,9 @@ def test_every_capture_state_is_reachable_or_initial(state: CaptureState) -> Non
     if state is CaptureState.QUEUED:
         pytest.skip("QUEUED is the documented initial state and needs no entry edge")
     entries = sorted(
-        source.value for source, target in LEGAL_TRANSITIONS if target is state and source is not state
+        source.value
+        for source, target in LEGAL_TRANSITIONS
+        if target is state and source is not state
     )
     assert entries, (
         f"CaptureState.{state.name} ({state.value!r}) has no legal incoming transition, "
@@ -123,7 +125,9 @@ def test_every_capture_state_progresses_or_is_terminal(state: CaptureState) -> N
     """
     terminal = {CaptureState.READY, CaptureState.FAILED}
     exits = sorted(
-        target.value for source, target in LEGAL_TRANSITIONS if source is state and target is not state
+        target.value
+        for source, target in LEGAL_TRANSITIONS
+        if source is state and target is not state
     )
     if state in terminal:
         return

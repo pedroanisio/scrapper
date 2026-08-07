@@ -3,52 +3,87 @@
 {% block content %}
 <p class="kicker">Recurring capture</p>
 <h1>Refetch schedules</h1>
-<p class="muted" style="font-size: 0.85rem;">
+<p class="lede">
   Each URL is recaptured on its own cron cadence. Every fetch creates an
   independent capture record; when the HTML comes back unchanged the record
   shares the already-stored body instead of duplicating it. All times UTC.
 </p>
 
-<div class="toolbar" style="margin: 1rem 0;">
-  <a class="primary" href="{{ url_for('schedule_new') }}" style="text-decoration: none; padding: 0.4rem 0.9rem;">New schedule</a>
+<div class="toolbar">
+  <a class="btn primary" href="{{ url_for('schedule_new') }}">New schedule</a>
+  <span class="spacer"></span>
+  {% if schedules %}
+  <span class="count-chip">
+    {{ schedules | length }} schedule{{ '' if schedules | length == 1 else 's' }} ·
+    {{ schedules | selectattr('enabled') | list | length }} active
+  </span>
+  {% endif %}
 </div>
 
 {% if schedules %}
-<table>
-  <thead>
-    <tr><th>URL</th><th>Cadence</th><th>State</th><th>Next run</th><th>Last run</th><th>Actions</th></tr>
-  </thead>
-  <tbody>
-    {% for s in schedules %}
-    <tr>
-      <td><a href="{{ url_for('schedule_edit', schedule_id=s.id) }}">{{ s.url }}</a></td>
-      <td style="font-family: var(--mono); font-size: 0.8rem;">{{ s.cron }}</td>
-      <td>{{ "enabled" if s.enabled else "paused" }}</td>
-      <td class="muted" style="font-family: var(--mono); font-size: 0.78rem;">
-        {{ s.next_run_at.strftime('%Y-%m-%d %H:%M') ~ 'Z' if s.next_run_at else '—' }}
-      </td>
-      <td class="muted">{{ s.last_run_at | timeago if s.last_run_at else 'never' }}</td>
-      <td>
-        <a href="{{ url_for('schedule_edit', schedule_id=s.id) }}">history</a>
-        <form method="post" action="{{ url_for('schedule_toggle', schedule_id=s.id) }}" style="display: inline;">
-          <button type="submit">{{ "pause" if s.enabled else "resume" }}</button>
-        </form>
-        <form method="post" action="{{ url_for('schedule_delete', schedule_id=s.id) }}" style="display: inline;"
-              onsubmit="return confirm('Delete the schedule for {{ s.url }} and its run history? Captured pages are kept.');">
-          <button type="submit">delete</button>
-        </form>
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        <th>URL</th><th>Cadence</th><th>State</th><th>Next run</th><th>Last run</th>
+        <th class="col-actions">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in schedules %}
+      <tr>
+        <td class="url">
+          <a href="{{ url_for('schedule_edit', schedule_id=s.id) }}" title="{{ s.url }}">{{ s.url }}</a>
+        </td>
+        <td class="cron"><code title="cron expression (UTC)">{{ s.cron }}</code></td>
+        <td>
+          <span class="badge {{ 'yes' if s.enabled else 'off' }}">{{ "enabled" if s.enabled else "paused" }}</span>
+        </td>
+        <td class="nextrun">
+          {% if s.next_run_at and s.enabled %}
+            <time datetime="{{ s.next_run_at }}" title="{{ s.next_run_at }}">{{ s.next_run_at.strftime('%Y-%m-%d %H:%M') }}Z</time>
+          {% elif s.next_run_at %}
+            <span class="muted mono" title="schedule is paused — this run will not fire">—</span>
+          {% else %}
+            <span class="muted mono">—</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if s.last_run_at %}
+            <time datetime="{{ s.last_run_at }}" title="{{ s.last_run_at }}">{{ s.last_run_at | timeago }}</time>
+          {% else %}
+            <span class="muted mono">never</span>
+          {% endif %}
+        </td>
+        <td class="col-actions">
+          <div class="row-actions">
+            <a class="btn" href="{{ url_for('schedule_edit', schedule_id=s.id) }}">History</a>
+            <form class="inline" method="post" action="{{ url_for('schedule_toggle', schedule_id=s.id) }}">
+              <button type="submit">{{ "Pause" if s.enabled else "Resume" }}</button>
+            </form>
+            <form class="inline" method="post" action="{{ url_for('schedule_delete', schedule_id=s.id) }}"
+                  onsubmit="return confirm('Delete the schedule for {{ s.url }} and its run history? Captured pages are kept.');">
+              <button type="submit" class="danger">Delete</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% else %}
-<p class="muted">
-  No refetch schedules yet — create one to recapture a URL on a cron cadence.
-</p>
+<div class="empty">
+  <span class="glyph">↻</span>
+  <p>No refetch schedules yet.</p>
+  <p class="muted" style="font-size: 0.82rem;">
+    Create one to recapture a URL on a cron cadence.
+  </p>
+  <a class="btn primary" href="{{ url_for('schedule_new') }}">New schedule</a>
+</div>
 {% endif %}
 
-<p class="muted" style="font-size: 0.78rem; margin-top: 1.5rem;">
+<p class="note-foot">
   Schedules fire only while the <code>scheduler_worker</code> process is running.
 </p>
 {% endblock %}

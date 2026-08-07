@@ -73,7 +73,7 @@ def test_binder_attaches_every_declared_operation(binder: object, operation: str
         f"{operation} exists before binding; the fixture no longer proves the bind happened"
     )
     assert callable(binder)
-    binder(adapter)  # type: ignore[operator]
+    binder(adapter)
     attached = getattr(adapter, operation, None)
     assert callable(attached), (
         f"{getattr(binder, '__name__', binder)} did not attach a callable {operation!r}; "
@@ -92,7 +92,7 @@ def test_both_binders_attach_the_same_operation_set() -> None:
         adapter = _FakeAdapter()
         before = set(vars(adapter))
         assert callable(binder)
-        binder(adapter)  # type: ignore[operator]
+        binder(adapter)
         return set(vars(adapter)) - before
 
     sqlite_attached = attached_names(bind_refetch_operations_sqlite)

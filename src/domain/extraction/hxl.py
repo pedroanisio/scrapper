@@ -62,7 +62,14 @@ def lex(src: str) -> list[Token]:
         kind, text = m.lastgroup, m.group()
         assert kind is not None  # every TOKEN_SPEC alternative is named
         if kind == "STRING":
-            text = text[1:-1].encode().decode("unicode_escape")
+            # Decode backslash escapes (\n, \t, \", \\) without destroying
+            # non-ASCII characters. unicode_escape interprets its input as
+            # latin-1, so encoding to UTF-8 first would mojibake every accented
+            # literal ("Conteúdo" -> "ConteÃºdo") and silently stop it matching
+            # page text. Encoding to latin-1 instead keeps each code point in a
+            # single byte, and backslashreplace escapes anything above U+00FF
+            # (emoji, CJK) as \uXXXX -- which unicode_escape then restores.
+            text = text[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
         if kind not in ("WS", "COMMENT"):
             toks.append(Token(kind, text, line))
         line += m.group().count("\n")

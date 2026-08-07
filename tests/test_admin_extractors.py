@@ -87,6 +87,57 @@ class TestListPage:
         assert response.status_code == 200
         assert b"No extractors" in response.data
 
+    def test_empty_state_offers_the_create_action(self, client: FlaskClient) -> None:
+        """An empty list must route the operator forward, not dead-end."""
+        response = client.get("/extractors")
+
+        body = response.data.decode()
+        assert 'class="empty"' in body
+        assert '/extractors/new' in body
+
+    def test_state_renders_as_a_badge_not_bare_text(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        """State is scanned down a column; it needs the shared badge affordance."""
+        response = client.get("/extractors")
+
+        body = response.data.decode()
+        assert '<span class="badge yes">enabled</span>' in body
+
+    def test_disabled_extractor_uses_the_dormant_badge(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        """Disabled is dormant-but-healthy, so it must not borrow the warning colour."""
+        extractor_id = seeded[0]
+        client.post(f"/extractors/{extractor_id}/toggle")
+
+        body = client.get("/extractors").data.decode()
+        assert '<span class="badge off">disabled</span>' in body
+
+    def test_destructive_action_is_marked_dangerous(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        """Delete must not look identical to the reversible toggle beside it."""
+        body = client.get("/extractors").data.decode()
+
+        assert 'class="danger"' in body
+
+    def test_updated_timestamp_carries_its_absolute_value(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        """The relative age is the label; the exact instant stays reachable on hover."""
+        body = client.get("/extractors").data.decode()
+
+        assert "<time datetime=" in body
+
+    def test_table_is_wrapped_in_a_panel(
+        self, client: FlaskClient, seeded: tuple[int, int]
+    ) -> None:
+        """Every other table in the admin sits inside a panel; this one too."""
+        body = client.get("/extractors").data.decode()
+
+        assert '<div class="panel">' in body
+
 
 class TestCreate:
     def test_form_renders(self, client: FlaskClient) -> None:

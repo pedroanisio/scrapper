@@ -3,42 +3,70 @@
 {% block content %}
 <p class="kicker">Structured extraction</p>
 <h1>Extractors</h1>
-<p class="muted" style="font-size: 0.85rem;">
+<p class="lede">
   HXL rules bound to a URL scope. Every enabled extractor whose scope matches a
   capture runs automatically after text extraction.
 </p>
 
-<div class="toolbar" style="margin: 1rem 0;">
-  <a class="primary" href="{{ url_for('extractor_new') }}" style="text-decoration: none; padding: 0.4rem 0.9rem;">New extractor</a>
+<div class="toolbar">
+  <a class="btn primary" href="{{ url_for('extractor_new') }}">New extractor</a>
+  <span class="spacer"></span>
+  {% if extractors %}
+  <span class="count-chip">
+    {{ extractors | length }} extractor{{ '' if extractors | length == 1 else 's' }} ·
+    {{ extractors | selectattr('enabled') | list | length }} enabled
+  </span>
+  {% endif %}
 </div>
 
 {% if extractors %}
-<table>
-  <thead>
-    <tr><th>Name</th><th>Scope</th><th>State</th><th>Updated</th><th>Actions</th></tr>
-  </thead>
-  <tbody>
-    {% for e in extractors %}
-    <tr>
-      <td><a href="{{ url_for('extractor_edit', extractor_id=e.id) }}">{{ e.name }}</a></td>
-      <td style="font-family: var(--mono); font-size: 0.8rem;">{{ e.scope.kind.value }} · {{ e.scope.value }}</td>
-      <td>{{ "enabled" if e.enabled else "disabled" }}</td>
-      <td class="muted">{{ e.updated_at | timeago }}</td>
-      <td>
-        <a href="{{ url_for('extractor_test', extractor_id=e.id) }}">test</a>
-        <form method="post" action="{{ url_for('extractor_toggle', extractor_id=e.id) }}" style="display: inline;">
-          <button type="submit">{{ "disable" if e.enabled else "enable" }}</button>
-        </form>
-        <form method="post" action="{{ url_for('extractor_delete', extractor_id=e.id) }}" style="display: inline;"
-              onsubmit="return confirm('Delete extractor {{ e.name }} and all its stored results?');">
-          <button type="submit">delete</button>
-        </form>
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        <th>Name</th><th>Scope</th><th>State</th><th>Updated</th>
+        <th class="col-actions">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in extractors %}
+      <tr>
+        <td><a href="{{ url_for('extractor_edit', extractor_id=e.id) }}">{{ e.name }}</a></td>
+        <td class="scope">
+          <span class="scope-kind">{{ e.scope.kind.value }}</span>
+          <span class="scope-value" title="{{ e.scope.value }}">{{ e.scope.value }}</span>
+        </td>
+        <td>
+          <span class="badge {{ 'yes' if e.enabled else 'off' }}">{{ "enabled" if e.enabled else "disabled" }}</span>
+        </td>
+        <td>
+          <time datetime="{{ e.updated_at }}" title="{{ e.updated_at }}">{{ e.updated_at | timeago }}</time>
+        </td>
+        <td class="col-actions">
+          <div class="row-actions">
+            <a class="btn" href="{{ url_for('extractor_test', extractor_id=e.id) }}">Test</a>
+            <form class="inline" method="post" action="{{ url_for('extractor_toggle', extractor_id=e.id) }}">
+              <button type="submit">{{ "Disable" if e.enabled else "Enable" }}</button>
+            </form>
+            <form class="inline" method="post" action="{{ url_for('extractor_delete', extractor_id=e.id) }}"
+                  onsubmit="return confirm('Delete extractor {{ e.name }} and all its stored results?');">
+              <button type="submit" class="danger">Delete</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% else %}
-<p class="muted">No extractors defined yet — create one to turn matching captures into typed JSON records.</p>
+<div class="empty">
+  <span class="glyph">⌗</span>
+  <p>No extractors defined yet.</p>
+  <p class="muted" style="font-size: 0.82rem;">
+    Create one to turn matching captures into typed JSON records.
+  </p>
+  <a class="btn primary" href="{{ url_for('extractor_new') }}">New extractor</a>
+</div>
 {% endif %}
 {% endblock %}

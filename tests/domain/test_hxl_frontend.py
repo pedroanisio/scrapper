@@ -58,6 +58,52 @@ class TestLexer:
         assert toks[0].value == 'a"b'
         assert toks[1].value == "line\nbreak"
 
+    def test_non_ascii_string_literal_survives_lexing(self) -> None:
+        """Accented literals must round-trip; they are the common case here.
+
+        Regression: the lexer decoded literals with ``.encode().decode(
+        "unicode_escape")``. unicode_escape treats its input as latin-1, so
+        every non-ASCII literal was mojibake'd -- "Conteúdo" became
+        "ConteÃºdo" and could never match the page text. Found while writing
+        a Veja extractor that needed to strip a "Conteúdo para assinantes"
+        paywall badge; this repository scrapes Portuguese-language news, so
+        accented literals are the norm rather than an edge case.
+        """
+        toks = lex('"Conteúdo para assinantes"')
+        assert toks[0].value == "Conteúdo para assinantes"
+
+    @pytest.mark.parametrize(
+        "literal",
+        [
+            "acento é",
+            "ção",
+            "Saúde",
+            "EDIÇÃO DO MÊS",
+            "não-ASCII: ü ñ ø",
+            "emoji 👍",
+            "日本語",
+        ],
+    )
+    def test_non_ascii_literals_round_trip(self, literal: str) -> None:
+        assert lex(f'"{literal}"')[0].value == literal
+
+    def test_escapes_still_decode_alongside_non_ascii(self) -> None:
+        # The fix must not regress escape handling: both must work in one literal.
+        assert lex('"é\\nñ\\tü\\\\z"')[0].value == "é\nñ\tü\\z"
+
+    def test_non_ascii_literal_matches_page_text_end_to_end(self) -> None:
+        """The bug's real-world shape: a replace() that silently never fired."""
+        from src.domain.extraction.hxl import extract
+
+        html = "<html><body><h2>BRASIL<span>Conteúdo para assinantes</span></h2></body></html>"
+        rule = (
+            'extract "t" { field v = $("h2") | text | collapse '
+            '| replace("Conteúdo para assinantes", "") | collapse }'
+        )
+        data, _ = extract(rule, html)
+        assert data is not None
+        assert data["v"] == "BRASIL"
+
     def test_line_numbers_advance(self) -> None:
         toks = lex("extract\n\nfield")
         assert toks[0].line == 1
