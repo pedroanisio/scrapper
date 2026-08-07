@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Crawl #{{ crawl.id }} · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Depth-bounded crawling</p>
+<h1>Crawl #{{ crawl.id }}</h1>
+
+<dl class="meta">
+  <div><dt>Seed</dt><dd class="mono">{{ crawl.seed_url }}</dd></div>
+  <div><dt>State</dt><dd>{{ crawl.state.value }}</dd></div>
+  <div><dt>Depth budget</dt><dd class="mono">{{ crawl.max_depth }}</dd></div>
+  <div><dt>Scope</dt><dd class="mono">{{ crawl.scope.kind.value }}:{{ crawl.scope.value }}</dd></div>
+  <div><dt>Max pages</dt><dd class="mono">{{ crawl.max_pages }}</dd></div>
+  <div><dt>URLs admitted</dt><dd class="mono">{{ urls_total }} / {{ crawl.max_pages }}</dd></div>
+</dl>
+
+<h2>Progress by capture state</h2>
+{% if state_counts %}
+<div class="cards">
+  {% for state, count in state_counts.items() %}
+  <div class="card"><div class="num">{{ count }}</div><div class="label">{{ state }}</div></div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">No captures yet.</p>
+{% endif %}
+
+{% if crawl.state.value == 'running' %}
+<div class="actions">
+  <form method="post" action="{{ url_for('crawl_cancel', crawl_id=crawl.id) }}" class="inline"
+        onsubmit="return confirm('Cancel crawl #{{ crawl.id }}? Already-queued captures still finish.');">
+    <button type="submit" class="danger">Cancel crawl</button>
+  </form>
+</div>
+{% endif %}
+
+<h2>Admitted URLs</h2>
+{% if captures %}
+<table>
+  <thead>
+    <tr><th>Depth</th><th>URL</th><th>Capture</th><th>State</th></tr>
+  </thead>
+  <tbody>
+    {% for row in captures %}
+    <tr>
+      <td class="num">{{ row.depth }}</td>
+      <td class="url">{{ row.url }}</td>
+      <td class="muted">
+        {% if row.capture_id %}#{{ row.capture_id }}{% else %}<span class="muted">—</span>{% endif %}
+      </td>
+      <td>{{ row.capture_state or 'pending' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No URLs admitted yet.</p>
+{% endif %}
+
+<p style="margin-top: 1.5rem;"><a href="{{ url_for('crawls_list') }}">← all crawls</a></p>
+{% endblock %}

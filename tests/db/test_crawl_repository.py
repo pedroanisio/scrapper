@@ -1,0 +1,143 @@
+"""Behavioral tests for the SQLite crawl repository and frontier semantics."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from src.db.crawl_repositories import (
+    build_crawl_repository,
+    crawl_schema_exists,
+    ensure_crawl_schema,
+)
+from src.db.sqlite_db import SQLiteDB
+from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
+from src.domain.scoping import ScopeKind, UrlScope
+
+SCOPE = UrlScope(ScopeKind.DOMAIN, "example.com")
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Iterator[SQLiteDB]:
+    database = SQLiteDB(tmp_path / "crawl.db")
+    ensure_crawl_schema(database)
+    yield database
+    database.close()
+
+
+def repo(db: SQLiteDB):  # type: ignore[no-untyped-def]
+    return build_crawl_repository(db)
+
+
+def test_schema_exists_only_after_ensure(tmp_path: Path) -> None:
+    fresh = SQLiteDB(tmp_path / "fresh.db")
+    try:
+        assert crawl_schema_exists(fresh) is False
+        ensure_crawl_schema(fresh)
+        assert crawl_schema_exists(fresh) is True
+    finally:
+        fresh.close()
+
+
+def test_add_and_get_roundtrip(db: SQLiteDB) -> None:
+    crawl = repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
+    loaded = repo(db).get(crawl.id)
+    assert loaded is not None
+    assert loaded.seed_url == "https://example.com/"
+    assert loaded.max_depth == 2
+    assert loaded.scope == SCOPE
+    assert loaded.max_pages == 50
+    assert loaded.state is CrawlState.RUNNING
+
+
+def test_list_all_newest_first(db: SQLiteDB) -> None:
+    a = repo(db).add(seed_url="https://example.com/a", max_depth=1, scope=SCOPE, max_pages=10)
+    b = repo(db).add(seed_url="https://example.com/b", max_depth=1, scope=SCOPE, max_pages=10)
+    assert [c.id for c in repo(db).list_all()] == [b.id, a.id]
+
+
+def test_cancel_transitions_and_rejects_reactivation(db: SQLiteDB) -> None:
+    crawl = repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=10)
+    cancelled = repo(db).set_state(crawl.id, CrawlState.CANCELLED)
+    assert cancelled is not None and cancelled.state is CrawlState.CANCELLED
+    with pytest.raises(InvalidCrawlTransition):
+        repo(db).set_state(crawl.id, CrawlState.RUNNING)
+
+
+def test_set_state_missing_crawl_returns_none(db: SQLiteDB) -> None:
+    assert repo(db).set_state(9999, CrawlState.CANCELLED) is None
+
+
+def test_reserve_url_dedups_within_crawl(db: SQLiteDB) -> None:
+    crawl = repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=10)
+    first = repo(db).reserve_url(crawl.id, "https://example.com/a", 1, None)
+    assert first is not None
+    assert repo(db).reserve_url(crawl.id, "https://example.com/a", 1, None) is None
+    assert repo(db).count_urls(crawl.id) == 1
+
+
+def test_same_url_reservable_across_distinct_crawls(db: SQLiteDB) -> None:
+    one = repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=10)
+    two = repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=10)
+    assert repo(db).reserve_url(one.id, "https://example.com/x", 1, None) is not None
+    assert repo(db).reserve_url(two.id, "https://example.com/x", 1, None) is not None
+
+
+def test_attach_capture_and_frontier_lookup(db: SQLiteDB) -> None:
+    crawl = repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=10)
+    capture, _ = db.enqueue_capture("https://example.com/page")
+    frontier_id = repo(db).reserve_url(crawl.id, "https://example.com/page", 1, None)
+    assert frontier_id is not None
+    repo(db).attach_capture(frontier_id, capture.id)
+    frontier = repo(db).get_frontier_for_capture(capture.id)
+    assert frontier is not None
+    assert frontier.crawl_id == crawl.id
+    assert frontier.depth == 1
+
+
+def test_frontier_lookup_missing_returns_none(db: SQLiteDB) -> None:
+    assert repo(db).get_frontier_for_capture(12345) is None
+
+
+def test_list_captures_joins_state_and_orders_by_depth(db: SQLiteDB) -> None:
+    crawl = repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=10)
+    seed, _ = db.enqueue_capture("https://example.com/")
+    seed_fid = repo(db).reserve_url(crawl.id, "https://example.com/", 0, None)
+    assert seed_fid is not None
+    repo(db).attach_capture(seed_fid, seed.id)
+    child, _ = db.enqueue_capture("https://example.com/child")
+    child_fid = repo(db).reserve_url(crawl.id, "https://example.com/child", 1, seed.id)
+    assert child_fid is not None
+    repo(db).attach_capture(child_fid, child.id)
+
+    rows = repo(db).list_captures(crawl.id, page=1, per_page=50)
+    assert [(r.url, r.depth, r.capture_state) for r in rows] == [
+        ("https://example.com/", 0, "queued"),
+        ("https://example.com/child", 1, "queued"),
+    ]
+    assert rows[1].parent_capture_id == seed.id
+
+
+def test_state_counts_groups_by_capture_state(db: SQLiteDB) -> None:
+    crawl = repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=10)
+    seed, _ = db.enqueue_capture("https://example.com/")
+    fid = repo(db).reserve_url(crawl.id, "https://example.com/", 0, None)
+    assert fid is not None
+    repo(db).attach_capture(fid, seed.id)
+    # An unattached reservation (reserved but never enqueued) counts as unlinked.
+    repo(db).reserve_url(crawl.id, "https://example.com/orphan", 1, seed.id)
+
+    assert repo(db).state_counts(crawl.id) == {"queued": 1, "unlinked": 1}
+
+
+def test_list_captures_paginates(db: SQLiteDB) -> None:
+    crawl = repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=10)
+    for index in range(5):
+        repo(db).reserve_url(crawl.id, f"https://example.com/{index}", 1, None)
+    page1 = repo(db).list_captures(crawl.id, page=1, per_page=2)
+    page2 = repo(db).list_captures(crawl.id, page=2, per_page=2)
+    assert len(page1) == 2
+    assert len(page2) == 2
+    assert {r.url for r in page1}.isdisjoint({r.url for r in page2})

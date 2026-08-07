@@ -132,6 +132,22 @@ class Settings(BaseSettings):
         le=3600,
         description="Crash-recovery lifetime for a shared per-domain capture slot",
     )
+    crawl_max_depth_limit: int = Field(
+        default=5,
+        ge=0,
+        le=20,
+        description="Hard ceiling on a crawl's requested link-following depth",
+    )
+    crawl_default_max_pages: int = Field(
+        default=100,
+        ge=1,
+        description="Default page cap for a crawl when the request omits one",
+    )
+    crawl_max_pages_limit: int = Field(
+        default=1000,
+        ge=1,
+        description="Hard ceiling on the number of pages a single crawl may capture",
+    )
     admin_secret_key: SecretStr = Field(
         default=SecretStr("change-me"), description="Flask session signing secret"
     )

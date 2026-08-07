@@ -1,0 +1,192 @@
+"""Tests for start_crawl and expand_crawl over a real SQLite pipeline."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.application.crawl import CrawlExpansion, expand_crawl, start_crawl
+from src.db.crawl_repositories import build_crawl_repository, ensure_crawl_schema
+from src.db.sqlite_db import SQLiteDB
+from src.domain.capture_job import CaptureState
+from src.domain.crawl_job import CrawlState
+from src.domain.scoping import ScopeKind, UrlScope
+from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.link_extractor import normalize_url
+
+SCOPE = UrlScope(ScopeKind.DOMAIN, "example.com")
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Iterator[SQLiteDB]:
+    database = SQLiteDB(tmp_path / "crawl.db")
+    ensure_crawl_schema(database)
+    yield database
+    database.close()
+
+
+def _repo(db: SQLiteDB):  # type: ignore[no-untyped-def]
+    return build_crawl_repository(db)
+
+
+def _capture_page(db: SQLiteDB, crawl_id: int, url: str, html: str, depth: int) -> int:
+    """Drive a URL to CAPTURED with stored HTML and admit it to the frontier."""
+    capture, _ = db.enqueue_capture(url)
+    db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = db.complete_capture(
+        capture.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url=url,
+            final_url=url,
+            title="page",
+            content=html,
+        ),
+    )
+    assert stored is not None
+    frontier_id = _repo(db).reserve_url(crawl_id, normalize_url(url) or url, depth, None)
+    assert frontier_id is not None
+    _repo(db).attach_capture(frontier_id, capture.id)
+    return stored.content_id
+
+
+# -- start_crawl -------------------------------------------------------------
+
+
+def test_start_crawl_enqueues_seed_at_depth_zero(db: SQLiteDB) -> None:
+    crawl, capture = start_crawl(
+        seed_url="https://example.com/",
+        max_depth=2,
+        scope=SCOPE,
+        max_pages=50,
+        database=db,
+        crawl_repo=_repo(db),
+    )
+    assert crawl.state is CrawlState.RUNNING
+    assert capture.state is CaptureState.QUEUED
+    frontier = _repo(db).get_frontier_for_capture(capture.id)
+    assert frontier is not None and frontier.depth == 0
+    assert _repo(db).count_urls(crawl.id) == 1
+
+
+# -- expand_crawl ------------------------------------------------------------
+
+
+def test_expand_enqueues_in_scope_children_and_filters_others(db: SQLiteDB) -> None:
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
+    html = (
+        '<a href="/a">a</a>'
+        '<a href="https://example.com/b">b</a>'
+        '<a href="https://other.com/x">off-scope</a>'
+    )
+    content_id = _capture_page(db, crawl.id, "https://example.com/", html, depth=0)
+
+    result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+
+    assert result == CrawlExpansion(crawl_id=crawl.id, children_enqueued=2, truncated=False)
+    rows = _repo(db).list_captures(crawl.id, page=1, per_page=50)
+    child_urls = {r.url for r in rows if r.depth == 1}
+    assert child_urls == {"https://example.com/a", "https://example.com/b"}
+    for row in rows:
+        if row.depth == 1:
+            assert row.capture_state == "queued"
+
+
+def test_children_are_recorded_at_next_depth(db: SQLiteDB) -> None:
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=3, scope=SCOPE, max_pages=50)
+    content_id = _capture_page(db, crawl.id, "https://example.com/", '<a href="/x">x</a>', depth=1)
+    expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+    rows = _repo(db).list_captures(crawl.id, page=1, per_page=50)
+    child = next(r for r in rows if r.url == "https://example.com/x")
+    assert child.depth == 2
+
+
+def test_leaf_at_max_depth_does_not_expand(db: SQLiteDB) -> None:
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=50)
+    content_id = _capture_page(db, crawl.id, "https://example.com/p", '<a href="/y">y</a>', depth=1)
+    result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+    assert result.children_enqueued == 0
+    assert _repo(db).count_urls(crawl.id) == 1  # only the leaf itself
+
+
+def test_cancelled_crawl_does_not_expand(db: SQLiteDB) -> None:
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
+    content_id = _capture_page(db, crawl.id, "https://example.com/", '<a href="/a">a</a>', depth=0)
+    _repo(db).set_state(crawl.id, CrawlState.CANCELLED)
+    result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+    assert result.children_enqueued == 0
+
+
+def test_duplicate_links_are_enqueued_once(db: SQLiteDB) -> None:
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
+    # Pre-admit /a so expansion should skip it and only add /b.
+    _repo(db).reserve_url(crawl.id, "https://example.com/a", 1, None)
+    html = '<a href="/a">a</a><a href="/b">b</a><a href="/b">b again</a>'
+    content_id = _capture_page(db, crawl.id, "https://example.com/", html, depth=0)
+    result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+    assert result.children_enqueued == 1  # only /b, and only once
+
+
+def test_page_cap_truncates_and_reports(db: SQLiteDB) -> None:
+    # max_pages=2: seed page fills one slot, so only one child fits.
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=2)
+    html = '<a href="/a">a</a><a href="/b">b</a><a href="/c">c</a>'
+    content_id = _capture_page(db, crawl.id, "https://example.com/", html, depth=0)
+    result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+    assert result.truncated is True
+    assert result.children_enqueued == 1
+    assert _repo(db).count_urls(crawl.id) == 2
+
+
+def test_non_crawl_capture_is_ignored(db: SQLiteDB) -> None:
+    # A plain capture never admitted to any crawl.
+    capture, _ = db.enqueue_capture("https://example.com/solo")
+    db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = db.complete_capture(
+        capture.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://example.com/solo",
+            final_url="https://example.com/solo",
+            content="<a href='/x'>x</a>",
+        ),
+    )
+    assert stored is not None
+    result = expand_crawl(stored.content_id, database=db, crawl_repo=_repo(db))
+    assert result == CrawlExpansion.none()
+
+
+# -- defensive branches (mocked) --------------------------------------------
+
+
+def test_missing_capture_returns_none() -> None:
+    database = MagicMock()
+    database.get_capture_for_scrap.return_value = None
+    assert expand_crawl(1, database=database, crawl_repo=MagicMock()) == CrawlExpansion.none()
+
+
+def test_missing_html_stops_expansion() -> None:
+    from src.db.crawl_repositories import CrawlFrontier
+    from src.domain.crawl_job import CrawlJob
+
+    database = MagicMock()
+    database.get_capture_for_scrap.return_value = MagicMock(id=1)
+    database.get_html_content.return_value = None
+    crawl_repo = MagicMock()
+    crawl_repo.get_frontier_for_capture.return_value = CrawlFrontier(crawl_id=9, depth=0)
+    crawl_repo.get.return_value = CrawlJob(
+        id=9,
+        seed_url="https://example.com/",
+        max_depth=2,
+        scope=SCOPE,
+        max_pages=10,
+        state=CrawlState.RUNNING,
+        created_at="t",
+        updated_at="t",
+    )
+    result = expand_crawl(5, database=database, crawl_repo=crawl_repo)
+    assert result == CrawlExpansion(crawl_id=9, children_enqueued=0, truncated=False)
+    database.enqueue_capture.assert_not_called()
