@@ -26,7 +26,8 @@ from src.services.capture_client import build_capture_gateway
 from src.services.crawl_policy import (
     CrawlPolicy,
     DomainConcurrencyLimiter,
-    SqliteCrawlLedger,
+    PostgresCrawlLedger,
+    build_crawl_ledger,
 )
 from src.services.scheduler import RefetchScheduler
 
@@ -47,9 +48,9 @@ class Closable(Protocol):  # pragma: no cover - structural typing contract
 
 
 @lru_cache(maxsize=1)
-def get_crawl_ledger() -> SqliteCrawlLedger:
+def get_crawl_ledger() -> PostgresCrawlLedger:
     """Open the process-local handle to the deployment-shared policy ledger."""
-    return SqliteCrawlLedger(settings.crawl_ledger_path)
+    return build_crawl_ledger(settings)
 
 
 @lru_cache(maxsize=1)

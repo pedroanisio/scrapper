@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
-from src.domain.capture_job import CaptureRecord, CaptureState
+from src.domain.capture_job import CaptureRecord, CaptureState, terminal_state_for
 from src.domain.schedule import RefetchSchedule, ScheduleRun
 from src.services.capture import CaptureObservation, CaptureOutcome
 from src.services.capture_client import HttpValidators
@@ -169,14 +169,9 @@ def refetch_and_store(
         )
 
     if observation.outcome is not CaptureOutcome.CAPTURED:
-        terminal_state = (
-            CaptureState.AWAITING_HUMAN
-            if observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
-            else CaptureState.FAILED
-        )
         capture = database.transition_capture(
             capture.id,
-            terminal_state,
+            terminal_state_for(observation.outcome),
             outcome=observation.outcome,
             final_url=observation.final_url,
             title=observation.title,

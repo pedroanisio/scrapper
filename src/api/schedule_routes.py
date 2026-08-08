@@ -26,7 +26,6 @@ from src.api.schedule_schemas import (
 from src.db.schedule_repositories import (
     DuplicateSchedule,
     PostgresScheduleRepository,
-    SqliteScheduleRepository,
     build_schedule_repository,
     ensure_schedule_schema,
 )
@@ -34,7 +33,7 @@ from src.domain.schedule import RefetchSchedule
 
 router = APIRouter()
 
-ScheduleRepo = SqliteScheduleRepository | PostgresScheduleRepository
+ScheduleRepo = PostgresScheduleRepository
 
 
 def get_schedule_repository(database: DatabaseDependency) -> ScheduleRepo:
