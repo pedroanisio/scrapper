@@ -6,7 +6,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.application.interaction_use_cases import (
-    ChallengeStillPresent,
     InteractionConflict,
     InteractionExpired,
     cancel_interaction,
@@ -145,27 +144,35 @@ def _start(database: PostgresDB, service: MagicMock) -> int:
     return capture_id
 
 
-def test_resolve_interaction_keeps_session_open_when_challenge_remains(
-    database: PostgresDB,
-) -> None:
+def test_resolve_interaction_imports_what_the_operator_sees(database: PostgresDB) -> None:
+    """The operator's decision is authoritative; residual markers are not.
+
+    Cloudflare leaves its challenge script in the DOM after clearing, so
+    re-classifying the page here reported a challenge that was no longer there
+    and made the import impossible on exactly the sites this flow exists for.
+    The human looked at the rendered page and chose to import it.
+    """
     service = gateway()
     capture_id = _start(database, service)
     service.snapshot.return_value = CaptureObservation(
         outcome=CaptureOutcome.CHALLENGE_DETECTED,
         requested_url=URL,
         final_url=URL,
+        title="Cleared page",
+        content="<html><body><h1>The real document</h1></body></html>",
         error_code="challenge_detected",
-        message="Challenge remains.",
+        message="Residual challenge markers.",
     )
 
-    with pytest.raises(ChallengeStillPresent, match="still present"):
-        resolve_interaction("session-1", database=database, gateway=service, now=lambda: NOW)
+    result = resolve_interaction("session-1", database=database, gateway=service, now=lambda: NOW)
 
-    session = database.get_interaction_session("session-1")
+    assert result.content_id is not None
+    assert result.session.state is InteractionState.RESOLVED
     capture = database.get_capture(capture_id)
-    assert session is not None and session.state is InteractionState.ACTIVE
-    assert capture is not None and capture.state is CaptureState.AWAITING_HUMAN
-    service.close.assert_not_called()
+    # CAPTURED, not READY: the extraction worker advances it from there.
+    assert capture is not None and capture.state is CaptureState.CAPTURED
+    stored = database.get_html_content(result.content_id)
+    assert stored is not None and "The real document" in stored
 
 
 def test_resolve_interaction_imports_content_and_closes_browser(database: PostgresDB) -> None:

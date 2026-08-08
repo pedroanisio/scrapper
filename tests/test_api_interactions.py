@@ -135,6 +135,12 @@ def test_interaction_api_rejects_non_challenged_capture(interaction_api: tuple) 
 def test_interaction_api_reports_retryable_challenge_without_closing_session(
     interaction_api: tuple,
 ) -> None:
+    """409 is reserved for a challenge page with no body to import.
+
+    A page that merely retains residual challenge markers alongside real content
+    is imported on the operator's authority; only an empty challenge body keeps
+    the session open for another attempt.
+    """
     client, database, gateway, headers = interaction_api
     capture_id = challenged_capture(database)
     started = client.post(

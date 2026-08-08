@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from src.db.database import IDatabase
@@ -13,6 +14,8 @@ from src.domain.capture_job import CaptureRecord, CaptureState
 from src.domain.interaction_session import InteractionSession, InteractionState
 from src.services.capture import CaptureOutcome
 from src.services.interaction_client import InteractionGateway
+
+logger = logging.getLogger(__name__)
 
 
 class InteractionConflict(ValueError):
@@ -110,8 +113,20 @@ def resolve_interaction(
         raise InteractionExpired("Interaction session expired.")
 
     observation = gateway.snapshot(session_id)
-    if observation.outcome is CaptureOutcome.CHALLENGE_DETECTED:
+    if observation.outcome is CaptureOutcome.CHALLENGE_DETECTED and not observation.content:
+        # Nothing to import: the visible browser is on a challenge page that has
+        # no body yet. Keep the session open so the operator can keep working.
         raise ChallengeStillPresent("The challenge is still present in the visible browser.")
+    if observation.outcome is CaptureOutcome.CHALLENGE_DETECTED and observation.content:
+        # The operator reviewed the rendered page and chose to import it. Anti-bot
+        # vendors leave challenge markers in the DOM after clearing, so refusing
+        # here blocked the import on exactly the sites this flow exists for.
+        # Trust the human; the classification stays in the logs.
+        logger.info(
+            "Importing operator-reviewed page for session %s despite residual challenge markers",
+            session_id,
+        )
+        observation = replace(observation, outcome=CaptureOutcome.CAPTURED)
     if observation.outcome is not CaptureOutcome.CAPTURED:
         with suppress(Exception):
             gateway.close(session_id)

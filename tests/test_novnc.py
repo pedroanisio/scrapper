@@ -128,17 +128,26 @@ def test_novnc_manager_allows_only_one_active_browser() -> None:
     assert len(FakeBrowser.instances) == 1
 
 
-def test_novnc_snapshot_discards_challenge_body() -> None:
+def test_novnc_snapshot_retains_the_body_an_operator_is_looking_at() -> None:
+    """Anti-bot vendors leave their challenge script in the DOM after clearing.
+
+    Dropping the body on those residual markers made the import impossible on
+    exactly the sites this flow exists for, so the visible path keeps what is on
+    screen and lets the operator decide. ``error_code`` still records what the
+    classifier saw.
+    """
     sessions = manager()
     sessions.start("session-1", URL, ttl_seconds=600)
     browser = FakeBrowser.instances[0]
     browser.driver.title = "Just a moment"
-    browser.driver.page_source = '<script src="/cdn-cgi/challenge-platform/x"></script>'
+    browser.driver.page_source = (
+        '<script src="/cdn-cgi/challenge-platform/x"></script><main>Real article</main>'
+    )
 
     observation = sessions.snapshot("session-1")
 
-    assert observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
-    assert observation.content is None
+    assert observation.outcome is CaptureOutcome.CAPTURED
+    assert observation.content is not None and "Real article" in observation.content
     assert observation.error_code == "challenge_detected"
 
 
