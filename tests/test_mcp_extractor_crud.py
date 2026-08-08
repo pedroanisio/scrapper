@@ -211,7 +211,6 @@ class TestDelete:
         self,
         new_database: Callable[[], PostgresDB],
         server: Any,
-        new_database: Callable[[], PostgresDB],
     ) -> None:
         """The destructive consequence an agent now holds: results vanish with the rule.
 
@@ -288,7 +287,6 @@ class TestRestParity:
         self,
         new_database: Callable[[], PostgresDB],
         server: Any,
-        new_database: Callable[[], PostgresDB],
     ) -> None:
         db = new_database()
         content_id = db.store_scrap(URL, HTML)

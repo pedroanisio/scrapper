@@ -284,3 +284,39 @@ class TestPrefilterIsConservative:
         hit = _scrap(postgres_db, "https://example.com/a")
         _scrap(postgres_db, "https://example.com/a/deeper")
         assert [row.scrap_id for row in repo.list_members(collection.id)] == [hit]
+
+    def test_an_exclusion_removes_only_that_member(
+        self, repo: Any, postgres_db: PostgresDB
+    ) -> None:
+        """Regression: excluding one member emptied the whole collection.
+
+        For a PATTERN scope the SQL prefilter is empty, and the empty string was
+        conflated with "no rule filter needed" -- so once any hand edit existed
+        the candidate set collapsed to just the edited rows, discarding every
+        other rule match. Caught on live data (6 members -> 0 after one
+        exclusion), not by the earlier single-member cases.
+        """
+        collection = repo.add(
+            name="re", description=None, scope=UrlScope(ScopeKind.PATTERN, r"/category/")
+        )
+        keep_a = _scrap(postgres_db, "https://example.com/category/a/")
+        keep_b = _scrap(postgres_db, "https://example.com/category/b/")
+        drop = _scrap(postgres_db, "https://example.com/category/c/")
+        repo.exclude_member(collection.id, drop)
+        assert sorted(row.scrap_id for row in repo.list_members(collection.id)) == sorted(
+            [keep_a, keep_b]
+        )
+
+    def test_a_pin_does_not_shrink_a_pattern_collection(
+        self, repo: Any, postgres_db: PostgresDB
+    ) -> None:
+        """The same collapse, reached by pinning instead of excluding."""
+        collection = repo.add(
+            name="re2", description=None, scope=UrlScope(ScopeKind.PATTERN, r"/category/")
+        )
+        matched = _scrap(postgres_db, "https://example.com/category/a/")
+        outsider = _scrap(postgres_db, "https://example.com/other/")
+        repo.add_member(collection.id, outsider)
+        assert sorted(row.scrap_id for row in repo.list_members(collection.id)) == sorted(
+            [matched, outsider]
+        )

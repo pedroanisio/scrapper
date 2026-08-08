@@ -154,7 +154,6 @@ def test_scrape_url_queues_capture_without_rendering_or_returning_raw_html(
 def test_scrape_url_accepts_repeated_requests_as_independent_jobs(
     new_database: Callable[[], PostgresDB],
     server: Any,
-    new_database: Callable[[], PostgresDB],
     gateway: MagicMock,
 ) -> None:
     first = call(server, "scrape_url", {"url": URL})
@@ -332,7 +331,7 @@ def test_dry_run_extractor_executes_without_persisting(
 
 
 def test_get_extraction_results_returns_stored_records(
-    new_database: Callable[[], PostgresDB], server: Any, new_database: Callable[[], PostgresDB]
+    new_database: Callable[[], PostgresDB], server: Any
 ) -> None:
     extractor_id = seed_extractor(new_database)
     content_id = seed_scrap(new_database)

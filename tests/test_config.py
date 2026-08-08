@@ -13,8 +13,6 @@ def test_settings_defaults_are_safe_for_local_development() -> None:
 
     assert settings.app_name == "Scrapper API"
     assert settings.app_version == "2.2.0"
-    assert settings.database_type == "sqlite"
-    assert str(settings.sqlite_path) == "scrapper.db"
     assert settings.browser_headless is True
     assert settings.browser_capture_timeout == 90
     assert settings.navigation_retries == 3
@@ -30,14 +28,12 @@ def test_settings_defaults_are_safe_for_local_development() -> None:
     assert str(settings.novnc_token_file) == "/run/scrapper/novnc.tokens"
     assert settings.crawl_delay_seconds == 5.0
     assert settings.max_concurrent_per_domain == 1
-    assert str(settings.crawl_ledger_path) == "crawl-policy.db"
-    assert settings.metrics_path is None
+    assert settings.metrics_dsn is None
     assert settings.crawl_slot_lease_seconds == 120.0
     assert settings.scheduler_claim_lease_seconds == 7200.0
 
 
 def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DATABASE_TYPE", "postgres")
     monkeypatch.setenv("POSTGRES_PASSWORD", "not-a-real-secret")
     monkeypatch.setenv("POSTGRES_PORT", "6432")
     monkeypatch.setenv("BROWSER_HEADLESS", "false")
@@ -55,14 +51,12 @@ def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("NOVNC_TOKEN_FILE", "/tmp/scrapper-novnc.tokens")
     monkeypatch.setenv("CRAWL_DELAY_SECONDS", "7.5")
     monkeypatch.setenv("MAX_CONCURRENT_PER_DOMAIN", "3")
-    monkeypatch.setenv("CRAWL_LEDGER_PATH", "/tmp/shared-crawl.db")
-    monkeypatch.setenv("METRICS_PATH", "/tmp/shared-metrics.db")
+    monkeypatch.setenv("METRICS_DSN", "postgresql://metrics.example/db")
     monkeypatch.setenv("CRAWL_SLOT_LEASE_SECONDS", "180")
     monkeypatch.setenv("SCHEDULER_CLAIM_LEASE_SECONDS", "900")
 
     settings = Settings(_env_file=None)
 
-    assert settings.database_type == "postgres"
     assert isinstance(settings.postgres_password, SecretStr)
     assert settings.postgres_password.get_secret_value() == "not-a-real-secret"
     assert settings.postgres_port == 6432
@@ -81,8 +75,7 @@ def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     assert str(settings.novnc_token_file) == "/tmp/scrapper-novnc.tokens"
     assert settings.crawl_delay_seconds == 7.5
     assert settings.max_concurrent_per_domain == 3
-    assert str(settings.crawl_ledger_path) == "/tmp/shared-crawl.db"
-    assert str(settings.metrics_path) == "/tmp/shared-metrics.db"
+    assert settings.metrics_dsn == "postgresql://metrics.example/db"
     assert settings.crawl_slot_lease_seconds == 180.0
     assert settings.scheduler_claim_lease_seconds == 900.0
 
@@ -99,11 +92,6 @@ def test_settings_reject_non_positive_capture_deadline() -> None:
 def test_settings_reject_invalid_outbox_controls(values: dict[str, int]) -> None:
     with pytest.raises(ValidationError):
         Settings(**values, _env_file=None)
-
-
-def test_settings_reject_unknown_database_type() -> None:
-    with pytest.raises(ValidationError):
-        Settings(database_type="oracle", _env_file=None)
 
 
 @pytest.mark.parametrize("ttl", [59, 3601])

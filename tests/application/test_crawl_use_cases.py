@@ -289,3 +289,99 @@ def test_expansion_distinguishes_out_of_scope_links_from_no_links(db: PostgresDB
     assert expansion.links_discovered == 2
     # Links existed; scope rejected them. That is not a dead end.
     assert expansion.is_dead_end is False
+
+
+# -- terminal completion -----------------------------------------------------
+#
+# CrawlState.COMPLETED existed in the domain and in the transition table from
+# the start, but nothing ever assigned it: every crawl sat at RUNNING forever,
+# and the admin compensated with a red "stalled" banner that misreported a
+# finished crawl as broken. Completion is decided here, in the expansion path,
+# because expansion is the only place that knows the frontier stopped growing.
+
+
+def _drive_to_ready(db: PostgresDB, content_id: int) -> None:
+    """Take a stored capture through extraction so it reaches READY."""
+    db.begin_extraction(content_id)
+    db.complete_extraction(content_id, "text")
+
+
+def test_crawl_completes_when_the_depth_budget_is_exhausted(db: PostgresDB) -> None:
+    """The java.com case: every URL reached READY at max_depth, so the crawl is
+    done — not stalled. Links existed; the budget refused them."""
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=50)
+    seed_content = _capture_page(
+        db, crawl.id, "https://example.com/", '<a href="/a">a</a>', depth=0
+    )
+    _drive_to_ready(db, seed_content)
+    expand_crawl(seed_content, database=db, crawl_repo=_repo(db))
+
+    # The depth-1 child is a leaf: it has links, but the budget forbids them.
+    child_content = _capture_page(
+        db, crawl.id, "https://example.com/a", '<a href="/deeper">deeper</a>', depth=1
+    )
+    _drive_to_ready(db, child_content)
+    expand_crawl(child_content, database=db, crawl_repo=_repo(db))
+
+    assert _repo(db).get(crawl.id).state is CrawlState.COMPLETED
+
+
+def test_crawl_stays_running_while_a_sibling_capture_is_in_flight(db: PostgresDB) -> None:
+    """Completion is only correct once nothing is outstanding."""
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=50)
+    content_id = _capture_page(
+        db, crawl.id, "https://example.com/", '<a href="/a">a</a><a href="/b">b</a>', depth=0
+    )
+    _drive_to_ready(db, content_id)
+
+    expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+
+    # /a and /b are admitted and queued; the crawl is not finished.
+    assert _repo(db).get(crawl.id).state is CrawlState.RUNNING
+
+
+def test_crawl_blocked_on_a_challenge_stays_running(db: PostgresDB) -> None:
+    """AWAITING_HUMAN is resumable (it may still transition to CAPTURED), so a
+    crawl parked on an anti-bot challenge must not be reported complete."""
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=50)
+    content_id = _capture_page(db, crawl.id, "https://example.com/", "<p>no links</p>", depth=0)
+    _drive_to_ready(db, content_id)
+
+    blocked, _ = db.enqueue_capture("https://example.com/blocked")
+    db.transition_capture(blocked.id, CaptureState.NAVIGATING)
+    db.transition_capture(blocked.id, CaptureState.AWAITING_HUMAN)
+    frontier_id = _repo(db).reserve_url(crawl.id, "https://example.com/blocked", 1, None)
+    assert frontier_id is not None
+    _repo(db).attach_capture(frontier_id, blocked.id)
+
+    expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+
+    assert _repo(db).get(crawl.id).state is CrawlState.RUNNING
+
+
+def test_completion_does_not_override_a_cancelled_crawl(db: PostgresDB) -> None:
+    """CANCELLED is terminal; completion must not resurrect or re-transition it."""
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=50)
+    content_id = _capture_page(db, crawl.id, "https://example.com/", "<p>no links</p>", depth=0)
+    _drive_to_ready(db, content_id)
+    _repo(db).set_state(crawl.id, CrawlState.CANCELLED)
+
+    expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+
+    assert _repo(db).get(crawl.id).state is CrawlState.CANCELLED
+
+
+def test_crawl_completes_when_the_page_cap_is_hit_and_all_captures_settle(
+    db: PostgresDB,
+) -> None:
+    """A truncated crawl is still finished once its admitted URLs all settle."""
+    crawl = _repo(db).add(seed_url="https://example.com/", max_depth=3, scope=SCOPE, max_pages=1)
+    content_id = _capture_page(
+        db, crawl.id, "https://example.com/", '<a href="/a">a</a>', depth=0
+    )
+    _drive_to_ready(db, content_id)
+
+    result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
+
+    assert result.truncated is True
+    assert _repo(db).get(crawl.id).state is CrawlState.COMPLETED
