@@ -14,6 +14,28 @@
   <div><dt>robots.txt</dt><dd>{{ 'respected' if crawl.respect_robots else 'ignored' }}</dd></div>
 </dl>
 
+{# A running crawl whose frontier cannot grow is finished in every way that
+   matters. Saying so is the difference between a diagnosis and a green badge. #}
+{% if stalled %}
+<div class="flash error">
+  <span>
+    {% if stalled == 'awaiting_human' %}
+    <strong>Stalled — awaiting human.</strong>
+    Every admitted URL is paused on an anti-bot challenge. Resolve the challenge on
+    those captures and the crawl will continue; no new URLs can be admitted until then.
+    {% elif stalled == 'all_failed' %}
+    <strong>Stalled — every capture failed.</strong>
+    No page was rendered, so no links could be discovered and no new URLs will be admitted.
+    {% else %}
+    <strong>Stalled — no new URLs.</strong>
+    Every admitted URL has finished and none yielded an in-scope link, so the frontier
+    cannot grow. A seed that returns an anti-bot interstitial or a client-rendered shell
+    produces exactly this: check the captures below for an unexpectedly small stored page.
+    {% endif %}
+  </span>
+</div>
+{% endif %}
+
 <h2>Progress by capture state</h2>
 {% if state_counts %}
 <div class="cards">

@@ -1,32 +1,46 @@
 {% extends "base.html" %}
 {% block title %}Capture {{ scrap.id }} · Scrapper Admin{% endblock %}
 {% block content %}
-<p class="kicker">Capture record</p>
-<h1>#{{ scrap.id }} <span style="font-weight: 400;">·</span>
-  <a href="{{ scrap.url }}" rel="noopener noreferrer" target="_blank" style="font-size: 0.95rem;">{{ scrap.url }} ↗</a>
-</h1>
+<div class="record-head">
+  <div class="identity">
+    <p class="kicker">Capture record</p>
+    <h1><span class="record-id">#{{ scrap.id }}</span>
+      <a class="record-url" href="{{ scrap.url }}" rel="noopener noreferrer" target="_blank">{{ scrap.url }} ↗</a>
+    </h1>
+  </div>
+</div>
 
-<dl class="meta">
-  <div>
-    <dt>Captured</dt>
-    <dd><time datetime="{{ scrap.timestamp }}" title="{{ scrap.timestamp }}">{{ scrap.timestamp | timeago }}</time>
-        <span class="muted" style="font-size: 0.78rem;">({{ scrap.timestamp }})</span></dd>
+{# Only what decides the next action. Reference data drops to .meta-inline. #}
+<div class="status-strip">
+  <div class="stat">
+    <span class="stat-label">Capture state</span>
+    <span class="stat-value">{% if capture %}<span class="badge {{ 'yes' if capture.state == 'ready' else 'no' if capture.state == 'failed' else '' }}">{{ capture.state }}</span>{% else %}<span class="badge no">unknown</span>{% endif %}</span>
   </div>
-  <div>
-    <dt>Size</dt>
-    <dd class="mono">{{ "{:,}".format(scrap.size) }} chars</dd>
+  <div class="divider"></div>
+  <div class="stat">
+    <span class="stat-label">Extraction</span>
+    <span class="stat-value">{% if text %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</span>
   </div>
+  <div class="divider"></div>
+  <div class="stat">
+    <span class="stat-label">Captured</span>
+    <span class="stat-value"><time datetime="{{ scrap.timestamp }}" title="{{ scrap.timestamp }}">{{ scrap.timestamp | timeago }}</time></span>
+  </div>
+  <span class="spacer"></span>
+  <div class="stat">
+    {# Two sizes appear on this page; each must name the document it measures. #}
+    <span class="size-figure">{{ "{:,}".format(scrap.size) }}<span class="unit"> chars of HTML</span></span>
+  </div>
+</div>
+
+<dl class="meta-inline">
   <div>
     <dt>Content hash</dt>
-    <dd class="mono" title="{{ scrap.md5_hash }}" style="font-size: 0.78rem;">{{ scrap.md5_hash[:16] }}…</dd>
+    <dd title="{{ scrap.md5_hash }}">{{ scrap.md5_hash[:16] }}…</dd>
   </div>
   <div>
-    <dt>Extraction</dt>
-    <dd>{% if text %}<span class="badge yes">extracted</span>{% else %}<span class="badge no">pending</span>{% endif %}</dd>
-  </div>
-  <div>
-    <dt>Capture state</dt>
-    <dd>{% if capture %}<span class="badge {{ 'yes' if capture.state == 'ready' else 'no' if capture.state == 'failed' else '' }}">{{ capture.state }}</span>{% else %}<span class="badge no">unknown</span>{% endif %}</dd>
+    <dt>Captured at</dt>
+    <dd>{{ scrap.timestamp }}</dd>
   </div>
 </dl>
 
@@ -34,31 +48,114 @@
 <div class="flash error"><strong>{{ capture.error_code or 'capture_error' }}</strong>{% if capture.message %}: {{ capture.message }}{% endif %}</div>
 {% endif %}
 
-<div class="actions">
-  <form class="inline" method="get" action="{{ url_for('download_html', scrap_id=scrap.id) }}">
-    <button type="submit">Download HTML</button>
-  </form>
-  <button type="button" data-copy-url="{{ url_for('download_html', scrap_id=scrap.id) }}">Copy HTML</button>
+<div class="actions action-bar">
+  <div class="action-group">
+    <span class="group-label">HTML</span>
+    <form class="inline" method="get" action="{{ url_for('download_html', scrap_id=scrap.id) }}">
+      <button type="submit">Download</button>
+    </form>
+    <button type="button" data-copy-url="{{ url_for('download_html', scrap_id=scrap.id) }}">Copy</button>
+  </div>
   {% if text %}
-  <form class="inline" method="get" action="{{ url_for('download_text', scrap_id=scrap.id) }}">
-    <button type="submit">Download text</button>
-  </form>
-  <button type="button" data-copy-url="{{ url_for('download_text', scrap_id=scrap.id) }}">Copy text</button>
+  <div class="action-group">
+    <span class="group-label">Text</span>
+    <form class="inline" method="get" action="{{ url_for('download_text', scrap_id=scrap.id) }}">
+      <button type="submit">Download</button>
+    </form>
+    <button type="button" data-copy-url="{{ url_for('download_text', scrap_id=scrap.id) }}">Copy</button>
+  </div>
   {% endif %}
-  <form class="inline" method="post" action="{{ url_for('requeue_scrap', scrap_id=scrap.id) }}">
-    <button type="submit">Re-queue text extraction</button>
-  </form>
+  <div class="action-group">
+    <form class="inline" method="post" action="{{ url_for('requeue_scrap', scrap_id=scrap.id) }}">
+      <button type="submit">Re-queue extraction</button>
+    </form>
+  </div>
   <span class="spacer"></span>
-  <form class="inline" method="post" action="{{ url_for('delete_scrap', scrap_id=scrap.id) }}"
-        onsubmit="return confirm('Delete capture {{ scrap.id }} and its extracted text?');">
-    <button type="submit" class="danger">Delete</button>
-  </form>
+  <div class="actions-danger">
+    <form class="inline" method="post" action="{{ url_for('delete_scrap', scrap_id=scrap.id) }}"
+          onsubmit="return confirm('Delete capture {{ scrap.id }} and its extracted text?');">
+      <button type="submit" class="danger">Delete</button>
+    </form>
+  </div>
 </div>
 
-<h2>Extracted text {% if text %}<span class="muted mono" style="font-size: 0.72rem;">{{ text | length | compact }} chars</span>{% endif %}</h2>
-{% if text %}
-<pre>{{ text }}</pre>
+<div class="section-head">
+  <h2>Extractor data</h2>
+  <span class="spacer"></span>
+  {% if extractor_rows %}
+  <span class="hint">{{ extractor_rows | length }} extractor{{ ' matches' if extractor_rows | length == 1 else 's match' }} this URL</span>
+  {% endif %}
+</div>
+
+{% if extractor_rows %}
+{% for row in extractor_rows %}
+<div class="record-card">
+  <div class="record-card-head">
+    <a class="extractor-name" href="{{ url_for('extractor_edit', extractor_id=row.extractor.id) }}">{{ row.extractor.name }}</a>
+    {% if row.result and row.result.records is not none %}<span class="badge yes">extracted</span>
+    {% elif row.result %}<span class="badge no">failed</span>
+    {% else %}<span class="badge">no result yet</span>{% endif %}
+    {% if row.result and row.result.errors %}
+    <span class="badge dead">{{ row.result.errors | length }} error{{ '' if row.result.errors | length == 1 else 's' }}</span>
+    {% endif %}
+    {% if row.result and row.result.dropped %}
+    <span class="badge no">{{ row.result.dropped }} dropped</span>
+    {% endif %}
+    <span class="spacer"></span>
+    {% if row.result %}
+    <div class="action-group">
+      <form class="inline" method="get"
+            action="{{ url_for('download_extraction', scrap_id=scrap.id, extractor_id=row.extractor.id) }}">
+        <button type="submit">Download JSON</button>
+      </form>
+      <button type="button"
+              data-copy-url="{{ url_for('download_extraction', scrap_id=scrap.id, extractor_id=row.extractor.id) }}">Copy JSON</button>
+    </div>
+    {% endif %}
+  </div>
+
+  {# The records themselves — a status badge alone never shows what was captured. #}
+  {% if row.result and row.result.records %}
+  <div class="record-preview">
+    <dl class="field-list">
+      {% for key, value in row.result.records.items() %}
+      {% if loop.index <= 8 %}
+      <dt>{{ key }}</dt>
+      <dd>{% if value is string %}{{ value }}{% else %}{{ value | tojson }}{% endif %}</dd>
+      {% endif %}
+      {% endfor %}
+    </dl>
+    {% if row.result.records | length > 8 %}
+    <p class="more">+ {{ row.result.records | length - 8 }} more field{{ '' if row.result.records | length - 8 == 1 else 's' }} — download the JSON for the full record</p>
+    {% endif %}
+  </div>
+  {% elif row.result and row.result.errors %}
+  <div class="record-preview">
+    <ul class="muted" style="margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.8rem;">
+      {% for error in row.result.errors[:5] %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% elif not row.result %}
+  <p class="more">Re-queue extraction to produce a result.</p>
+  {% endif %}
+</div>
+{% endfor %}
 {% else %}
+{# Absence of matching extractors is a real state — silence looked like a bug. #}
+<div class="empty">
+  <span class="glyph">∅</span>
+  <p>No extractor is scoped to this URL, so no structured data was produced.</p>
+  <a class="btn" href="{{ url_for('extractors_list') }}">Manage extractors</a>
+</div>
+{% endif %}
+
+{% if text %}
+<details class="scroll-box" open>
+  <summary>Extracted text — {{ text | length | compact }} chars</summary>
+  <pre>{{ text }}</pre>
+</details>
+{% else %}
+<h2>Extracted text</h2>
 <div class="empty">
   <span class="glyph">…</span>
   <p>No extracted text yet — the worker has not processed this capture.<br>
@@ -66,50 +163,14 @@
 </div>
 {% endif %}
 
-{% if extractor_rows %}
-<h2>Extractor data</h2>
-<table>
-  <thead>
-    <tr><th>Extractor</th><th>Status</th><th>Errors</th><th></th></tr>
-  </thead>
-  <tbody>
-    {% for row in extractor_rows %}
-    <tr>
-      <td><a href="{{ url_for('extractor_edit', extractor_id=row.extractor.id) }}">{{ row.extractor.name }}</a></td>
-      <td>
-        {% if row.result and row.result.records is not none %}<span class="badge yes">extracted</span>
-        {% elif row.result %}<span class="badge no">failed</span>
-        {% else %}<span class="badge">no result yet</span>{% endif %}
-      </td>
-      <td class="mono">{{ row.result.errors | length if row.result else '—' }}</td>
-      <td>
-        {% if row.result %}
-        <div class="actions">
-          <form class="inline" method="get"
-                action="{{ url_for('download_extraction', scrap_id=scrap.id, extractor_id=row.extractor.id) }}">
-            <button type="submit">Download JSON</button>
-          </form>
-          <button type="button"
-                  data-copy-url="{{ url_for('download_extraction', scrap_id=scrap.id, extractor_id=row.extractor.id) }}">Copy JSON</button>
-        </div>
-        {% else %}
-        <span class="muted">re-queue extraction to produce it</span>
-        {% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %}
-
-<details>
-  <summary>▸ Raw HTML{% if scrap.content_truncated %} — first {{ scrap.content_preview | length | compact }} chars shown, download for the full document{% endif %}</summary>
+<details class="scroll-box">
+  <summary>Raw HTML{% if scrap.content_truncated %} — first {{ scrap.content_preview | length | compact }} chars shown, download for the full document{% endif %}</summary>
   <pre>{{ scrap.content_preview }}</pre>
 </details>
 
 {% if transitions %}
 <details>
-  <summary>▸ Capture state history</summary>
+  <summary>Capture state history</summary>
   <ol>
     {% for transition in transitions %}
     <li><span class="mono">{{ transition.from_state or 'created' }} → {{ transition.to_state }}</span>

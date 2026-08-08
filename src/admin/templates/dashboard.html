@@ -1,30 +1,53 @@
 {% extends "base.html" %}
 {% block title %}Dashboard · Scrapper Admin{% endblock %}
 {% block content %}
-<p class="kicker">Pipeline status</p>
-<h1>Dashboard</h1>
+<section class="dashboard-hero" aria-labelledby="dashboard-title">
+  <div class="dashboard-copy">
+    <p class="kicker">System overview</p>
+    <h1 id="dashboard-title">Capture operations</h1>
+    <p class="lede">
+      Monitor the path from rendered page to durable content and extracted text.
+      Exceptions surface here before they disappear into the queue.
+    </p>
+  </div>
+  <div class="hero-actions" aria-label="Dashboard actions">
+    <a class="btn primary" href="{{ url_for('scrape_new') }}">New capture</a>
+    <a class="btn" href="{{ url_for('scraps') }}">Browse archive</a>
+  </div>
+</section>
 
-<div class="cards">
-  <div class="card">
+<section class="cards" aria-label="Capture summary">
+  <article class="card">
+    <span class="metric-index">01 / Archive</span>
     <div class="num">{{ total }}</div>
     <div class="label">Stored captures</div>
-  </div>
-  <div class="card">
+  </article>
+  <article class="card">
+    <span class="metric-index">02 / Processed</span>
     <div class="num">{{ extracted }}</div>
     <div class="label">With extracted text</div>
-  </div>
-  <div class="card {{ 'warn' if missing > 0 else 'ok-zero' }}">
+  </article>
+  <article class="card {{ 'warn' if missing > 0 else 'ok-zero' }}">
+    <span class="metric-index">03 / Queue</span>
     <div class="num">{{ missing }}</div>
     <div class="label">Awaiting extraction</div>
     <div class="note">{{ 'worker queue has unprocessed captures' if missing > 0 else 'all caught up' }}</div>
-  </div>
-</div>
+  </article>
+</section>
 
-<h2>Most recent captures</h2>
+<div class="section-heading">
+  <div>
+    <p class="kicker">Archive pulse</p>
+    <h2>Most recent captures</h2>
+  </div>
+  <span class="spacer"></span>
+  <span class="section-note">Latest persisted records</span>
+  <a href="{{ url_for('scraps') }}">View all →</a>
+</div>
 {% if recent %}
 <div class="panel">
   <table>
-    <thead><tr><th>ID</th><th>URL</th><th>Captured</th><th>Size</th><th>Status</th></tr></thead>
+    <thead><tr><th>ID</th><th>URL</th><th>Captured</th><th>HTML size</th><th>State</th></tr></thead>
     <tbody>
       {% for row in recent %}
       <tr>
@@ -32,7 +55,7 @@
         <td class="url"><a href="{{ url_for('scrap_detail', scrap_id=row[0]) }}">{{ row[1] }}</a></td>
         <td><time datetime="{{ row[2] }}" title="{{ row[2] }}">{{ row[2] | timeago }}</time></td>
         <td class="num">{{ row[3] | compact }}</td>
-        <td><span class="badge {{ 'yes' if row[4] == 'ready' else 'no' if row[4] == 'failed' else '' }}">{{ row[4] }}</span></td>
+        <td><span class="badge {{ 'done' if row[4] == 'ready' else 'dead' if row[4] == 'failed' else 'run' }}">{{ row[4] }}</span></td>
       </tr>
       {% endfor %}
     </tbody>
