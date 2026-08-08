@@ -123,6 +123,19 @@ links the crawler discovers on its own, matching the authorized-target posture.
 Behavior is **fail-open**: a missing, unreachable, or malformed `robots.txt`
 never blocks a crawl.
 
+The same posture applies beyond crawls, and it is worth stating plainly because
+the asymmetry surprises readers: **robots.txt gates only autonomously discovered
+links.** A URL submitted directly — `POST /api/scrape`, MCP `scrape_url`, a
+refetch schedule, or an operator-resolved interaction — is never robots-checked,
+exactly as a crawl seed is not. Each is an explicit human instruction to fetch
+one named target, which the project treats as the operator's authorization to
+make.
+
+Politeness is *not* skipped on those paths. Per-domain `Crawl-delay` and
+concurrency limits are enforced for every mode through the shared ledger, so a
+`Crawl-delay` discovered during a crawl also paces later direct fetches of that
+domain. What differs is robots **permission**, not **pacing**.
+
 > robots.txt is fetched directly by the extraction worker (a small text `GET`),
 > validated through the same SSRF network policy as every capture destination
 > before the request is made. See the egress note in

@@ -11,21 +11,29 @@ Both are keyed by registrable domain rather than hostname: ``valor.globo.com``
 and ``g1.globo.com`` are served by shared infrastructure, so pacing them
 separately would multiply the load a site actually sees.
 
-The delay ledger is persisted in SQLite because capture workers are separate
-processes. An in-memory timestamp would pace one worker while the fleet as a
-whole ignored the limit entirely.
+The delay ledger is persisted in PostgreSQL because capture workers are
+separate processes — and, in a real deployment, separate hosts. An in-memory
+timestamp would pace one worker while the fleet as a whole ignored the limit
+entirely, and a file-backed store would only pace workers that happen to share
+a filesystem.
 """
 
 import secrets
-import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
+import psycopg
+
 from src.services.telemetry import metrics
+
+#: First key of every ``pg_advisory_xact_lock`` this module takes. It keeps
+#: crawl-pacing locks in their own namespace so they cannot collide with an
+#: advisory lock taken elsewhere for an unrelated purpose.
+_LEDGER_LOCK_NAMESPACE = 0x5343_5250  # "SCRP"
 
 # Suffixes whose final two labels are still a public suffix, so the
 # registrable domain needs the third label ("estadao.com.br", not "com.br").
@@ -71,68 +79,109 @@ def registrable_domain(url: str) -> str:
     return ".".join(labels[-2:])
 
 
-class SqliteCrawlLedger:
-    """Cross-process record of when each domain was last fetched."""
+def build_crawl_ledger(settings: Any) -> "PostgresCrawlLedger":
+    """Build a ledger that opens its own short-lived PostgreSQL connections.
 
-    def __init__(self, path: Path | str) -> None:
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
-            connection.execute(
+    The ledger deliberately does not share the capture adapter's connection:
+    its writes must commit independently of whatever transaction a capture is
+    in, or a slow capture would hold a pacing lock for its whole duration.
+    """
+
+    def connect() -> Any:
+        return psycopg.connect(
+            dbname=settings.postgres_db,
+            user=settings.postgres_user,
+            password=settings.postgres_password.get_secret_value(),
+            host=settings.postgres_host,
+            port=settings.postgres_port,
+        )
+
+    return PostgresCrawlLedger(connect)
+
+
+class PostgresCrawlLedger:
+    """Cross-process record of when each domain was last fetched.
+
+    Two operations here are read-modify-write and must not interleave between
+    workers: ``reserve_fetch`` (reads the last fetch, then writes the next
+    reservation) and ``try_acquire_slot`` (counts live leases, then inserts one
+    if there is room). Under SQLite these were serialized by ``BEGIN
+    IMMEDIATE``, which locks the whole database. PostgreSQL has no such
+    database-wide lock, so both take a per-domain advisory lock for the length
+    of the transaction instead. That keeps the critical section scoped to one
+    domain, so pacing ``example.com`` never blocks a capture of another site.
+    """
+
+    def __init__(self, connection_factory: Callable[[], Any]) -> None:
+        self._connect_to_database = connection_factory
+        with self._connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
                 "CREATE TABLE IF NOT EXISTS crawl_ledger ("
-                "domain TEXT PRIMARY KEY, last_fetched_at REAL NOT NULL)"
+                "domain TEXT PRIMARY KEY, last_fetched_at DOUBLE PRECISION NOT NULL)"
             )
-            connection.execute(
+            cursor.execute(
                 "CREATE TABLE IF NOT EXISTS crawl_leases ("
                 "domain TEXT NOT NULL, lease_id TEXT NOT NULL, "
-                "expires_at REAL NOT NULL, PRIMARY KEY (domain, lease_id))"
+                "expires_at DOUBLE PRECISION NOT NULL, PRIMARY KEY (domain, lease_id))"
             )
-            connection.execute(
+            cursor.execute(
                 "CREATE INDEX IF NOT EXISTS ix_crawl_leases_expiry "
                 "ON crawl_leases(domain, expires_at)"
             )
-            connection.execute(
+            cursor.execute(
                 "CREATE TABLE IF NOT EXISTS domain_directives ("
-                "domain TEXT PRIMARY KEY, crawl_delay REAL, updated_at REAL NOT NULL)"
+                "domain TEXT PRIMARY KEY, crawl_delay DOUBLE PRECISION, "
+                "updated_at DOUBLE PRECISION NOT NULL)"
             )
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.path, timeout=30, isolation_level="IMMEDIATE")
+    def _connect(self) -> Iterator[Any]:
+        connection = self._connect_to_database()
         try:
             yield connection
             connection.commit()
         finally:
             connection.close()
 
+    @staticmethod
+    def _lock_domain(cursor: Any, domain: str) -> None:
+        """Serialize this domain's critical section against other workers.
+
+        ``hashtext`` maps the domain to the 32-bit key the two-argument
+        advisory lock takes. A hash collision between two domains costs a
+        little needless serialization and never costs correctness.
+        """
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+            (_LEDGER_LOCK_NAMESPACE, domain),
+        )
+
     def last_fetched_at(self, domain: str) -> float | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT last_fetched_at FROM crawl_ledger WHERE domain = ?", (domain,)
-            ).fetchone()
+        with self._connect() as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT last_fetched_at FROM crawl_ledger WHERE domain = %s", (domain,))
+            row = cursor.fetchone()
         return float(row[0]) if row else None
 
     def record_fetch(self, domain: str, at: float) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO crawl_ledger (domain, last_fetched_at) VALUES (?, ?) "
+        with self._connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO crawl_ledger (domain, last_fetched_at) VALUES (%s, %s) "
                 "ON CONFLICT(domain) DO UPDATE SET last_fetched_at = excluded.last_fetched_at",
                 (domain, at),
             )
 
     def reserve_fetch(self, domain: str, *, requested_at: float, delay: float) -> float:
         """Atomically reserve and persist this process's earliest fetch time."""
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute(
-                "SELECT last_fetched_at FROM crawl_ledger WHERE domain = ?", (domain,)
-            ).fetchone()
+        with self._connect() as connection, connection.cursor() as cursor:
+            self._lock_domain(cursor, domain)
+            cursor.execute("SELECT last_fetched_at FROM crawl_ledger WHERE domain = %s", (domain,))
+            row = cursor.fetchone()
             previous = float(row[0]) if row else None
             reserved_at = (
                 requested_at if previous is None else max(requested_at, previous + max(0.0, delay))
             )
-            connection.execute(
-                "INSERT INTO crawl_ledger (domain, last_fetched_at) VALUES (?, ?) "
+            cursor.execute(
+                "INSERT INTO crawl_ledger (domain, last_fetched_at) VALUES (%s, %s) "
                 "ON CONFLICT(domain) DO UPDATE SET last_fetched_at = excluded.last_fetched_at",
                 (domain, reserved_at),
             )
@@ -146,20 +195,19 @@ class SqliteCrawlLedger:
         that domain. Sharing it through the ledger is what carries the value
         across the two processes.
         """
-        with self._connect() as connection:
-            connection.execute(
+        with self._connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
                 "INSERT INTO domain_directives (domain, crawl_delay, updated_at) "
-                "VALUES (?, ?, ?) ON CONFLICT(domain) DO UPDATE SET "
+                "VALUES (%s, %s, %s) ON CONFLICT(domain) DO UPDATE SET "
                 "crawl_delay = excluded.crawl_delay, updated_at = excluded.updated_at",
                 (domain, delay, time.time()),
             )
 
     def get_crawl_delay(self, domain: str) -> float | None:
         """Return a domain's recorded robots.txt Crawl-delay, if any."""
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT crawl_delay FROM domain_directives WHERE domain = ?", (domain,)
-            ).fetchone()
+        with self._connect() as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT crawl_delay FROM domain_directives WHERE domain = %s", (domain,))
+            row = cursor.fetchone()
         return None if row is None or row[0] is None else float(row[0])
 
     def try_acquire_slot(
@@ -172,44 +220,44 @@ class SqliteCrawlLedger:
         expires_at: float,
     ) -> float | None:
         """Acquire one shared slot, or return the earliest current expiry."""
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
-                "DELETE FROM crawl_leases WHERE domain = ? AND expires_at <= ?",
+        with self._connect() as connection, connection.cursor() as cursor:
+            self._lock_domain(cursor, domain)
+            cursor.execute(
+                "DELETE FROM crawl_leases WHERE domain = %s AND expires_at <= %s",
                 (domain, now),
             )
-            row = connection.execute(
-                "SELECT COUNT(*), MIN(expires_at) FROM crawl_leases WHERE domain = ?",
+            cursor.execute(
+                "SELECT COUNT(*), MIN(expires_at) FROM crawl_leases WHERE domain = %s",
                 (domain,),
-            ).fetchone()
+            )
+            row = cursor.fetchone()
             assert row is not None
             if int(row[0]) >= limit:
                 return float(row[1])
-            connection.execute(
-                "INSERT INTO crawl_leases (domain, lease_id, expires_at) VALUES (?, ?, ?)",
+            cursor.execute(
+                "INSERT INTO crawl_leases (domain, lease_id, expires_at) VALUES (%s, %s, %s)",
                 (domain, lease_id, expires_at),
             )
         return None
 
     def release_slot(self, domain: str, lease_id: str) -> None:
         """Release one shared slot; safe after lease expiry or repeated cleanup."""
-        with self._connect() as connection:
-            connection.execute(
-                "DELETE FROM crawl_leases WHERE domain = ? AND lease_id = ?",
+        with self._connect() as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM crawl_leases WHERE domain = %s AND lease_id = %s",
                 (domain, lease_id),
             )
 
     def active_slot_count(self, domain: str, *, now: float) -> int:
         """Return non-expired shared leases for diagnostics and tests."""
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
-                "DELETE FROM crawl_leases WHERE domain = ? AND expires_at <= ?",
+        with self._connect() as connection, connection.cursor() as cursor:
+            self._lock_domain(cursor, domain)
+            cursor.execute(
+                "DELETE FROM crawl_leases WHERE domain = %s AND expires_at <= %s",
                 (domain, now),
             )
-            row = connection.execute(
-                "SELECT COUNT(*) FROM crawl_leases WHERE domain = ?", (domain,)
-            ).fetchone()
+            cursor.execute("SELECT COUNT(*) FROM crawl_leases WHERE domain = %s", (domain,))
+            row = cursor.fetchone()
         assert row is not None
         return int(row[0])
 
@@ -220,7 +268,7 @@ class CrawlPolicy:
     def __init__(
         self,
         *,
-        ledger: SqliteCrawlLedger,
+        ledger: PostgresCrawlLedger,
         default_delay: float,
         clock: Clock = time.time,
         sleeper: Sleeper = time.sleep,
@@ -264,7 +312,7 @@ class DomainConcurrencyLimiter:
         self,
         *,
         max_per_domain: int,
-        ledger: SqliteCrawlLedger | None = None,
+        ledger: PostgresCrawlLedger | None = None,
         lease_ttl: float = 120.0,
         clock: Clock = time.time,
         sleeper: Sleeper = time.sleep,
