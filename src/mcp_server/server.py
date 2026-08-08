@@ -18,6 +18,11 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from src.api.collection_schemas import (
+    CollectionDetailResponse,
+    CollectionMemberResponse,
+    CollectionResponse,
+)
 from src.api.crawl_schemas import CrawlCaptureResponse, CrawlResponse
 from src.api.extractor_schemas import ExtractorResponse
 from src.api.schedule_schemas import (
@@ -25,6 +30,13 @@ from src.api.schedule_schemas import (
     ScheduleResponse,
     ScheduleRunResponse,
     ScheduleUpdateRequest,
+)
+from src.application.collection import (
+    CollectionNotFound,
+    add_capture_to_collection,
+    exclude_capture_from_collection,
+    remove_capture_from_collection,
+    resolve_collection_request,
 )
 from src.application.crawl import resolve_crawl_request
 from src.application.crawl import start_crawl as start_crawl_use_case
@@ -35,11 +47,16 @@ from src.application.interaction_use_cases import (
     start_interaction,
 )
 from src.config import settings
+from src.db.collection_repositories import (
+    build_collection_repository,
+    ensure_collection_schema,
+)
 from src.db.crawl_repositories import build_crawl_repository, ensure_crawl_schema
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 from src.db.schedule_repositories import build_schedule_repository, ensure_schedule_schema
 from src.domain.capture_job import CaptureRecord
+from src.domain.collection import InvalidCollection
 from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
 from src.domain.interaction_session import InteractionSession
 from src.domain.schedule import RefetchSchedule
@@ -690,6 +707,187 @@ def _register_crawl_tools(server: FastMCP, new_database: DatabaseProvider) -> No
             database.close()
 
 
+def _register_collection_tools(server: FastMCP, new_database: DatabaseProvider) -> None:
+    """Register collection grouping and membership tools."""
+
+    @server.tool()
+    def create_collection(
+        name: str,
+        description: str | None = None,
+        scope_kind: str | None = None,
+        scope_value: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a named collection of captures, curated or rule-defined.
+
+        Omit both scope arguments for a hand-picked collection. Supply
+        scope_kind ("exact", "domain", or "pattern") with scope_value to have
+        matching captures join automatically; hand edits still layer on top.
+        """
+        try:
+            scope = resolve_collection_request(scope_kind=scope_kind, scope_value=scope_value)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        database = new_database()
+        try:
+            ensure_collection_schema(database)
+            repository = build_collection_repository(database)
+            try:
+                collection = repository.add(name=name, description=description, scope=scope)
+            except InvalidCollection as exc:
+                raise ValueError(str(exc)) from exc
+            assert collection.id is not None
+            kind = repository.membership_kind(collection.id)
+            assert kind is not None
+            return CollectionResponse.from_collection(collection, kind).model_dump(mode="json")
+        finally:
+            database.close()
+
+    @server.tool()
+    def list_collections() -> dict[str, Any]:
+        """List every collection and how each resolves membership."""
+        database = new_database()
+        try:
+            ensure_collection_schema(database)
+            repository = build_collection_repository(database)
+            items = []
+            for collection in repository.list_all():
+                assert collection.id is not None
+                kind = repository.membership_kind(collection.id)
+                assert kind is not None
+                items.append(
+                    CollectionResponse.from_collection(collection, kind).model_dump(mode="json")
+                )
+            return {"collections": items, "total": len(items)}
+        finally:
+            database.close()
+
+    @server.tool()
+    def get_collection(collection_id: int) -> dict[str, Any]:
+        """Return one collection with the size of its effective member set."""
+        database = new_database()
+        try:
+            ensure_collection_schema(database)
+            repository = build_collection_repository(database)
+            collection = repository.get(collection_id)
+            if collection is None:
+                raise LookupError(f"collection {collection_id} not found")
+            kind = repository.membership_kind(collection_id)
+            assert kind is not None
+            return CollectionDetailResponse.from_collection_with_count(
+                collection, kind, repository.count_members(collection_id)
+            ).model_dump(mode="json")
+        finally:
+            database.close()
+
+    @server.tool()
+    def list_collection_captures(collection_id: int) -> dict[str, Any]:
+        """List the captures a collection contains, marking hand-picked ones.
+
+        Resolves ``(rule matches ∪ pins) - exclusions``. Returns identifiers and
+        URLs only; pull page text through ``get_text_content``.
+        """
+        database = new_database()
+        try:
+            ensure_collection_schema(database)
+            repository = build_collection_repository(database)
+            if repository.get(collection_id) is None:
+                raise LookupError(f"collection {collection_id} not found")
+            rows = repository.list_members(collection_id)
+            members = [
+                CollectionMemberResponse.from_row(row).model_dump(mode="json") for row in rows
+            ]
+            return {
+                "collection_id": collection_id,
+                "members": members,
+                "total": len(members),
+            }
+        finally:
+            database.close()
+
+    @server.tool()
+    def update_collection(collection_id: int, name: str) -> dict[str, Any]:
+        """Rename a collection, leaving its rule and hand edits untouched."""
+        database = new_database()
+        try:
+            ensure_collection_schema(database)
+            repository = build_collection_repository(database)
+            try:
+                renamed = repository.rename(collection_id, name)
+            except InvalidCollection as exc:
+                raise ValueError(str(exc)) from exc
+            if renamed is None:
+                raise LookupError(f"collection {collection_id} not found")
+            kind = repository.membership_kind(collection_id)
+            assert kind is not None
+            return CollectionResponse.from_collection(renamed, kind).model_dump(mode="json")
+        finally:
+            database.close()
+
+    @server.tool()
+    def delete_collection(collection_id: int) -> dict[str, Any]:
+        """Delete a collection; its membership edits cascade away.
+
+        Captures themselves are never deleted -- a collection is a grouping over
+        stored pages, not their owner.
+        """
+        database = new_database()
+        try:
+            ensure_collection_schema(database)
+            repository = build_collection_repository(database)
+            if not repository.delete(collection_id):
+                raise LookupError(f"collection {collection_id} not found")
+            return {"collection_id": collection_id, "deleted": True}
+        finally:
+            database.close()
+
+    @server.tool()
+    def update_collection_membership(
+        collection_id: int, content_id: int, action: str
+    ) -> dict[str, Any]:
+        """Pin, exclude, or clear one capture's membership in a collection.
+
+        ``action`` is "pin" (add the capture, clearing any exclusion),
+        "exclude" (veto it, overriding both a rule match and a pin), or "clear"
+        (drop the hand edit, returning the capture to rule control).
+        """
+        actions = ("pin", "exclude", "clear")
+        if action not in actions:
+            raise ValueError(f"unknown action {action!r}; expected one of: {', '.join(actions)}")
+        database = new_database()
+        try:
+            ensure_collection_schema(database)
+            repository = build_collection_repository(database)
+            try:
+                if action == "pin":
+                    add_capture_to_collection(
+                        collection_id, content_id, store=repository, captures=database
+                    )
+                elif action == "exclude":
+                    exclude_capture_from_collection(
+                        collection_id, content_id, store=repository, captures=database
+                    )
+                elif not remove_capture_from_collection(
+                    collection_id, content_id, store=repository
+                ):
+                    raise LookupError(
+                        f"collection {collection_id} has no membership edit for "
+                        f"capture {content_id}"
+                    )
+            except CollectionNotFound as exc:
+                raise LookupError(str(exc)) from exc
+            kind = repository.membership_kind(collection_id)
+            assert kind is not None
+            return {
+                "collection_id": collection_id,
+                "content_id": content_id,
+                "action": action,
+                "membership_kind": kind.value,
+                "total": repository.count_members(collection_id),
+            }
+        finally:
+            database.close()
+
+
 def build_server(
     *,
     database_provider: DatabaseProvider | None = None,
@@ -710,4 +908,5 @@ def build_server(
     _register_extractor_tools(server, new_database)
     _register_schedule_tools(server, new_database)
     _register_crawl_tools(server, new_database)
+    _register_collection_tools(server, new_database)
     return server

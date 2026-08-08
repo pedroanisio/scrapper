@@ -113,6 +113,13 @@ overridden.
 | `get_crawl` | `crawl_id` | Crawl config plus `urls_total` and `state_counts` |
 | `list_crawl_captures` | `crawl_id`, `page?`, `per_page?` | Admitted URLs and their capture state, by depth |
 | `cancel_crawl` | `crawl_id` | Cancelled crawl metadata |
+| `create_collection` | `name`, `description?`, `scope_kind?`, `scope_value?` | Created collection and its membership kind |
+| `list_collections` | — | Every collection and how each resolves membership |
+| `get_collection` | `collection_id` | One collection plus its effective `member_count` |
+| `list_collection_captures` | `collection_id` | Member captures, marking hand-picked ones |
+| `update_collection` | `collection_id`, `name` | Renamed collection |
+| `delete_collection` | `collection_id` | Deletion confirmation; captures are never deleted |
+| `update_collection_membership` | `collection_id`, `content_id`, `action` | Pin, exclude, or clear one capture's membership |
 
 ### Design contracts
 
@@ -242,7 +249,7 @@ Moving an extractor to another instance — export, preview, then apply:
 
 ## Testing
 
-`tests/test_mcp_server.py` and `tests/test_mcp_extractor_crud.py` exercise all twenty-seven tools through
+`tests/test_mcp_server.py` and `tests/test_mcp_extractor_crud.py` exercise all thirty-four tools through
 `FastMCP.call_tool` against a temporary SQLite database. Capture submission
 also asserts that an injected legacy synchronous gateway is never called.
 Interaction tests cover start/status/resolve/cancel parity, return-once viewer

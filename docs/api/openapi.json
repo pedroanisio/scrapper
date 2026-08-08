@@ -165,6 +165,17 @@
             "title": "Requested Url",
             "type": "string"
           },
+          "screenshot_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot Url"
+          },
           "state": {
             "$ref": "#/components/schemas/CaptureState"
           },
@@ -220,6 +231,335 @@
         ],
         "title": "CaptureState",
         "type": "string"
+      },
+      "CollectionCreateRequest": {
+        "description": "Create a collection, optionally with a membership rule.\n\nOmit both scope fields for a purely curated collection. Supplying one\nwithout the other is rejected: a half-specified rule would silently become\na manual collection the caller believes is rule-based.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "domain",
+                  "pattern"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Kind"
+          },
+          "scope_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Value"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CollectionCreateRequest",
+        "type": "object"
+      },
+      "CollectionDetailResponse": {
+        "description": "A collection plus the size of its effective member set.",
+        "properties": {
+          "collection_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "member_count": {
+            "minimum": 0.0,
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "membership_kind": {
+            "title": "Membership Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "domain",
+                  "pattern"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Kind"
+          },
+          "scope_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Value"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection_id",
+          "name",
+          "description",
+          "scope_kind",
+          "scope_value",
+          "membership_kind",
+          "created_at",
+          "updated_at",
+          "member_count"
+        ],
+        "title": "CollectionDetailResponse",
+        "type": "object"
+      },
+      "CollectionListResponse": {
+        "description": "Every collection, ordered by name.",
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionResponse"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collections",
+          "total"
+        ],
+        "title": "CollectionListResponse",
+        "type": "object"
+      },
+      "CollectionMemberListResponse": {
+        "description": "The effective member set: ``(rule matches \u222a pins) - exclusions``.",
+        "properties": {
+          "collection_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionMemberResponse"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection_id",
+          "members",
+          "total"
+        ],
+        "title": "CollectionMemberListResponse",
+        "type": "object"
+      },
+      "CollectionMemberRequest": {
+        "description": "Reference one stored capture by its content id.",
+        "properties": {
+          "scrap_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Scrap Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scrap_id"
+        ],
+        "title": "CollectionMemberRequest",
+        "type": "object"
+      },
+      "CollectionMemberResponse": {
+        "description": "One capture resolved as belonging to a collection.\n\n``pinned`` distinguishes a hand-picked member from one the rule admitted,\nwhich is what lets an operator tell curation from automation.",
+        "properties": {
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "scrap_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Scrap Id",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scrap_id",
+          "url",
+          "pinned"
+        ],
+        "title": "CollectionMemberResponse",
+        "type": "object"
+      },
+      "CollectionRenameRequest": {
+        "description": "Rename a collection.",
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CollectionRenameRequest",
+        "type": "object"
+      },
+      "CollectionResponse": {
+        "description": "A collection's definition and how it resolves membership.\n\n``membership_kind`` is computed from the definition plus its hand edits, so\na rule-based collection reports ``hybrid`` once it carries any pin or\nexclusion. It is never stored, and so cannot drift.",
+        "properties": {
+          "collection_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "membership_kind": {
+            "title": "Membership Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "domain",
+                  "pattern"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Kind"
+          },
+          "scope_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Value"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection_id",
+          "name",
+          "description",
+          "scope_kind",
+          "scope_value",
+          "membership_kind",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CollectionResponse",
+        "type": "object"
       },
       "CrawlAcceptedResponse": {
         "description": "A crawl accepted for asynchronous execution.\n\nThe seed is queued as an ordinary capture; poll ``GET /crawls/{crawl_id}``\nand ``GET /crawls/{crawl_id}/captures`` for progress.",
@@ -2069,7 +2409,7 @@
   "paths": {
     "/api/captures/{capture_id}": {
       "get": {
-        "description": "Return the current persisted workflow state and sanitized evidence.",
+        "description": "Return the current persisted workflow state and sanitized evidence.\n\nWhen the capture failed and a screenshot was retained, ``screenshot_url``\ncarries a short-lived link to it.",
         "operationId": "get_capture_status_api_captures__capture_id__get",
         "parameters": [
           {
@@ -2168,6 +2508,396 @@
         "summary": "Create Interaction Session",
         "tags": [
           "interaction"
+        ]
+      }
+    },
+    "/api/collections": {
+      "get": {
+        "description": "Every collection, ordered by name.",
+        "operationId": "list_collections_api_collections_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Collections",
+        "tags": [
+          "collections"
+        ]
+      },
+      "post": {
+        "description": "Create a collection, curated or rule-defined.",
+        "operationId": "create_collection_api_collections_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Collection",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}": {
+      "delete": {
+        "description": "Delete a collection; its membership edits cascade away.",
+        "operationId": "delete_collection_api_collections__collection_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Collection",
+        "tags": [
+          "collections"
+        ]
+      },
+      "get": {
+        "description": "One collection, with the size of its effective member set.",
+        "operationId": "get_collection_api_collections__collection_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Collection",
+        "tags": [
+          "collections"
+        ]
+      },
+      "patch": {
+        "description": "Rename a collection, leaving its rule and edits untouched.",
+        "operationId": "rename_collection_api_collections__collection_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionRenameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename Collection",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/exclusions": {
+      "post": {
+        "description": "Veto a capture. Exclusion overrides both a rule match and a pin.",
+        "operationId": "exclude_collection_member_api_collections__collection_id__exclusions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionMemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionMemberListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Exclude Collection Member",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/members": {
+      "get": {
+        "description": "The effective member set, marking which captures were hand-picked.",
+        "operationId": "list_collection_members_api_collections__collection_id__members_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionMemberListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Collection Members",
+        "tags": [
+          "collections"
+        ]
+      },
+      "post": {
+        "description": "Pin a capture, clearing any prior exclusion. Idempotent.",
+        "operationId": "pin_collection_member_api_collections__collection_id__members_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionMemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionMemberListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Collection Member",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/members/{scrap_id}": {
+      "delete": {
+        "description": "Drop a hand edit, returning the capture to rule control.",
+        "operationId": "clear_collection_edit_api_collections__collection_id__members__scrap_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Collection Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scrap_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Scrap Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Collection Edit",
+        "tags": [
+          "collections"
         ]
       }
     },

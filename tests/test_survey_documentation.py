@@ -105,7 +105,7 @@ def test_mcp_guide_documents_extractor_mutation_parity_and_consequences() -> Non
         "create_extractor",
         "update_extractor",
         "delete_extractor",
-        "twenty-seven tools",
+        "thirty-four tools",
         "cascade",
     ):
         assert term in guide

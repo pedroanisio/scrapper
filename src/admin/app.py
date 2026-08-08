@@ -24,6 +24,13 @@ from flask import (
 )
 from werkzeug.wrappers import Response
 
+from src.application.collection import (
+    CollectionNotFound,
+    add_capture_to_collection,
+    exclude_capture_from_collection,
+    remove_capture_from_collection,
+    resolve_collection_request,
+)
 from src.application.crawl import resolve_crawl_request, start_crawl
 from src.application.extraction import (
     CaptureNotFound,
@@ -36,6 +43,12 @@ from src.application.extraction.use_cases import (
     UnsupportedBundleFormat,
 )
 from src.config import configure_logging, settings
+from src.db.collection_repositories import (
+    DuplicateCollectionName,
+    PostgresCollectionRepository,
+    build_collection_repository,
+    ensure_collection_schema,
+)
 from src.db.crawl_repositories import (
     PostgresCrawlRepository,
     build_crawl_repository,
@@ -50,6 +63,7 @@ from src.db.schedule_repositories import (
     ensure_schedule_schema,
 )
 from src.domain.capture_job import CaptureState
+from src.domain.collection import InvalidCollection
 from src.domain.crawl_job import CrawlJob, CrawlState, InvalidCrawlTransition
 from src.domain.extraction.model import (
     DuplicateExtractorName,
@@ -89,6 +103,137 @@ def get_crawl_repository() -> PostgresCrawlRepository:
     database = get_db()
     ensure_crawl_schema(database)
     return build_crawl_repository(database)
+
+
+def get_collection_repository() -> PostgresCollectionRepository:
+    """Build a collection repository over the request-scoped connection."""
+    database = get_db()
+    ensure_collection_schema(database)
+    return build_collection_repository(database)
+
+
+def _register_collection_routes(app: Flask) -> None:
+    """Register collection browsing and membership-edit routes."""
+
+    def _scrap_id_from_form() -> int:
+        raw = request.form.get("scrap_id", "").strip()
+        if not raw.isdigit():
+            raise ValueError("scrap_id must be numeric")
+        return int(raw)
+
+    @app.get("/collections")
+    def collections_list() -> str:
+        repository = get_collection_repository()
+        rows = []
+        for collection in repository.list_all():
+            assert collection.id is not None
+            rows.append(
+                {
+                    "collection": collection,
+                    "kind": repository.membership_kind(collection.id),
+                    "member_count": repository.count_members(collection.id),
+                }
+            )
+        return render_template("collections.html", rows=rows)
+
+    @app.route("/collections/new", methods=["GET", "POST"])
+    def collection_new() -> str | Response:
+        if request.method == "POST":
+            name = request.form.get("name", "")
+            description = request.form.get("description", "").strip() or None
+            scope_kind = request.form.get("scope_kind", "").strip() or None
+            scope_value = request.form.get("scope_value", "").strip() or None
+            values = {
+                "name": name,
+                "description": description or "",
+                "scope_kind": scope_kind or "",
+                "scope_value": scope_value or "",
+            }
+            try:
+                scope = resolve_collection_request(scope_kind=scope_kind, scope_value=scope_value)
+                created = get_collection_repository().add(
+                    name=name, description=description, scope=scope
+                )
+            except DuplicateCollectionName as exc:
+                return render_template(
+                    "collection_form.html",
+                    error=f"collection name already in use: {exc}",
+                    values=values,
+                )
+            except (InvalidCollection, ValueError) as exc:
+                return render_template("collection_form.html", error=str(exc), values=values)
+            flash(f"Collection '{created.name}' created.", "success")
+            return redirect(url_for("collection_detail", collection_id=created.id))
+        return render_template("collection_form.html", error=None, values={})
+
+    @app.get("/collections/<int:collection_id>")
+    def collection_detail(collection_id: int) -> str:
+        repository = get_collection_repository()
+        collection = repository.get(collection_id)
+        if collection is None:
+            abort(404)
+        return render_template(
+            "collection_detail.html",
+            collection=collection,
+            kind=repository.membership_kind(collection_id),
+            members=repository.list_members(collection_id),
+        )
+
+    @app.post("/collections/<int:collection_id>/pin")
+    def collection_pin(collection_id: int) -> Response:
+        repository = get_collection_repository()
+        try:
+            add_capture_to_collection(
+                collection_id,
+                _scrap_id_from_form(),
+                store=repository,
+                captures=get_db(),
+            )
+            flash("Capture pinned.", "success")
+        except CollectionNotFound:
+            abort(404)
+        except ValueError as exc:
+            flash(str(exc), "error")
+        return redirect(url_for("collection_detail", collection_id=collection_id))
+
+    @app.post("/collections/<int:collection_id>/exclude")
+    def collection_exclude(collection_id: int) -> Response:
+        repository = get_collection_repository()
+        try:
+            exclude_capture_from_collection(
+                collection_id,
+                _scrap_id_from_form(),
+                store=repository,
+                captures=get_db(),
+            )
+            flash("Capture excluded.", "success")
+        except CollectionNotFound:
+            abort(404)
+        except ValueError as exc:
+            flash(str(exc), "error")
+        return redirect(url_for("collection_detail", collection_id=collection_id))
+
+    @app.post("/collections/<int:collection_id>/clear")
+    def collection_clear(collection_id: int) -> Response:
+        repository = get_collection_repository()
+        try:
+            cleared = remove_capture_from_collection(
+                collection_id, _scrap_id_from_form(), store=repository
+            )
+        except CollectionNotFound:
+            abort(404)
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("collection_detail", collection_id=collection_id))
+        flash("Edit cleared." if cleared else "No hand edit to clear.", "success")
+        return redirect(url_for("collection_detail", collection_id=collection_id))
+
+    @app.post("/collections/<int:collection_id>/delete")
+    def collection_delete(collection_id: int) -> Response:
+        if not get_collection_repository().delete(collection_id):
+            abort(404)
+        flash("Collection deleted.", "success")
+        return redirect(url_for("collections_list"))
 
 
 CRAWL_CAPTURE_PAGE_SIZE = 200
@@ -946,6 +1091,7 @@ def create_app() -> Flask:
     _register_capture_workflow_routes(app)
     _register_schedule_routes(app)
     _register_crawl_routes(app)
+    _register_collection_routes(app)
     return app
 
 

@@ -59,6 +59,7 @@ def test_primary_navigation_exposes_every_top_level_workflow() -> None:
         "Extractors",
         "Schedules",
         "Crawls",
+        "Collections",
         "New capture",
     }
 

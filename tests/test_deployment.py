@@ -373,7 +373,7 @@ def test_mcp_reference_exposes_all_human_interaction_tools() -> None:
         assert tool in mcp
     for tool in ("start_crawl", "get_crawl", "list_crawl_captures", "cancel_crawl"):
         assert tool in mcp
-    assert "twenty-seven tools" in mcp
+    assert "thirty-four tools" in mcp
     assert "viewer_url_sensitive" in mcp
 
 

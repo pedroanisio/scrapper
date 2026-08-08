@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}New collection · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Grouping captures</p>
+<h1>New collection</h1>
+<p class="lede">
+  Leave the rule blank to curate the collection by hand. Set a scope to have
+  every matching capture join automatically — you can still pin extras and
+  exclude individual pages afterwards.
+</p>
+
+{% if error %}
+<div class="panel error"><p>{{ error }}</p></div>
+{% endif %}
+
+<div class="panel">
+  <form method="post" action="{{ url_for('collection_new') }}">
+    <label for="name">Name</label>
+    <input id="name" name="name" value="{{ values.get('name', '') }}" required>
+
+    <label for="description">Description <span class="muted">(optional)</span></label>
+    <input id="description" name="description" value="{{ values.get('description', '') }}">
+
+    <label for="scope_kind">Rule kind <span class="muted">(optional)</span></label>
+    <select id="scope_kind" name="scope_kind">
+      <option value="" {{ 'selected' if not values.get('scope_kind') }}>— none (curated by hand) —</option>
+      <option value="domain" {{ 'selected' if values.get('scope_kind') == 'domain' }}>domain</option>
+      <option value="exact" {{ 'selected' if values.get('scope_kind') == 'exact' }}>exact</option>
+      <option value="pattern" {{ 'selected' if values.get('scope_kind') == 'pattern' }}>pattern</option>
+    </select>
+
+    <label for="scope_value">Rule value</label>
+    <input id="scope_value" name="scope_value" value="{{ values.get('scope_value', '') }}"
+           placeholder="example.com, https://example.com/page, or a regex">
+    <p class="muted small">
+      Supply both fields or neither: a kind without a value is refused rather
+      than silently producing a hand-curated collection.
+    </p>
+
+    <div class="toolbar">
+      <button class="btn primary" type="submit">Create collection</button>
+      <a class="btn" href="{{ url_for('collections_list') }}">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

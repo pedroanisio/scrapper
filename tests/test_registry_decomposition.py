@@ -50,6 +50,13 @@ EXPECTED_ADMIN_ROUTES = (
     (("GET", "POST"), "/crawls/new", "crawl_new"),
     (("GET",), "/crawls/<int:crawl_id>", "crawl_detail"),
     (("POST",), "/crawls/<int:crawl_id>/cancel", "crawl_cancel"),
+    (("GET",), "/collections", "collections_list"),
+    (("GET", "POST"), "/collections/new", "collection_new"),
+    (("GET",), "/collections/<int:collection_id>", "collection_detail"),
+    (("POST",), "/collections/<int:collection_id>/pin", "collection_pin"),
+    (("POST",), "/collections/<int:collection_id>/exclude", "collection_exclude"),
+    (("POST",), "/collections/<int:collection_id>/clear", "collection_clear"),
+    (("POST",), "/collections/<int:collection_id>/delete", "collection_delete"),
 )
 
 EXPECTED_MCP_TOOLS = (
@@ -80,6 +87,13 @@ EXPECTED_MCP_TOOLS = (
     "get_crawl",
     "list_crawl_captures",
     "cancel_crawl",
+    "create_collection",
+    "list_collections",
+    "get_collection",
+    "list_collection_captures",
+    "update_collection",
+    "delete_collection",
+    "update_collection_membership",
 )
 
 

@@ -19,7 +19,7 @@ Scrapper captures rendered web pages, stores accepted HTML, and extracts searcha
 
 ## Lab posture
 
-In this lab scenario, we are **assessing alternatives** for acquiring authorized test data and **validating behavior** at anti-bot, network-policy, and timeout boundaries. Scrapper detects challenge pages, discards their HTML, and can pause the durable workflow for an authorized operator using a visible noVNC browser. It does not solve or bypass CAPTCHAs. Run experiments only against systems you own or are explicitly authorized to test.
+In this lab scenario, we are **assessing alternatives** for acquiring authorized test data and **validating behavior** at anti-bot, network-policy, and timeout boundaries. Scrapper detects challenge pages, discards their HTML on the automated path, and can pause the durable workflow for an authorized operator using a visible noVNC browser. In that visible session the page an operator reviews is imported on their authority, because anti-bot vendors leave challenge markers in the DOM after clearing and re-classifying would reject a page that is demonstrably fine. It does not solve or bypass CAPTCHAs. Run experiments only against systems you own or are explicitly authorized to test.
 
 ## What it provides
 
@@ -188,6 +188,15 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `GET` | `/api/extractors/{extractor_id}/export` | Export one extractor as a portable bundle |
 | `POST` | `/api/extractors/import` | Import a bundle (conflict policy, dry-run, per-item report) |
 | `GET` | `/api/extractions` | List structured records stored for a capture (`content_id`) |
+| `POST` | `/api/collections` | Create a collection, curated or rule-defined |
+| `GET` | `/api/collections` | List collections, ordered by name |
+| `GET` | `/api/collections/{collection_id}` | Read one collection with its effective member count |
+| `PATCH` | `/api/collections/{collection_id}` | Rename a collection, leaving its rule and edits untouched |
+| `DELETE` | `/api/collections/{collection_id}` | Delete a collection; membership edits cascade away |
+| `GET` | `/api/collections/{collection_id}/members` | Read the effective member set, marking hand-picked captures |
+| `POST` | `/api/collections/{collection_id}/members` | Pin a capture, clearing any prior exclusion (idempotent) |
+| `POST` | `/api/collections/{collection_id}/exclusions` | Veto a capture; exclusion overrides a rule match and a pin |
+| `DELETE` | `/api/collections/{collection_id}/members/{scrap_id}` | Drop a hand edit, returning the capture to rule control |
 | `POST` | `/api/schedules` | Create a recurring URL capture schedule |
 | `GET` | `/api/schedules` | List recurring capture schedules |
 | `GET/PATCH/DELETE` | `/api/schedules/{schedule_id}` | Read, update, or delete a schedule |
@@ -202,6 +211,15 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `GET` | `/api/crawls/{crawl_id}/captures` | Read a crawl's admitted URLs, ordered by depth |
 | `GET` | `/api/crawls/{crawl_id}/sitemaps` | Read sitemap lineage and aggregate discovery evidence |
 | `DELETE` | `/api/crawls/{crawl_id}` | Cancel a running crawl |
+| `POST` | `/api/collections` | Create a collection, curated or rule-defined (`201 Created`) |
+| `GET` | `/api/collections` | List collections and how each resolves membership |
+| `GET` | `/api/collections/{collection_id}` | Read one collection plus its effective member count |
+| `PATCH` | `/api/collections/{collection_id}` | Rename a collection |
+| `DELETE` | `/api/collections/{collection_id}` | Delete a collection; captures are never deleted |
+| `GET` | `/api/collections/{collection_id}/members` | Read the effective member set |
+| `POST` | `/api/collections/{collection_id}/members` | Pin a capture into a collection (`201 Created`) |
+| `POST` | `/api/collections/{collection_id}/exclusions` | Veto a capture, overriding rule and pin (`201 Created`) |
+| `DELETE` | `/api/collections/{collection_id}/members/{scrap_id}` | Clear a hand edit, restoring rule control |
 `GET /health` performs bounded database, broker, and capture-service dependency readiness checks and returns `503` with sanitized dependency status when degraded. Runtime logs are structured JSON and propagate `capture_id` across API, outbox, worker, scheduler, and extraction boundaries. `GET /metrics` publishes aggregate `capture_render_seconds`, `crawl_delay_wait_seconds`, and `concurrency_slot_wait_seconds` measurements without capture content or secrets. In Compose, `METRICS_PATH` points every producer and the endpoint at a shared SQLite aggregate store on the crawl-policy volume, so worker observations remain visible across process boundaries.
 
 Accepted submission example (`202 Accepted`):

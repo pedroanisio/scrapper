@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Collections · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Grouping captures</p>
+<h1>Collections</h1>
+<p class="lede">
+  A collection groups captures for a human purpose the crawl topology cannot
+  express — a research theme, a competitor set, a reading list. Membership is
+  a rule, a hand-picked set, or both: matching captures join automatically and
+  hand edits layer on top. All times UTC.
+</p>
+
+<div class="toolbar">
+  <a class="btn primary" href="{{ url_for('collection_new') }}">New collection</a>
+  <span class="spacer"></span>
+  {% if rows %}
+  <span class="count-chip">
+    {{ rows | length }} collection{{ '' if rows | length == 1 else 's' }}
+  </span>
+  {% endif %}
+</div>
+
+{% if rows %}
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Name</th><th>Rule</th><th>Membership</th>
+        <th>Members</th><th>Created</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="mono">{{ row.collection.id }}</td>
+        <td>
+          <a href="{{ url_for('collection_detail', collection_id=row.collection.id) }}">
+            {{ row.collection.name }}
+          </a>
+          {% if row.collection.description %}
+          <div class="muted small">{{ row.collection.description }}</div>
+          {% endif %}
+        </td>
+        <td class="mono small">
+          {% if row.collection.scope %}
+            {{ row.collection.scope.kind.value }}: {{ row.collection.scope.value }}
+          {% else %}
+            <span class="muted">—</span>
+          {% endif %}
+        </td>
+        <td><span class="count-chip">{{ row.kind.value }}</span></td>
+        <td class="mono">{{ row.member_count }}</td>
+        <td>
+          <time datetime="{{ row.collection.created_at }}"
+                title="{{ row.collection.created_at }}">
+            {{ row.collection.created_at | timeago }}
+          </time>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="panel empty">
+  <p>No collections yet.</p>
+  <p class="muted">
+    Create one to group captures by theme. Leave the rule blank to curate by
+    hand, or set a scope to have matching captures join automatically.
+  </p>
+</div>
+{% endif %}
+{% endblock %}

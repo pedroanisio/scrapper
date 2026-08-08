@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ collection.name }} · Collection · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Collection</p>
+<h1>{{ collection.name }}</h1>
+{% if collection.description %}
+<p class="lede">{{ collection.description }}</p>
+{% endif %}
+
+<dl class="meta">
+  <div>
+    <dt>Membership</dt>
+    <dd><span class="count-chip">{{ kind.value }}</span></dd>
+  </div>
+  <div>
+    <dt>Rule</dt>
+    <dd class="mono">
+      {% if collection.scope %}
+        {{ collection.scope.kind.value }}: {{ collection.scope.value }}
+      {% else %}
+        <span class="muted">none — curated by hand</span>
+      {% endif %}
+    </dd>
+  </div>
+  <div>
+    <dt>Members</dt>
+    <dd class="mono">{{ members | length }}</dd>
+  </div>
+  <div>
+    <dt>Created</dt>
+    <dd>
+      <time datetime="{{ collection.created_at }}" title="{{ collection.created_at }}">
+        {{ collection.created_at | timeago }}
+      </time>
+    </dd>
+  </div>
+</dl>
+
+<div class="toolbar">
+  <a class="btn" href="{{ url_for('collections_list') }}">All collections</a>
+  <span class="spacer"></span>
+  <form class="inline" method="post" action="{{ url_for('collection_delete', collection_id=collection.id) }}">
+    <button class="btn danger" type="submit">Delete collection</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h2>Add a capture</h2>
+  <p class="muted small">
+    Pinning adds a capture the rule would not admit. Excluding removes one it
+    would — exclusion outranks both a rule match and a pin.
+  </p>
+  <form class="inline" method="post" action="{{ url_for('collection_pin', collection_id=collection.id) }}">
+    <input name="scrap_id" placeholder="capture id" aria-label="Capture id to pin" required>
+    <button class="btn primary" type="submit">Pin</button>
+  </form>
+  <form class="inline" method="post" action="{{ url_for('collection_exclude', collection_id=collection.id) }}">
+    <input name="scrap_id" placeholder="capture id" aria-label="Capture id to exclude" required>
+    <button class="btn" type="submit">Exclude</button>
+  </form>
+</div>
+
+{% if members %}
+<div class="panel">
+  <table>
+    <thead>
+      <tr><th>#</th><th>URL</th><th>Admitted by</th><th>Captured</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for member in members %}
+      <tr>
+        <td class="mono">{{ member.scrap_id }}</td>
+        <td><a href="{{ url_for('scrap_detail', scrap_id=member.scrap_id) }}">{{ member.url }}</a></td>
+        <td>
+          {% if member.pinned %}
+            <span class="count-chip">pinned</span>
+          {% else %}
+            <span class="muted">rule</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if member.timestamp %}
+          <time datetime="{{ member.timestamp }}" title="{{ member.timestamp }}">
+            {{ member.timestamp | timeago }}
+          </time>
+          {% else %}<span class="muted">—</span>{% endif %}
+        </td>
+        <td>
+          <form class="inline" method="post" action="{{ url_for('collection_exclude', collection_id=collection.id) }}">
+            <input type="hidden" name="scrap_id" value="{{ member.scrap_id }}">
+            <button class="btn" type="submit">Exclude</button>
+          </form>
+          {% if member.pinned %}
+          <form class="inline" method="post" action="{{ url_for('collection_clear', collection_id=collection.id) }}">
+            <input type="hidden" name="scrap_id" value="{{ member.scrap_id }}">
+            <button class="btn" type="submit">Unpin</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="panel empty">
+  <p>No captures in this collection.</p>
+  <p class="muted">
+    {% if collection.scope %}
+    No stored capture matches this rule yet, or every match has been excluded.
+    {% else %}
+    Pin a capture by id to add the first member.
+    {% endif %}
+  </p>
+</div>
+{% endif %}
+{% endblock %}
