@@ -2,29 +2,12 @@
 
 ---
 
-## Disclaimer Reference (Required in all READMEs)
-
-Every README file in this repository **must** reference `@DISCLAIMER.md` at the root of the project.
-
-When creating or editing any `README.md`, include:
-
-```markdown
-## Disclaimer
-
-This work is subject to the methodological caveats and commitments described in [@DISCLAIMER.md](<RELATIVE_PATH_TO_DISCLAIMER>).
-> No statement or premise not backed by a real logical definition or verifiable reference should be taken for granted.
-```
-
-Replace `<RELATIVE_PATH_TO_DISCLAIMER>` with the correct path for the file's depth: root → `./DISCLAIMER.md`, one level → `../DISCLAIMER.md`, two levels → `../../DISCLAIMER.md`. Place after the title, before the first content section. Never omit it.
-
----
-
 ### MANDATORY
 
 - Never propose changes that conflict with `@PURPOSE.md`.
 - Do not justify decisions based primarily on the current state of the codebase.
 - Always prioritize moving the codebase toward the desired target state defined by `@PURPOSE.md`, even when that requires departing from the existing implementation.
-
+- Use @OPERATOR.md as an CONSTRAINT
 ---
 
 ## Project Overview
@@ -33,22 +16,6 @@ Replace `<RELATIVE_PATH_TO_DISCLAIMER>` with the correct path for the file's dep
 (SQLite or PostgreSQL), and extracts searchable text asynchronously through a
 RabbitMQ worker. A FastAPI service (port 5006) exposes the capture/search API;
 a Flask admin interface (port 5007) browses and manages captures.
-
-```
-.
-├── CLAUDE.md          # This file — project guidelines for AI agents
-├── DISCLAIMER.md      # Methodological caveats (all READMEs must reference)
-├── PURPOSE.md         # Why the project exists
-├── README.md          # Usage and overview (config table is generated)
-├── scripts/           # Doc generators (gen_config_docs.py)
-├── src/
-│   ├── api/           # FastAPI routes and schemas
-│   ├── admin/         # Flask operational UI and templates
-│   ├── db/            # Persistence protocol and SQLite/PostgreSQL adapters
-│   ├── services/      # Browser, navigation, extraction, queue boundaries
-│   └── workers/       # RabbitMQ text-extraction worker
-└── tests/             # Unit and in-process integration tests
-```
 
 Coordination note: this repository is edited concurrently by multiple AI
 agents. Follow the `.agent-tasks/` lock protocol (agent-task-coordination
