@@ -14,6 +14,7 @@ from src.config import configure_logging, settings
 from src.db.crawl_repositories import build_crawl_repository, crawl_schema_exists
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
+from src.db.sitemap_repositories import build_sitemap_repository, sitemap_schema_exists
 from src.services.crawl_policy import build_crawl_ledger
 from src.services.network_policy import PublicNetworkPolicy
 from src.services.robots import RobotsPolicy, build_robots_fetcher
@@ -77,11 +78,15 @@ def run_crawl_expansion(content_id: int, database: IDatabase) -> None:
     try:
         if not crawl_schema_exists(database):
             return
+        has_pending_discovery = None
+        if sitemap_schema_exists(database):
+            has_pending_discovery = build_sitemap_repository(database).has_unfinished_documents
         result = expand_crawl(
             content_id,
             database=database,
             crawl_repo=build_crawl_repository(database),
             robots=get_robots_policy(),
+            has_pending_discovery=has_pending_discovery,
         )
         if result.is_dead_end:
             # The single most diagnostic event in a crawl: a page that yielded

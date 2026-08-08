@@ -67,6 +67,33 @@ curl -fsS http://localhost:5006/api/crawls/1
 curl -fsS http://localhost:5006/api/crawls/1/captures
 ```
 
+### Start from a sitemap
+
+Queue a sitemap seed without rendering the XML in a browser:
+
+```bash
+curl -X POST http://localhost:5006/api/crawls/sitemap \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "sitemap_url": "https://www.example.com/sitemap.xml",
+    "max_depth": 0,
+    "max_pages": 500
+  }'
+```
+
+The response contains `seed_document_id` instead of `seed_capture_id`. The
+dedicated sitemap worker classifies the document as `sitemapindex` or `urlset`,
+queues child sitemap documents recursively, and admits page `<loc>` values to
+the ordinary capture frontier. `max_depth` still means HTML link-following
+hops *after* a sitemap page is captured; it is deliberately separate from
+sitemap nesting depth.
+
+Inspect document lineage and aggregate decisions while it runs:
+
+```bash
+curl -fsS http://localhost:5006/api/crawls/1/sitemaps
+```
+
 ---
 
 ## How it works
@@ -87,6 +114,25 @@ pipeline; it is not a second pipeline.
    isolated exactly like HXL extraction: a crawl error never blocks text
    extraction or message acknowledgement.
 
+For sitemap-seeded crawls, a separate durable frontier precedes step 2:
+
+1. A sitemap seed and its `sitemap_queue` outbox event commit together.
+2. A worker safely fetches the bounded XML document and records whether it is a
+   `sitemapindex` or `urlset`.
+3. Each unique child sitemap becomes another queued document carrying
+   `parent_document_id` and nesting `depth`. Each unique page URL enters the
+   existing `crawl_urls`/`capture_queue` path at page depth 0.
+4. Independent documents run in parallel by scaling sitemap workers. Each
+   worker keeps one document in flight and uses the same shared per-domain
+   delay and concurrency leases as capture workers; no nested thread pool is
+   created for recursive fan-out.
+
+The sitemap response records state and kind counts, document/page URLs found,
+documents/pages enqueued, duplicates, scope rejections, robots exclusions,
+truncated documents, failures, and the per-document diagnostics behind those
+totals. An empty result is therefore distinguishable from a failed or bounded
+discovery.
+
 ### Termination is guaranteed
 
 The crawl always halts. Every child is enqueued at a strictly greater depth than
@@ -102,6 +148,13 @@ stop conditions enforce this:
 | **Page cap** (`max_pages`) | Once the crawl has admitted `max_pages` URLs, further links are dropped and the expansion is reported as truncated in the worker log. |
 | **Scope filter** | Links outside the crawl's scope are never admitted. |
 | **Cancellation** | `DELETE /api/crawls/{id}` stops all further expansion. Already-queued captures still finish rendering. |
+
+Sitemap discovery adds three independent request budgets: `max_documents`
+(default 1,000), `max_entries_per_document` (default and hard maximum 50,000),
+and `max_document_bytes` (default 10 MiB, hard maximum 50 MiB). Document URLs
+are unique per crawl, so cycles terminate; the byte and entry caps bound each
+parse; and the existing `max_pages` cap bounds page captures. A crawl cannot be
+marked completed while sitemap documents remain queued or processing.
 
 ---
 
@@ -197,9 +250,11 @@ Requests exceeding a ceiling are rejected with `422`. The per-domain
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/api/crawls` | Start a crawl (`202 Accepted`) |
+| `POST` | `/api/crawls/sitemap` | Start a sitemap-seeded crawl (`202 Accepted`) |
 | `GET` | `/api/crawls` | List crawls, newest first |
 | `GET` | `/api/crawls/{crawl_id}` | Config plus `urls_total` and `state_counts` |
 | `GET` | `/api/crawls/{crawl_id}/captures` | Paginated admitted URLs, ordered by depth |
+| `GET` | `/api/crawls/{crawl_id}/sitemaps` | Sitemap lineage plus aggregate discovery evidence |
 | `DELETE` | `/api/crawls/{crawl_id}` | Cancel a running crawl |
 
 `POST /api/crawls` accepts an optional `respect_robots` boolean (default: the
@@ -225,6 +280,13 @@ existing single captures are unaffected.
 
 - Link discovery runs in the extraction worker, so a crawl advances only while
   `scrape_worker` and the capture pipeline are running.
+- Sitemap discovery additionally requires `sitemap_worker`; recursive child
+  documents are persisted through the outbox and never depend on the API
+  process staying alive.
+- Sitemap HTTP responses and redirect targets pass through the public-network
+  SSRF policy. Reads are timeout- and byte-bounded, gzip expansion uses the same
+  output cap, DTD/entity/network XML features are disabled, and malformed or
+  unsupported roots become visible failed-document evidence.
 - The reserve-then-enqueue of each child is deliberately at-most-once: a process
   crash between reserving a URL in the frontier and enqueuing its capture
   abandons that one discovered URL rather than risking a duplicate capture. The
@@ -232,6 +294,7 @@ existing single captures are unaffected.
 - The `max_pages` check is re-evaluated before each child, so a burst of links
   cannot overshoot the cap. Under concurrent expansion the cap may be reached a
   hair late, never silently exceeded without a log line.
-- Crawl lineage lives entirely in the `crawl_jobs` and `crawl_urls` tables; the
-  core `capture_jobs` schema is unchanged, so ordinary single captures are
+- Page lineage remains in `crawl_jobs`/`crawl_urls`; sitemap document lineage
+  lives in the additive `sitemap_crawls`/`sitemap_documents` tables. The core
+  `capture_jobs` schema is unchanged, so ordinary single captures are
   unaffected.

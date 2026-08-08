@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from src.db.crawl_repositories import CrawlCaptureRow
 from src.domain.crawl_job import CrawlJob
+from src.domain.sitemap import SitemapDocument, SitemapEvidence
 
 ScopeKindLiteral = Literal["exact", "domain", "pattern"]
 
@@ -116,6 +117,98 @@ class CrawlCaptureListResponse(BaseModel):
     """A page of a crawl's admitted URLs."""
 
     captures: list[CrawlCaptureResponse]
+    total: int = Field(ge=0)
+    page: int = Field(gt=0)
+    per_page: int = Field(gt=0, le=200)
+
+
+class SitemapCrawlCreateRequest(BaseModel):
+    """Start a bounded crawl whose initial page frontier comes from sitemap XML."""
+
+    sitemap_url: HttpUrl
+    max_depth: int = Field(default=0, ge=0)
+    scope_kind: ScopeKindLiteral | None = None
+    scope_value: str | None = None
+    max_pages: int | None = Field(default=None, gt=0)
+    respect_robots: bool | None = None
+    max_documents: int = Field(default=1000, ge=1, le=10_000)
+    max_entries_per_document: int = Field(default=50_000, ge=1, le=50_000)
+    max_document_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+
+
+class SitemapCrawlAcceptedResponse(BaseModel):
+    """A sitemap crawl accepted for asynchronous document discovery."""
+
+    crawl: CrawlResponse
+    seed_document_id: int = Field(gt=0)
+
+
+class SitemapDocumentResponse(BaseModel):
+    """One sitemap document with durable parent-child provenance and evidence."""
+
+    id: int = Field(gt=0)
+    url: HttpUrl
+    parent_document_id: int | None = Field(default=None, gt=0)
+    depth: int = Field(ge=0)
+    kind: str | None
+    state: str
+    locations_discovered: int = Field(ge=0)
+    documents_enqueued: int = Field(ge=0)
+    pages_enqueued: int = Field(ge=0)
+    duplicates: int = Field(ge=0)
+    rejected: int = Field(ge=0)
+    robots_blocked: int = Field(ge=0)
+    truncated: bool
+    error_code: str | None
+    message: str | None
+
+    @classmethod
+    def from_document(cls, document: SitemapDocument) -> SitemapDocumentResponse:
+        return cls(
+            id=document.id,
+            url=HttpUrl(document.url),
+            parent_document_id=document.parent_document_id,
+            depth=document.depth,
+            kind=None if document.kind is None else document.kind.value,
+            state=document.state.value,
+            locations_discovered=document.locations_discovered,
+            documents_enqueued=document.documents_enqueued,
+            pages_enqueued=document.pages_enqueued,
+            duplicates=document.duplicates,
+            rejected=document.rejected,
+            robots_blocked=document.robots_blocked,
+            truncated=document.truncated,
+            error_code=document.error_code,
+            message=document.message,
+        )
+
+
+class SitemapEvidenceResponse(BaseModel):
+    """Aggregate operator evidence across every document in a sitemap crawl."""
+
+    documents_total: int = Field(ge=0)
+    state_counts: dict[str, int]
+    kind_counts: dict[str, int]
+    document_urls_discovered: int = Field(ge=0)
+    page_urls_discovered: int = Field(ge=0)
+    documents_enqueued: int = Field(ge=0)
+    pages_enqueued: int = Field(ge=0)
+    duplicates: int = Field(ge=0)
+    rejected: int = Field(ge=0)
+    robots_blocked: int = Field(ge=0)
+    truncated_documents: int = Field(ge=0)
+    errors: int = Field(ge=0)
+
+    @classmethod
+    def from_evidence(cls, evidence: SitemapEvidence) -> SitemapEvidenceResponse:
+        return cls(**evidence.__dict__)
+
+
+class SitemapDocumentListResponse(BaseModel):
+    """A document page plus aggregate sitemap discovery evidence."""
+
+    documents: list[SitemapDocumentResponse]
+    evidence: SitemapEvidenceResponse
     total: int = Field(ge=0)
     page: int = Field(gt=0)
     per_page: int = Field(gt=0, le=200)

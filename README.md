@@ -195,9 +195,11 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `DELETE` | `/api/schedules/{schedule_id}` | Delete a schedule and stop future refetches |
 | `GET` | `/api/schedules/{schedule_id}/runs` | Read append-only schedule run history |
 | `POST` | `/api/crawls` | Start a depth-bounded crawl from a seed URL (`202 Accepted`) |
+| `POST` | `/api/crawls/sitemap` | Start a sitemap-seeded crawl through the durable document queue (`202 Accepted`) |
 | `GET` | `/api/crawls` | List crawls |
 | `GET` | `/api/crawls/{crawl_id}` | Read crawl config plus derived progress counts |
 | `GET` | `/api/crawls/{crawl_id}/captures` | Read a crawl's admitted URLs, ordered by depth |
+| `GET` | `/api/crawls/{crawl_id}/sitemaps` | Read sitemap lineage and aggregate discovery evidence |
 | `DELETE` | `/api/crawls/{crawl_id}` | Cancel a running crawl |
 `GET /health` performs bounded database, broker, and capture-service dependency readiness checks and returns `503` with sanitized dependency status when degraded. Runtime logs are structured JSON and propagate `capture_id` across API, outbox, worker, scheduler, and extraction boundaries. `GET /metrics` publishes aggregate `capture_render_seconds`, `crawl_delay_wait_seconds`, and `concurrency_slot_wait_seconds` measurements without capture content or secrets. In Compose, `METRICS_PATH` points every producer and the endpoint at a shared SQLite aggregate store on the crawl-policy volume, so worker observations remain visible across process boundaries.
 

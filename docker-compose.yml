@@ -171,6 +171,20 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  sitemap_worker:
+    <<: *app-service
+    command: ["python", "-m", "src.workers.sitemap_worker"]
+    environment:
+      <<: *data-environment
+      CRAWL_DELAY_SECONDS: ${CRAWL_DELAY_SECONDS:-5.0}
+      MAX_CONCURRENT_PER_DOMAIN: ${MAX_CONCURRENT_PER_DOMAIN:-1}
+      CRAWL_SLOT_LEASE_SECONDS: ${CRAWL_SLOT_LEASE_SECONDS:-120.0}
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
   outbox_worker:
     <<: *app-service
     command: ["python", "-m", "src.workers.outbox_worker"]

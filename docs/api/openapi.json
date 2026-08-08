@@ -1607,6 +1607,367 @@
         "title": "SearchResponse",
         "type": "object"
       },
+      "SitemapCrawlAcceptedResponse": {
+        "description": "A sitemap crawl accepted for asynchronous document discovery.",
+        "properties": {
+          "crawl": {
+            "$ref": "#/components/schemas/CrawlResponse"
+          },
+          "seed_document_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Seed Document Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "crawl",
+          "seed_document_id"
+        ],
+        "title": "SitemapCrawlAcceptedResponse",
+        "type": "object"
+      },
+      "SitemapCrawlCreateRequest": {
+        "description": "Start a bounded crawl whose initial page frontier comes from sitemap XML.",
+        "properties": {
+          "max_depth": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "max_document_bytes": {
+            "default": 10485760,
+            "maximum": 52428800.0,
+            "minimum": 1024.0,
+            "title": "Max Document Bytes",
+            "type": "integer"
+          },
+          "max_documents": {
+            "default": 1000,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Max Documents",
+            "type": "integer"
+          },
+          "max_entries_per_document": {
+            "default": 50000,
+            "maximum": 50000.0,
+            "minimum": 1.0,
+            "title": "Max Entries Per Document",
+            "type": "integer"
+          },
+          "max_pages": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pages"
+          },
+          "respect_robots": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Respect Robots"
+          },
+          "scope_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "domain",
+                  "pattern"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Kind"
+          },
+          "scope_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Value"
+          },
+          "sitemap_url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Sitemap Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sitemap_url"
+        ],
+        "title": "SitemapCrawlCreateRequest",
+        "type": "object"
+      },
+      "SitemapDocumentListResponse": {
+        "description": "A document page plus aggregate sitemap discovery evidence.",
+        "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/SitemapDocumentResponse"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/SitemapEvidenceResponse"
+          },
+          "page": {
+            "exclusiveMinimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "per_page": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 200.0,
+            "title": "Per Page",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "documents",
+          "evidence",
+          "total",
+          "page",
+          "per_page"
+        ],
+        "title": "SitemapDocumentListResponse",
+        "type": "object"
+      },
+      "SitemapDocumentResponse": {
+        "description": "One sitemap document with durable parent-child provenance and evidence.",
+        "properties": {
+          "depth": {
+            "minimum": 0.0,
+            "title": "Depth",
+            "type": "integer"
+          },
+          "documents_enqueued": {
+            "minimum": 0.0,
+            "title": "Documents Enqueued",
+            "type": "integer"
+          },
+          "duplicates": {
+            "minimum": 0.0,
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "locations_discovered": {
+            "minimum": 0.0,
+            "title": "Locations Discovered",
+            "type": "integer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "pages_enqueued": {
+            "minimum": 0.0,
+            "title": "Pages Enqueued",
+            "type": "integer"
+          },
+          "parent_document_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Document Id"
+          },
+          "rejected": {
+            "minimum": 0.0,
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "robots_blocked": {
+            "minimum": 0.0,
+            "title": "Robots Blocked",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "depth",
+          "kind",
+          "state",
+          "locations_discovered",
+          "documents_enqueued",
+          "pages_enqueued",
+          "duplicates",
+          "rejected",
+          "robots_blocked",
+          "truncated",
+          "error_code",
+          "message"
+        ],
+        "title": "SitemapDocumentResponse",
+        "type": "object"
+      },
+      "SitemapEvidenceResponse": {
+        "description": "Aggregate operator evidence across every document in a sitemap crawl.",
+        "properties": {
+          "document_urls_discovered": {
+            "minimum": 0.0,
+            "title": "Document Urls Discovered",
+            "type": "integer"
+          },
+          "documents_enqueued": {
+            "minimum": 0.0,
+            "title": "Documents Enqueued",
+            "type": "integer"
+          },
+          "documents_total": {
+            "minimum": 0.0,
+            "title": "Documents Total",
+            "type": "integer"
+          },
+          "duplicates": {
+            "minimum": 0.0,
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "errors": {
+            "minimum": 0.0,
+            "title": "Errors",
+            "type": "integer"
+          },
+          "kind_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Kind Counts",
+            "type": "object"
+          },
+          "page_urls_discovered": {
+            "minimum": 0.0,
+            "title": "Page Urls Discovered",
+            "type": "integer"
+          },
+          "pages_enqueued": {
+            "minimum": 0.0,
+            "title": "Pages Enqueued",
+            "type": "integer"
+          },
+          "rejected": {
+            "minimum": 0.0,
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "robots_blocked": {
+            "minimum": 0.0,
+            "title": "Robots Blocked",
+            "type": "integer"
+          },
+          "state_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "State Counts",
+            "type": "object"
+          },
+          "truncated_documents": {
+            "minimum": 0.0,
+            "title": "Truncated Documents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "documents_total",
+          "state_counts",
+          "kind_counts",
+          "document_urls_discovered",
+          "page_urls_discovered",
+          "documents_enqueued",
+          "pages_enqueued",
+          "duplicates",
+          "rejected",
+          "robots_blocked",
+          "truncated_documents",
+          "errors"
+        ],
+        "title": "SitemapEvidenceResponse",
+        "type": "object"
+      },
       "StoredScrapeResponse": {
         "description": "A persisted web capture.",
         "properties": {
@@ -1872,6 +2233,48 @@
         ]
       }
     },
+    "/api/crawls/sitemap": {
+      "post": {
+        "description": "Queue a sitemap seed; workers recursively discover and enqueue its pages.",
+        "operationId": "create_sitemap_crawl_api_crawls_sitemap_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SitemapCrawlCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SitemapCrawlAcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Sitemap Crawl",
+        "tags": [
+          "crawls"
+        ]
+      }
+    },
     "/api/crawls/{crawl_id}": {
       "delete": {
         "description": "Cancel a running crawl; already-queued captures still finish rendering.",
@@ -2020,6 +2423,73 @@
           }
         },
         "summary": "List Crawl Captures",
+        "tags": [
+          "crawls"
+        ]
+      }
+    },
+    "/api/crawls/{crawl_id}/sitemaps": {
+      "get": {
+        "description": "Return sitemap lineage and aggregate discovery decisions for one crawl.",
+        "operationId": "list_crawl_sitemaps_api_crawls__crawl_id__sitemaps_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "crawl_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Crawl Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "exclusiveMinimum": 0,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "exclusiveMinimum": 0,
+              "maximum": 200,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SitemapDocumentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Crawl Sitemaps",
         "tags": [
           "crawls"
         ]

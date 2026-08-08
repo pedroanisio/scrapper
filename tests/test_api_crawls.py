@@ -15,6 +15,7 @@ from src.api.crawl_routes import router as crawl_router
 from src.api.routes import get_database
 from src.db.crawl_repositories import ensure_crawl_schema
 from src.db.postgres_db import PostgresDB
+from src.db.sitemap_repositories import ensure_sitemap_schema
 
 SEED = "https://www.example.com/"
 
@@ -49,10 +50,12 @@ def client(
 ) -> Iterator[ASGIClient]:
     database = new_database()
     ensure_crawl_schema(database)
+    ensure_sitemap_schema(database)
 
     application = FastAPI()
     application.include_router(crawl_router, prefix="/api")
     repository = crawl_routes.get_crawl_repository(database)
+    sitemap_repository = crawl_routes.get_sitemap_repository(database)
 
     async def inline(function: object, *args: object, **kwargs: object) -> object:
         return function(*args, **kwargs)  # type: ignore[operator]
@@ -63,9 +66,15 @@ def client(
     async def override_repository() -> object:
         return repository
 
+    async def override_sitemap_repository() -> object:
+        return sitemap_repository
+
     monkeypatch.setattr(crawl_routes, "run_in_threadpool", inline)
     application.dependency_overrides[get_database] = override
     application.dependency_overrides[crawl_routes.get_crawl_repository] = override_repository
+    application.dependency_overrides[crawl_routes.get_sitemap_repository] = (
+        override_sitemap_repository
+    )
     yield ASGIClient(application)
     database.close()
 
@@ -138,6 +147,59 @@ class TestCreateCrawl:
     def test_rejects_non_http_seed(self, client: ASGIClient) -> None:
         response = client.post("/api/crawls", json={"seed_url": "ftp://x", "max_depth": 1})
         assert response.status_code == 422
+
+
+class TestCreateSitemapCrawl:
+    def test_queues_sitemap_seed_without_browser_capture(self, client: ASGIClient) -> None:
+        response = client.post(
+            "/api/crawls/sitemap",
+            json={"sitemap_url": "https://example.com/sitemap.xml", "max_depth": 1},
+        )
+
+        assert response.status_code == 202
+        body = response.json()
+        assert body["crawl"]["state"] == "running"
+        assert body["crawl"]["scope_value"] == "example.com"
+        assert body["seed_document_id"] > 0
+        crawl_id = body["crawl"]["crawl_id"]
+        detail = client.get(f"/api/crawls/{crawl_id}").json()
+        assert detail["urls_total"] == 0
+
+    def test_rejects_sitemap_budget_outside_contract(self, client: ASGIClient) -> None:
+        response = client.post(
+            "/api/crawls/sitemap",
+            json={
+                "sitemap_url": "https://example.com/sitemap.xml",
+                "max_depth": 0,
+                "max_documents": 0,
+            },
+        )
+
+        assert response.status_code == 422
+
+    def test_exposes_seed_lineage_and_queued_evidence(self, client: ASGIClient) -> None:
+        accepted = client.post(
+            "/api/crawls/sitemap",
+            json={"sitemap_url": "https://example.com/sitemap.xml", "max_depth": 0},
+        ).json()
+        crawl_id = accepted["crawl"]["crawl_id"]
+
+        response = client.get(f"/api/crawls/{crawl_id}/sitemaps")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["total"] == 1
+        assert body["evidence"]["state_counts"] == {"queued": 1}
+        assert body["documents"][0]["id"] == accepted["seed_document_id"]
+        assert body["documents"][0]["parent_document_id"] is None
+        assert body["documents"][0]["depth"] == 0
+
+    def test_ordinary_crawl_has_no_sitemap_evidence(self, client: ASGIClient) -> None:
+        crawl_id = client.post("/api/crawls", json={"seed_url": SEED, "max_depth": 0}).json()[
+            "crawl"
+        ]["crawl_id"]
+
+        assert client.get(f"/api/crawls/{crawl_id}/sitemaps").status_code == 404
 
 
 class TestReadCrawl:

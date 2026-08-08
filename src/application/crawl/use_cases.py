@@ -19,6 +19,7 @@ the whole crawl automatically; no crawl-specific politeness code exists.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Protocol
@@ -156,7 +157,11 @@ def start_crawl(
     return crawl, capture
 
 
-def _settle_if_finished(crawl_repo: CrawlStore, crawl: CrawlJob) -> None:
+def _settle_if_finished(
+    crawl_repo: CrawlStore,
+    crawl: CrawlJob,
+    has_pending_discovery: Callable[[int], bool] | None = None,
+) -> None:
     """Transition a running crawl to COMPLETED once nothing is outstanding.
 
     Expansion is the only place that learns the frontier stopped growing, so
@@ -169,7 +174,11 @@ def _settle_if_finished(crawl_repo: CrawlStore, crawl: CrawlJob) -> None:
     settles the same crawl first makes the transition invalid, and losing that
     race is not an error worth failing extraction over.
     """
-    if not crawl.is_active or crawl_repo.has_unfinished_work(crawl.id):
+    if (
+        not crawl.is_active
+        or (has_pending_discovery is not None and has_pending_discovery(crawl.id))
+        or crawl_repo.has_unfinished_work(crawl.id)
+    ):
         return
     # Already terminal — another worker or an operator got there first.
     with suppress(InvalidCrawlTransition):
@@ -182,6 +191,7 @@ def expand_crawl(
     database: IDatabase,
     crawl_repo: CrawlStore,
     robots: RobotsGate | None = None,
+    has_pending_discovery: Callable[[int], bool] | None = None,
 ) -> CrawlExpansion:
     """Discover in-scope links in a rendered crawl page and enqueue children.
 
@@ -204,12 +214,12 @@ def expand_crawl(
         # exactly the java.com case: its links are real but the budget refuses
         # them, and settling here is what stops that reading as "stalled".
         if crawl is not None:
-            _settle_if_finished(crawl_repo, crawl)
+            _settle_if_finished(crawl_repo, crawl, has_pending_discovery)
         return CrawlExpansion(crawl_id=frontier.crawl_id, children_enqueued=0, truncated=False)
 
     html = database.get_html_content(content_id)
     if html is None:
-        _settle_if_finished(crawl_repo, crawl)
+        _settle_if_finished(crawl_repo, crawl, has_pending_discovery)
         return CrawlExpansion(crawl_id=crawl.id, children_enqueued=0, truncated=False)
 
     gate = robots if crawl.respect_robots else None
@@ -236,7 +246,7 @@ def expand_crawl(
         enqueued += 1
     # Children just enqueued are themselves unfinished work, so a crawl that
     # grew stays RUNNING; one that admitted nothing new may now be complete.
-    _settle_if_finished(crawl_repo, crawl)
+    _settle_if_finished(crawl_repo, crawl, has_pending_discovery)
     return CrawlExpansion(
         crawl_id=crawl.id,
         children_enqueued=enqueued,

@@ -22,14 +22,25 @@ from src.api.crawl_schemas import (
     CrawlDetailResponse,
     CrawlListResponse,
     CrawlResponse,
+    SitemapCrawlAcceptedResponse,
+    SitemapCrawlCreateRequest,
+    SitemapDocumentListResponse,
+    SitemapDocumentResponse,
+    SitemapEvidenceResponse,
 )
 from src.api.routes import DatabaseDependency
 from src.application.crawl import resolve_crawl_request, start_crawl
+from src.application.sitemap import start_sitemap_crawl
 from src.config import settings
 from src.db.crawl_repositories import (
     PostgresCrawlRepository,
     build_crawl_repository,
     ensure_crawl_schema,
+)
+from src.db.sitemap_repositories import (
+    PostgresSitemapRepository,
+    build_sitemap_repository,
+    ensure_sitemap_schema,
 )
 from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
 
@@ -45,6 +56,15 @@ def get_crawl_repository(database: DatabaseDependency) -> CrawlRepo:
 
 
 RepositoryDependency = Annotated[CrawlRepo, Depends(get_crawl_repository)]
+
+
+def get_sitemap_repository(database: DatabaseDependency) -> PostgresSitemapRepository:
+    """Build the optional sitemap repository on the request-scoped connection."""
+    ensure_sitemap_schema(database)
+    return build_sitemap_repository(database)
+
+
+SitemapRepositoryDependency = Annotated[PostgresSitemapRepository, Depends(get_sitemap_repository)]
 
 
 @router.post(
@@ -88,6 +108,53 @@ async def create_crawl(
         respect_robots=respect_robots,
     )
     return CrawlAcceptedResponse(crawl=CrawlResponse.from_crawl(crawl), seed_capture_id=capture.id)
+
+
+@router.post(
+    "/crawls/sitemap",
+    response_model=SitemapCrawlAcceptedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["crawls"],
+)
+async def create_sitemap_crawl(
+    request: SitemapCrawlCreateRequest,
+    repository: RepositoryDependency,
+    sitemap_repository: SitemapRepositoryDependency,
+) -> SitemapCrawlAcceptedResponse:
+    """Queue a sitemap seed; workers recursively discover and enqueue its pages."""
+    seed_url = str(request.sitemap_url)
+    try:
+        scope, max_pages = resolve_crawl_request(
+            seed_url=seed_url,
+            max_depth=request.max_depth,
+            scope_kind=request.scope_kind,
+            scope_value=request.scope_value,
+            max_pages=request.max_pages,
+            max_depth_limit=settings.crawl_max_depth_limit,
+            default_max_pages=settings.crawl_default_max_pages,
+            max_pages_limit=settings.crawl_max_pages_limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    respect_robots = (
+        settings.crawl_respect_robots if request.respect_robots is None else request.respect_robots
+    )
+    crawl, document = await run_in_threadpool(
+        start_sitemap_crawl,
+        seed_url=seed_url,
+        max_depth=request.max_depth,
+        scope=scope,
+        max_pages=max_pages,
+        respect_robots=respect_robots,
+        max_documents=request.max_documents,
+        max_entries_per_document=request.max_entries_per_document,
+        max_document_bytes=request.max_document_bytes,
+        crawl_repo=repository,
+        sitemap_repo=sitemap_repository,
+    )
+    return SitemapCrawlAcceptedResponse(
+        crawl=CrawlResponse.from_crawl(crawl), seed_document_id=document.id
+    )
 
 
 @router.get("/crawls", response_model=CrawlListResponse, tags=["crawls"])
@@ -135,6 +202,34 @@ async def list_crawl_captures(
     return CrawlCaptureListResponse(
         captures=[CrawlCaptureResponse.from_row(row) for row in rows],
         total=len(rows),
+        page=page,
+        per_page=per_page,
+    )
+
+
+@router.get(
+    "/crawls/{crawl_id}/sitemaps",
+    response_model=SitemapDocumentListResponse,
+    tags=["crawls"],
+)
+async def list_crawl_sitemaps(
+    crawl_id: Annotated[int, Path(gt=0)],
+    repository: RepositoryDependency,
+    sitemap_repository: SitemapRepositoryDependency,
+    page: Annotated[int, Query(gt=0)] = 1,
+    per_page: Annotated[int, Query(gt=0, le=200)] = 50,
+) -> SitemapDocumentListResponse:
+    """Return sitemap lineage and aggregate discovery decisions for one crawl."""
+    crawl = await run_in_threadpool(repository.get, crawl_id)
+    config = await run_in_threadpool(sitemap_repository.get_config, crawl_id)
+    if crawl is None or config is None:
+        raise HTTPException(status_code=404, detail="Sitemap crawl not found")
+    documents = await run_in_threadpool(sitemap_repository.list_documents, crawl_id, page, per_page)
+    evidence = await run_in_threadpool(sitemap_repository.get_evidence, crawl_id)
+    return SitemapDocumentListResponse(
+        documents=[SitemapDocumentResponse.from_document(document) for document in documents],
+        evidence=SitemapEvidenceResponse.from_evidence(evidence),
+        total=evidence.documents_total,
         page=page,
         per_page=per_page,
     )

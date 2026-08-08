@@ -57,6 +57,22 @@ class TestScrapeQueueIsTheUniversalJoin:
             assert "complete_interaction_session" in _source(adapter)
 
 
+class TestSitemapQueueOwnsRecursiveXmlDiscovery:
+    """Sitemap fan-out is durable work, never nested request-thread concurrency."""
+
+    def test_sitemap_documents_have_a_dedicated_worker_and_topic(self) -> None:
+        worker = _source("src/workers/sitemap_worker.py")
+        repository = _source("src/db/sitemap_repositories.py")
+        assert "declare_queue(SITEMAP_QUEUE_TOPIC, durable=True)" in worker
+        assert "SITEMAP_QUEUE_TOPIC" in repository
+        assert "ThreadPoolExecutor" not in worker
+
+    def test_compose_deploys_the_sitemap_consumer(self) -> None:
+        compose = _source("docker-compose.yml")
+        assert "sitemap_worker:" in compose
+        assert "src.workers.sitemap_worker" in compose
+
+
 class TestWorkerCommentMatchesTheTopology:
     """The prose above the politeness gates must not contradict the code."""
 
