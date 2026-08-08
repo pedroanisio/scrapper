@@ -7,12 +7,14 @@ import logging
 import multiprocessing
 import os
 import re
+import shutil
 import signal
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from multiprocessing.connection import Connection
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 from src.services.browser import Browser
@@ -481,6 +483,67 @@ def _capture_child(
         connection.close()
 
 
+#: Chromium names its per-launch profile directory with this prefix. The suffix
+#: is random, so the prefix is the only stable handle on what it leaves behind.
+_BROWSER_PROFILE_PREFIX = "org.chromium.Chromium.scoped_dir"
+
+
+def _profile_is_active(path: Path) -> bool:
+    """Report whether any live process still holds this profile directory.
+
+    Chromium keeps its singleton lock inside the profile, so a directory with no
+    owning process is finished work regardless of how the capture ended.
+    """
+    try:
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                if str(path) in (entry / "cmdline").read_bytes().decode("utf-8", "replace"):
+                    return True
+            except OSError:
+                continue  # process exited between listing and reading
+    except OSError:
+        # No /proc (non-Linux, or a restricted mount): assume active and keep
+        # the directory. Leaking disk is recoverable; deleting a live profile
+        # crashes a capture in flight.
+        return True
+    return False
+
+
+def sweep_stale_browser_profiles(
+    *,
+    root: Path | str = "/tmp",  # noqa: S108 - Chromium's own hardcoded profile root
+    is_active: Callable[[Path], bool] = _profile_is_active,
+) -> int:
+    """Delete Chromium profile directories no live process still owns.
+
+    The whole-capture deadline kills the process group, so Chrome never runs its
+    own cleanup and each launch leaves roughly 10MB behind. On a 512MB tmpfs that
+    reaches capacity after ~100 captures, after which every launch fails with
+    "tab crashed" — a disk-exhaustion failure that reads like a browser bug.
+
+    Best-effort by construction: every error is swallowed, because a capture must
+    never fail on account of housekeeping. Returns the number removed.
+    """
+    removed = 0
+    try:
+        entries = sorted(Path(root).glob(f"{_BROWSER_PROFILE_PREFIX}*"))
+    except OSError:
+        return 0
+    for entry in entries:
+        try:
+            if not entry.is_dir() or is_active(entry):
+                continue
+            shutil.rmtree(entry, ignore_errors=True)
+            removed += 1
+        except OSError:
+            continue
+    if removed:
+        logger.info("Swept %d stale Chromium profile director(ies) from %s", removed, root)
+    return removed
+
+
 def _terminate_process_tree(process: multiprocessing.Process) -> None:
     if process.pid is None:
         return
@@ -559,3 +622,7 @@ def capture_with_deadline(
         )
     finally:
         receive_connection.close()
+        # Runs on every exit path, including the deadline kill above. SIGKILL on
+        # the process group denies Chrome its own cleanup, so this is the only
+        # place the profile it left behind is ever reclaimed.
+        sweep_stale_browser_profiles()

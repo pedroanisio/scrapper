@@ -754,3 +754,36 @@ def test_grab_screenshot_drops_an_implausibly_large_image() -> None:
 
     assert grab_screenshot(huge) is None
     assert grab_screenshot(fine) == b"\x89PNG\r\n\x1a\n"
+
+
+def test_stale_chromium_profile_dirs_are_swept_after_a_capture(tmp_path: Path) -> None:
+    """Chromium's scoped_dir survives a SIGKILLed capture and fills /tmp.
+
+    The whole-capture deadline kills the process group, so Chrome never runs its
+    own cleanup. Each launch leaks ~10MB; at 100 leaks the 512MB tmpfs is full
+    and every subsequent launch dies with "tab crashed". Observed in production:
+    100 orphaned dirs, 383MB, zero Chrome processes alive.
+    """
+    from src.services.capture import sweep_stale_browser_profiles
+
+    live = tmp_path / "org.chromium.Chromium.scoped_dir.LIVE"
+    stale = tmp_path / "org.chromium.Chromium.scoped_dir.OLD"
+    unrelated = tmp_path / "something-else"
+    for directory in (live, stale, unrelated):
+        directory.mkdir()
+        (directory / "payload").write_text("x")
+
+    # Only the directory whose owning process is gone may be removed.
+    removed = sweep_stale_browser_profiles(root=tmp_path, is_active=lambda p: p == live)
+
+    assert removed == 1
+    assert live.exists(), "swept a profile that a running capture still owns"
+    assert not stale.exists(), "stale profile was left behind"
+    assert unrelated.exists(), "swept a directory Chromium did not create"
+
+
+def test_profile_sweep_never_raises_when_the_directory_is_unreadable(tmp_path: Path) -> None:
+    """Cleanup is best-effort: it must never turn a capture into a failure."""
+    from src.services.capture import sweep_stale_browser_profiles
+
+    assert sweep_stale_browser_profiles(root=tmp_path / "does-not-exist") == 0
