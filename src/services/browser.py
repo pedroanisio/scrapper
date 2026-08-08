@@ -25,6 +25,11 @@ class DevToolsConnection(Protocol):
     def close(self) -> None: ...
 
 
+# Sent as --lang / Accept-Language. Headless Chrome sends none by default, and
+# no real browser omits it; a plausible default is less anomalous than silence.
+DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
+
+
 class Browser:
     """Own a lazily created Selenium driver for one capture operation."""
 
@@ -38,7 +43,9 @@ class Browser:
         user_agent_factory: UserAgentFactory | None = None,
         conditional_url: str | None = None,
         conditional_headers: tuple[tuple[str, str], ...] = (),
+        accept_language: str = DEFAULT_ACCEPT_LANGUAGE,
     ) -> None:
+        self.accept_language = accept_language
         self.headless = headless
         self.page_load_timeout = page_load_timeout
         self.driver: WebDriver | None = None
@@ -68,6 +75,20 @@ class Browser:
             options.add_argument("--headless=new")
         options.add_argument("--window-size=1920,1080")
         options.add_argument(f"--user-agent={self._user_agent_factory()}")
+
+        # Chrome under automation announces itself in ways a real browser never
+        # does. These are signals we emit about ourselves, not defences on the
+        # far side: `--enable-automation` (on by default under WebDriver) sets
+        # navigator.webdriver=true and raises the "controlled by automated test
+        # software" infobar, and AutomationControlled is a second independent
+        # tell. Suppressing them makes the browser describe what it really is —
+        # a genuine Chrome on Linux, matching the user-agent we send.
+        options.add_argument("--disable-blink-features=AutomationControlled")
+        options.add_experimental_option("excludeSwitches", ["enable-automation"])
+        options.add_experimental_option("useAutomationExtension", False)
+        # Headless Chrome otherwise sends no Accept-Language at all, and an
+        # absent header is itself the anomaly.
+        options.add_argument(f"--lang={self.accept_language}")
 
         driver = self._driver_factory(options=options)
         driver.set_page_load_timeout(self.page_load_timeout)

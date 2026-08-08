@@ -262,11 +262,38 @@ class FakeMessage:
         return False
 
 
+class _NoopDomainLimiter:
+    """Stand-in for DomainConcurrencyLimiter that grants every slot immediately."""
+
+    def slot(self, url: str):  # type: ignore[no-untyped-def]
+        from contextlib import nullcontext
+
+        return nullcontext()
+
+
+class _NoopCrawlPolicy:
+    """Stand-in for CrawlPolicy that neither waits nor touches the database."""
+
+    def wait_for_turn(self, url: str) -> float:
+        return 0.0
+
+    def slot(self, url: str):  # type: ignore[no-untyped-def]
+        from contextlib import nullcontext
+
+        return nullcontext()
+
+
 def run_message(
     monkeypatch: pytest.MonkeyPatch, database: FakeDatabase, gateway: MagicMock, body: bytes
 ) -> FakeMessage:
     monkeypatch.setattr("src.workers.capture_worker.get_database", lambda: database)
     monkeypatch.setattr("src.workers.capture_worker.get_capture_gateway", lambda: gateway)
+    # The crawl policy opens its own PostgreSQL connections; this worker test is
+    # about message handling, so neutralize the pacing rather than pace for real.
+    monkeypatch.setattr("src.workers.capture_worker.get_crawl_policy", lambda: _NoopCrawlPolicy())
+    monkeypatch.setattr(
+        "src.workers.capture_worker.get_domain_limiter", lambda: _NoopDomainLimiter()
+    )
     message = FakeMessage(body)
     asyncio.run(process_message(message))  # type: ignore[arg-type]
     return message

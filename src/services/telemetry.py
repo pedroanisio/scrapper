@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 import logging
 import os
-import sqlite3
 import threading
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from pathlib import Path
+from typing import Any
+
+import psycopg
 
 _capture_id: ContextVar[int | None] = ContextVar("capture_id", default=None)
 
@@ -59,45 +60,50 @@ class JsonLogFormatter(logging.Formatter):
 class MetricsRegistry:
     """Thread-safe histogram aggregates rendered in Prometheus text format."""
 
-    def __init__(self, storage_path: str | Path | None = None) -> None:
+    def __init__(self, dsn: str | None = None) -> None:
         self._lock = threading.Lock()
         self._count: dict[tuple[str, tuple[tuple[str, str], ...]], int] = defaultdict(int)
         self._sum: dict[tuple[str, tuple[tuple[str, str], ...]], float] = defaultdict(float)
-        self._storage_path = None if storage_path is None else Path(storage_path)
-        if self._storage_path is not None:
-            self._storage_path.parent.mkdir(parents=True, exist_ok=True)
-            with self._connect() as connection:
-                connection.execute(
+        self._dsn = dsn or None
+        if self._dsn is not None:
+            with self._connect() as connection, connection.cursor() as cursor:
+                cursor.execute(
                     """
                     CREATE TABLE IF NOT EXISTS metric_aggregates (
                         name TEXT NOT NULL,
                         labels TEXT NOT NULL,
-                        observation_count INTEGER NOT NULL,
-                        observation_sum REAL NOT NULL,
+                        observation_count BIGINT NOT NULL,
+                        observation_sum DOUBLE PRECISION NOT NULL,
                         PRIMARY KEY (name, labels)
                     )
                     """
                 )
 
-    def _connect(self) -> sqlite3.Connection:
-        assert self._storage_path is not None
-        return sqlite3.connect(self._storage_path, timeout=30, isolation_level="IMMEDIATE")
+    @contextmanager
+    def _connect(self) -> Iterator[Any]:
+        assert self._dsn is not None
+        connection = psycopg.connect(self._dsn, autocommit=True)
+        try:
+            yield connection
+        finally:
+            connection.close()
 
     def observe(self, name: str, value: float, **labels: str) -> None:
         """Record one non-negative duration or size observation."""
         key = (name, tuple(sorted(labels.items())))
         observed = max(0.0, float(value))
-        if self._storage_path is not None:
+        if self._dsn is not None:
             encoded_labels = json.dumps(key[1], separators=(",", ":"))
-            with self._connect() as connection:
-                connection.execute(
+            with self._connect() as connection, connection.cursor() as cursor:
+                cursor.execute(
                     """
                     INSERT INTO metric_aggregates
                         (name, labels, observation_count, observation_sum)
-                    VALUES (?, ?, 1, ?)
+                    VALUES (%s, %s, 1, %s)
                     ON CONFLICT(name, labels) DO UPDATE SET
-                        observation_count = observation_count + 1,
-                        observation_sum = observation_sum + excluded.observation_sum
+                        observation_count = metric_aggregates.observation_count + 1,
+                        observation_sum =
+                            metric_aggregates.observation_sum + excluded.observation_sum
                     """,
                     (name, encoded_labels, observed),
                 )
@@ -108,9 +114,9 @@ class MetricsRegistry:
 
     def reset(self) -> None:
         """Clear aggregates; intended for isolated tests."""
-        if self._storage_path is not None:
-            with self._connect() as connection:
-                connection.execute("DELETE FROM metric_aggregates")
+        if self._dsn is not None:
+            with self._connect() as connection, connection.cursor() as cursor:
+                cursor.execute("DELETE FROM metric_aggregates")
             return
         with self._lock:
             self._count.clear()
@@ -128,15 +134,16 @@ class MetricsRegistry:
 
     def render_prometheus(self) -> str:
         """Render deterministic count/sum series for each observed histogram."""
-        if self._storage_path is not None:
-            with self._connect() as connection:
-                rows = connection.execute(
+        if self._dsn is not None:
+            with self._connect() as connection, connection.cursor() as cursor:
+                cursor.execute(
                     """
                     SELECT name, labels, observation_count, observation_sum
                     FROM metric_aggregates
                     ORDER BY name, labels
                     """
-                ).fetchall()
+                )
+                rows = cursor.fetchall()
             aggregates = [
                 (
                     str(name),
@@ -163,4 +170,4 @@ class MetricsRegistry:
         return "\n".join(lines) + ("\n" if lines else "")
 
 
-metrics = MetricsRegistry(os.environ.get("METRICS_PATH"))
+metrics = MetricsRegistry(os.environ.get("METRICS_DSN"))

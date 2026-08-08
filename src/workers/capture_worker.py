@@ -32,7 +32,8 @@ from src.services.capture_client import CaptureGateway, build_capture_gateway
 from src.services.crawl_policy import (
     CrawlPolicy,
     DomainConcurrencyLimiter,
-    SqliteCrawlLedger,
+    PostgresCrawlLedger,
+    build_crawl_ledger,
 )
 from src.services.telemetry import capture_context, metrics
 
@@ -62,9 +63,9 @@ def get_capture_gateway() -> CaptureGateway:
 
 
 @lru_cache(maxsize=1)
-def get_crawl_ledger() -> SqliteCrawlLedger:
+def get_crawl_ledger() -> PostgresCrawlLedger:
     """Open the process-local handle to the deployment-shared policy ledger."""
-    return SqliteCrawlLedger(settings.crawl_ledger_path)
+    return build_crawl_ledger(settings)
 
 
 @lru_cache(maxsize=1)
@@ -135,8 +136,17 @@ def _process_capture_job(
     creating a second record for the same request.
 
     Politeness gates are applied here rather than in each submission surface,
-    because this is the one point every capture passes through: REST, MCP,
-    the scheduler, and admin requeue all arrive as jobs on this queue.
+    because this is the one point every *queued* capture passes through: REST
+    ``POST /scrape``, MCP ``scrape_url``, and crawl seeds and children all
+    arrive as jobs on this queue.
+
+    Two paths deliberately do not:
+
+    - The refetch scheduler renders in-process via its own capture gateway
+      (see ``src.services.scheduler``) and never publishes here, so it applies
+      the same gates itself. A limit added here alone leaves schedules ungated.
+    - Admin requeue re-runs extraction over already-stored HTML, so it targets
+      ``scrape_queue``; it performs no network fetch and needs no gate.
     """
     capture = database.get_capture(capture_id)
     if capture is None:

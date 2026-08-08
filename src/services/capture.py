@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import multiprocessing
 import os
 import re
@@ -67,6 +68,11 @@ class CaptureObservation:
     http_status: int | None = None
     etag: str | None = None
     last_modified: str | None = None
+    # Failure evidence. A challenge or error body is discarded because it is not
+    # the document we wanted, which also destroys the only record of what
+    # blocked us — the screenshot is what survives that discard. Retained only
+    # for non-success outcomes: a successful capture already has its HTML.
+    screenshot: bytes | None = None
 
 
 _CHALLENGE_TITLE_MARKERS = (
@@ -113,8 +119,13 @@ def classify_rendered_page(
     http_status: int | None = None,
     etag: str | None = None,
     last_modified: str | None = None,
+    screenshot: bytes | None = None,
 ) -> CaptureObservation:
-    """Classify rendered evidence and discard challenge bodies."""
+    """Classify rendered evidence and discard challenge bodies.
+
+    ``screenshot`` is retained only on a challenge: it is the evidence that
+    outlives the discarded body. A successful capture keeps its HTML instead.
+    """
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     lowered_title = title.lower()
     lowered_content = content.lower()
@@ -139,6 +150,7 @@ def classify_rendered_page(
             http_status=http_status,
             etag=etag,
             last_modified=last_modified,
+            screenshot=screenshot,
         )
     return CaptureObservation(
         outcome=CaptureOutcome.CAPTURED,
@@ -153,6 +165,14 @@ def classify_rendered_page(
         last_modified=last_modified,
     )
 
+
+logger = logging.getLogger(__name__)
+
+#: Upper bound on a retained screenshot. Evidence is only useful if storing it
+#: stays cheap; a viewport PNG is far below this, so exceeding it means
+#: something unexpected and the evidence is dropped rather than allowed to
+#: dominate a failure row.
+_MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
 
 #: Upper bound on a rendered exception description. The value is persisted on
 #: every failed capture row, so an unbounded driver traceback must not become
@@ -209,6 +229,32 @@ def describe_exception(error: BaseException) -> str:
     if len(rendered) <= _MAX_EXCEPTION_DETAIL:
         return rendered
     return rendered[: _MAX_EXCEPTION_DETAIL - 1].rstrip() + "…"
+
+
+def grab_screenshot(source: Any) -> bytes | None:
+    """Return a PNG of the current viewport, or None if one cannot be taken.
+
+    Evidence collection must never turn a capture into a failure, so every
+    error here is swallowed: a missing screenshot is a worse diagnosis, not a
+    worse outcome. Accepts any object exposing Selenium's
+    ``get_screenshot_as_png`` or Playwright's ``screenshot``.
+    """
+    if source is None:
+        return None
+    try:
+        grab = getattr(source, "get_screenshot_as_png", None) or getattr(source, "screenshot", None)
+        if grab is None:
+            return None
+        shot = grab()
+    except Exception:
+        logger.debug("Screenshot capture failed; continuing without evidence", exc_info=True)
+        return None
+    if not isinstance(shot, bytes | bytearray) or not shot:
+        return None
+    if len(shot) > _MAX_SCREENSHOT_BYTES:
+        logger.debug("Screenshot exceeded %d bytes; dropping", _MAX_SCREENSHOT_BYTES)
+        return None
+    return bytes(shot)
 
 
 def _failure(
@@ -348,6 +394,7 @@ def capture_page(
                 requested_url=url,
                 final_url=final_url,
                 title=str(driver.title or ""),
+                screenshot=grab_screenshot(driver),
                 content=content,
                 elapsed_seconds=max(0.0, clock() - started),
                 http_status=http_status,

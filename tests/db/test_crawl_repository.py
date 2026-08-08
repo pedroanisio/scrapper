@@ -69,7 +69,7 @@ def test_respect_robots_roundtrips(db: PostgresDB) -> None:
 
 
 def test_existing_crawl_jobs_without_the_column_are_migrated(
-    new_database: Callable[[], PostgresDB], tmp_path: Path
+    new_database: Callable[[], PostgresDB],
 ) -> None:
     # Simulate a pre-robots crawl_jobs table, then let ensure_crawl_schema
     # add the column and backfill the default.
@@ -78,18 +78,18 @@ def test_existing_crawl_jobs_without_the_column_are_migrated(
         old.connection.execute(
             """
             CREATE TABLE crawl_jobs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id SERIAL PRIMARY KEY,
                 seed_url TEXT NOT NULL, max_depth INTEGER NOT NULL,
                 scope_kind TEXT NOT NULL, scope_value TEXT NOT NULL,
                 max_pages INTEGER NOT NULL, state TEXT NOT NULL,
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL
             )
             """
         )
         old.connection.execute(
             "INSERT INTO crawl_jobs (seed_url, max_depth, scope_kind, scope_value, "
             "max_pages, state, created_at, updated_at) VALUES "
-            "('https://example.com/', 1, 'domain', 'example.com', 10, 'running', 't', 't')",
+            "('https://example.com/', 1, 'domain', 'example.com', 10, 'running', now(), now())",
         )
         old.connection.commit()
         ensure_crawl_schema(old)

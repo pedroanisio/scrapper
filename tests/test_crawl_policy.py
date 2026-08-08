@@ -9,7 +9,6 @@ controls are one policy.
 
 import threading
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -242,12 +241,16 @@ def test_crawl_delay_directive_is_shared_across_ledger_instances(
 
 
 def test_capture_worker_policy_honors_the_stricter_of_default_and_robots_delay(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ledger_connection_factory: Callable[[], Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The capture worker slows a domain to its robots Crawl-delay, never below."""
     from src.workers import capture_worker
 
-    monkeypatch.setattr(capture_worker.settings, "crawl_ledger_path", tmp_path / "ledger.db")
+    monkeypatch.setattr(
+        capture_worker,
+        "build_crawl_ledger",
+        lambda _settings: PostgresCrawlLedger(ledger_connection_factory),
+    )
     monkeypatch.setattr(capture_worker.settings, "crawl_delay_seconds", 5.0)
     capture_worker.get_crawl_ledger.cache_clear()
     capture_worker.get_crawl_policy.cache_clear()

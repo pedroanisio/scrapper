@@ -32,10 +32,6 @@ class Settings(BaseSettings):
         default_factory=_package_version,
         description="Reported service version; defaults to the installed package version",
     )
-    database_type: Literal["sqlite", "postgres"] = Field(
-        default="sqlite", description="Persistence backend: `sqlite` or `postgres`"
-    )
-    sqlite_path: Path = Field(default=Path("scrapper.db"), description="SQLite database file path")
     postgres_db: str = Field(
         default="database",
         description="PostgreSQL database name",
@@ -56,6 +52,22 @@ class Settings(BaseSettings):
     rabbitmq_url: str = Field(
         default="amqp://guest:guest@rabbitmq/", description="AMQP connection URL"
     )
+    # S3-compatible object storage. Postgres keeps capture metadata and the
+    # object key; the bytes (screenshots of blocked pages, oversized bodies)
+    # live in the bucket, where storing them does not bloat every row read.
+    minio_endpoint: str = Field(
+        default="http://minio:9000", description="S3-compatible object storage endpoint"
+    )
+    minio_root_user: str = Field(default="scrapper", description="Object storage access key")
+    minio_root_password: SecretStr = Field(
+        default=SecretStr("change-me"),
+        description="Object storage secret key",
+        json_schema_extra={"env_example": "change-me"},
+    )
+    minio_bucket: str = Field(
+        default="scrapper-evidence", description="Bucket holding capture evidence objects"
+    )
+    minio_secure: bool = Field(default=False, description="Use TLS when talking to object storage")
     outbox_poll_interval: float = Field(
         default=1.0,
         gt=0,
@@ -124,13 +136,12 @@ class Settings(BaseSettings):
         le=100,
         description="Maximum simultaneous captures per registrable domain; zero disables the cap",
     )
-    crawl_ledger_path: Path = Field(
-        default=Path("crawl-policy.db"),
-        description="Shared SQLite ledger for cross-process crawl turns and slot leases",
-    )
-    metrics_path: Path | None = Field(
+    metrics_dsn: str | None = Field(
         default=None,
-        description=("Optional shared SQLite path for cross-process Prometheus metric aggregates"),
+        description=(
+            "Optional PostgreSQL DSN for cross-process Prometheus metric aggregates; "
+            "unset keeps aggregates in process memory"
+        ),
     )
     crawl_slot_lease_seconds: float = Field(
         default=120.0,

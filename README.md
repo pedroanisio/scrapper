@@ -326,14 +326,17 @@ Copy `.env.example` to `.env`. The table below is generated from
 | --- | --- | --- |
 | `APP_NAME` | `Scrapper API` | Service title shown in API docs |
 | `APP_VERSION` | `2.2.0` | Reported service version; defaults to the installed package version |
-| `DATABASE_TYPE` | `sqlite` | Persistence backend: `sqlite` or `postgres` |
-| `SQLITE_PATH` | `scrapper.db` | SQLite database file path |
 | `POSTGRES_DB` | `database` | PostgreSQL database name |
 | `POSTGRES_USER` | `user` | PostgreSQL role name |
 | `POSTGRES_PASSWORD` | `password` | PostgreSQL role password |
 | `POSTGRES_HOST` | `db` | PostgreSQL host name |
 | `POSTGRES_PORT` | `5432` | PostgreSQL TCP port |
 | `RABBITMQ_URL` | `amqp://guest:guest@rabbitmq/` | AMQP connection URL |
+| `MINIO_ENDPOINT` | `http://minio:9000` | S3-compatible object storage endpoint |
+| `MINIO_ROOT_USER` | `scrapper` | Object storage access key |
+| `MINIO_ROOT_PASSWORD` | `change-me` | Object storage secret key |
+| `MINIO_BUCKET` | `scrapper-evidence` | Bucket holding capture evidence objects |
+| `MINIO_SECURE` | `false` | Use TLS when talking to object storage |
 | `OUTBOX_POLL_INTERVAL` | `1.0` | Seconds the outbox dispatcher waits between delivery batches |
 | `OUTBOX_BATCH_SIZE` | `100` | Maximum pending outbox events attempted in one delivery batch |
 | `SCRAPER_API_URL` | `http://web:5006/api` | Base URL the admin UI uses to reach the scraper API |
@@ -348,8 +351,7 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `NOVNC_TOKEN_FILE` | `/run/scrapper/novnc.tokens` | Ephemeral websockify token-map file inside the interaction container |
 | `CRAWL_DELAY_SECONDS` | `5.0` | Minimum seconds between outbound captures of one registrable domain |
 | `MAX_CONCURRENT_PER_DOMAIN` | `1` | Maximum simultaneous captures per registrable domain; zero disables the cap |
-| `CRAWL_LEDGER_PATH` | `crawl-policy.db` | Shared SQLite ledger for cross-process crawl turns and slot leases |
-| `METRICS_PATH` | `unset` | Optional shared SQLite path for cross-process Prometheus metric aggregates |
+| `METRICS_DSN` | `unset` | Optional PostgreSQL DSN for cross-process Prometheus metric aggregates; unset keeps aggregates in process memory |
 | `CRAWL_SLOT_LEASE_SECONDS` | `120.0` | Crash-recovery lifetime for a shared per-domain capture slot |
 | `SCHEDULER_CLAIM_LEASE_SECONDS` | `7200.0` | Crash-recovery lifetime for a claimed scheduled refetch; keep above the maximum crawl wait plus capture deadline |
 | `CRAWL_MAX_DEPTH_LIMIT` | `5` | Hard ceiling on a crawl's requested link-following depth |

@@ -21,8 +21,15 @@
   <span>
     {% if stalled == 'awaiting_human' %}
     <strong>Stalled — awaiting human.</strong>
-    Every admitted URL is paused on an anti-bot challenge. Resolve the challenge on
-    those captures and the crawl will continue; no new URLs can be admitted until then.
+    Every admitted URL is paused on an anti-bot challenge. Open a capture below to start
+    a noVNC session and clear it; no new URLs can be admitted until then.
+    {% if blocked_captures %}
+    <span class="actions-inline">
+      {% for row in blocked_captures %}
+      <a href="{{ url_for('capture_status', capture_id=row.capture_id) }}">Resolve capture #{{ row.capture_id }} →</a>{% if not loop.last %} · {% endif %}
+      {% endfor %}
+    </span>
+    {% endif %}
     {% elif stalled == 'all_failed' %}
     <strong>Stalled — every capture failed.</strong>
     No page was rendered, so no links could be discovered and no new URLs will be admitted.
@@ -68,7 +75,9 @@
       <td class="num">{{ row.depth }}</td>
       <td class="url">{{ row.url }}</td>
       <td class="muted">
-        {% if row.capture_id %}#{{ row.capture_id }}{% else %}<span class="muted">—</span>{% endif %}
+        {% if row.capture_id %}
+        <a href="{{ url_for('capture_status', capture_id=row.capture_id) }}">#{{ row.capture_id }}</a>
+        {% else %}<span class="muted">—</span>{% endif %}
       </td>
       <td>{{ row.capture_state or 'pending' }}</td>
     </tr>

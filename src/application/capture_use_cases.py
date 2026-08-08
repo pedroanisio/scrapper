@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from src.db.database import IDatabase
-from src.domain.capture_job import CaptureRecord, CaptureState
+from src.domain.capture_job import CaptureRecord, CaptureState, terminal_state_for
 from src.services.capture import CaptureObservation, CaptureOutcome
 from src.services.telemetry import capture_context, metrics
 
@@ -60,14 +60,9 @@ def capture_and_store(
         )
 
     if observation.outcome is not CaptureOutcome.CAPTURED:
-        terminal_state = (
-            CaptureState.AWAITING_HUMAN
-            if observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
-            else CaptureState.FAILED
-        )
         capture = database.transition_capture(
             capture.id,
-            terminal_state,
+            terminal_state_for(observation.outcome),
             outcome=observation.outcome,
             final_url=observation.final_url,
             title=observation.title,

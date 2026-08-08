@@ -18,7 +18,6 @@ def test_queue_architecture_decision_is_recorded() -> None:
 
 def test_database_writes_do_not_publish_directly_to_rabbitmq() -> None:
     write_side = [
-        Path("src/db/sqlite_db.py"),
         Path("src/db/postgres_db.py"),
         Path("src/application/capture_use_cases.py"),
         Path("src/api/routes.py"),
@@ -27,5 +26,5 @@ def test_database_writes_do_not_publish_directly_to_rabbitmq() -> None:
 
     assert "RabbitMQ" not in combined
     assert "publish_message" not in combined
-    for adapter in write_side[:2]:
+    for adapter in write_side[:1]:
         assert "INSERT INTO outbox_events" in adapter.read_text(encoding="utf-8")

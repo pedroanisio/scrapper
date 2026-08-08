@@ -264,6 +264,72 @@ class PostgresCrawlRepository:
             row = cursor.fetchone()
         return None if row is None else CrawlFrontier(crawl_id=int(row[0]), depth=int(row[1]))
 
+    def frontier_is_exhausted(self, crawl_id: int, max_depth: int, max_pages: int) -> bool:
+        """Report whether a crawl ran out of *budget* rather than out of links.
+
+        True when the page cap is full, or when the crawl expanded as far as its
+        depth budget allows: it admitted a URL at ``max_depth`` and every URL
+        below that depth has settled, so each already had its one expansion (a
+        page expands once, off text extraction).
+
+        Both halves are load-bearing, because two very different crawls end up
+        with only settled URLs:
+
+        * Crawl #4 (java.com) reached depth 2 of 2 with 81 READY URLs. Eight sit
+          below the budget, already expanded into 73 children — finished. Asking
+          merely whether URLs *sit* below the budget misreports this as stalled.
+        * Crawl #2's seed returned an interstitial with no links, so it never got
+          past depth 0. Nothing was refused by the budget; discovery simply
+          failed, and that is a genuine stall worth a red banner.
+
+        Reaching ``max_depth`` is what separates them. A ``max_depth == 0`` crawl
+        captures only the seed, so admitting it is already reaching the budget.
+        """
+        if self.count_urls(crawl_id) >= max_pages:
+            return True
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM crawl_urls WHERE crawl_id = %s AND depth >= %s LIMIT 1",
+                (crawl_id, max_depth),
+            )
+            if cursor.fetchone() is None:
+                return False  # never reached the budget: links ran out, not depth
+            cursor.execute(
+                """
+                SELECT 1
+                FROM crawl_urls AS u
+                LEFT JOIN capture_jobs AS c ON c.id = u.capture_id
+                WHERE u.crawl_id = %s
+                  AND u.depth < %s
+                  AND (c.state IS NULL OR c.state <> ALL(%s))
+                LIMIT 1
+                """,
+                (crawl_id, max_depth, list(_SETTLED_CAPTURE_STATES)),
+            )
+            return cursor.fetchone() is None
+
+    def list_blocked_captures(self, crawl_id: int, limit: int = 20) -> list[CrawlCaptureRow]:
+        """Return this crawl's captures parked on an anti-bot challenge.
+
+        The crawl page tells the operator to resolve the challenge, so it has to
+        name the captures: without them the banner states a required action and
+        withholds the means to take it.
+        """
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT u.url, u.depth, u.parent_capture_id, u.capture_id, c.state
+                FROM crawl_urls AS u
+                JOIN capture_jobs AS c ON c.id = u.capture_id
+                WHERE u.crawl_id = %s AND c.state = %s
+                ORDER BY u.depth, u.id
+                LIMIT %s
+                """,
+                (crawl_id, CaptureState.AWAITING_HUMAN.value, limit),
+            )
+            rows = cursor.fetchall()
+        return [_capture_row(row) for row in rows]
+
     def has_unfinished_work(self, crawl_id: int) -> bool:
         """Report whether any admitted URL in this crawl can still do something.
 

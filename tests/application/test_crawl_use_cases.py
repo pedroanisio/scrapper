@@ -391,9 +391,7 @@ def test_crawl_completes_when_the_page_cap_is_hit_and_all_captures_settle(
 ) -> None:
     """A truncated crawl is still finished once its admitted URLs all settle."""
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=3, scope=SCOPE, max_pages=1)
-    content_id = _capture_page(
-        db, crawl.id, "https://example.com/", '<a href="/a">a</a>', depth=0
-    )
+    content_id = _capture_page(db, crawl.id, "https://example.com/", '<a href="/a">a</a>', depth=0)
     _drive_to_ready(db, content_id)
 
     result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))

@@ -19,13 +19,14 @@ the whole crawl automatically; no crawl-specific politeness code exists.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Protocol
 
 from src.db.crawl_repositories import CrawlFrontier
 from src.db.database import IDatabase
 from src.domain.capture_job import CaptureRecord
-from src.domain.crawl_job import CrawlJob
+from src.domain.crawl_job import CrawlJob, CrawlState, InvalidCrawlTransition
 from src.domain.scoping import ScopeKind, UrlScope
 from src.services.crawl_policy import registrable_domain
 from src.services.link_extractor import discover_links, normalize_url
@@ -50,6 +51,8 @@ class CrawlStore(Protocol):  # pragma: no cover - structural typing contract
     def attach_capture(self, frontier_id: int, capture_id: int) -> None: ...
     def count_urls(self, crawl_id: int) -> int: ...
     def get_frontier_for_capture(self, capture_id: int) -> CrawlFrontier | None: ...
+    def has_unfinished_work(self, crawl_id: int) -> bool: ...
+    def set_state(self, crawl_id: int, state: CrawlState) -> CrawlJob | None: ...
 
 
 class RobotsGate(Protocol):  # pragma: no cover - structural typing contract
@@ -153,6 +156,26 @@ def start_crawl(
     return crawl, capture
 
 
+def _settle_if_finished(crawl_repo: CrawlStore, crawl: CrawlJob) -> None:
+    """Transition a running crawl to COMPLETED once nothing is outstanding.
+
+    Expansion is the only place that learns the frontier stopped growing, so
+    completion is decided here rather than by a sweeper. Without this the crawl
+    row sat at RUNNING forever and the admin reported a finished crawl as
+    stalled — ``CrawlState.COMPLETED`` was reachable in the transition table but
+    never assigned.
+
+    Best-effort and idempotent: a concurrent cancel or a sibling worker that
+    settles the same crawl first makes the transition invalid, and losing that
+    race is not an error worth failing extraction over.
+    """
+    if not crawl.is_active or crawl_repo.has_unfinished_work(crawl.id):
+        return
+    # Already terminal — another worker or an operator got there first.
+    with suppress(InvalidCrawlTransition):
+        crawl_repo.set_state(crawl.id, CrawlState.COMPLETED)
+
+
 def expand_crawl(
     content_id: int,
     *,
@@ -177,10 +200,16 @@ def expand_crawl(
         return CrawlExpansion.none()
     crawl = crawl_repo.get(frontier.crawl_id)
     if crawl is None or not crawl.can_expand_from(frontier.depth):
+        # A leaf at the depth budget, or a crawl already terminal. The leaf is
+        # exactly the java.com case: its links are real but the budget refuses
+        # them, and settling here is what stops that reading as "stalled".
+        if crawl is not None:
+            _settle_if_finished(crawl_repo, crawl)
         return CrawlExpansion(crawl_id=frontier.crawl_id, children_enqueued=0, truncated=False)
 
     html = database.get_html_content(content_id)
     if html is None:
+        _settle_if_finished(crawl_repo, crawl)
         return CrawlExpansion(crawl_id=crawl.id, children_enqueued=0, truncated=False)
 
     gate = robots if crawl.respect_robots else None
@@ -205,6 +234,9 @@ def expand_crawl(
         child, _ = database.enqueue_capture(link)
         crawl_repo.attach_capture(frontier_id, child.id)
         enqueued += 1
+    # Children just enqueued are themselves unfinished work, so a crawl that
+    # grew stays RUNNING; one that admitted nothing new may now be complete.
+    _settle_if_finished(crawl_repo, crawl)
     return CrawlExpansion(
         crawl_id=crawl.id,
         children_enqueued=enqueued,

@@ -13,6 +13,7 @@ from datetime import datetime
 
 import pytest
 
+from src.services.crawl_policy import PostgresCrawlLedger
 from src.workers import scheduler_worker
 from src.workers.scheduler_worker import run_scheduler_worker
 
@@ -44,10 +45,14 @@ class FakeClosable:
 
 
 def test_scheduler_policy_honors_the_stricter_of_default_and_robots_delay(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    ledger_connection_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Scheduled refetches use the same persisted robots delay as queued captures."""
-    monkeypatch.setattr(scheduler_worker.settings, "crawl_ledger_path", tmp_path / "ledger.db")
+    monkeypatch.setattr(
+        scheduler_worker,
+        "build_crawl_ledger",
+        lambda _settings: PostgresCrawlLedger(ledger_connection_factory),
+    )
     monkeypatch.setattr(scheduler_worker.settings, "crawl_delay_seconds", 5.0)
     scheduler_worker.get_crawl_ledger.cache_clear()
     scheduler_worker.get_crawl_policy.cache_clear()

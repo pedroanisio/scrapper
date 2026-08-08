@@ -208,3 +208,160 @@ class TestStalledCrawlDiagnosis:
         body = client.get(f"/crawls/{crawl.id}").data.decode()
 
         assert "stalled" not in body.lower()
+
+
+class TestCompletedCrawlIsNotStalled:
+    """Crawl #4 (java.com) reached 81/81 READY at its depth budget and was
+    reported "Stalled — no new URLs ... check for an unexpectedly small stored
+    page". That was false: those pages did yield links, and the budget refused
+    them. Exhausting a budget is completion, not a stall."""
+
+    def _budget_exhausted_crawl(self, database: PostgresDB, repo: PostgresCrawlRepository) -> int:
+        """Admit one READY URL sitting exactly at max_depth."""
+        from src.domain.capture_job import CaptureState
+        from src.services.capture import CaptureObservation, CaptureOutcome
+
+        # max_depth=0: the seed itself is a leaf, so the frontier is exhausted.
+        crawl = repo.add(seed_url=SEED, max_depth=0, scope=SCOPE, max_pages=10)
+        capture, _ = database.enqueue_capture(SEED)
+        database.transition_capture(capture.id, CaptureState.NAVIGATING)
+        stored = database.complete_capture(
+            capture.id,
+            CaptureObservation(
+                outcome=CaptureOutcome.CAPTURED,
+                requested_url=SEED,
+                final_url=SEED,
+                title="t",
+                content='<a href="/deeper">a real link the budget refuses</a>',
+            ),
+        )
+        assert stored is not None
+        database.begin_extraction(stored.content_id)
+        database.complete_extraction(stored.content_id, "text")
+        frontier_id = repo.reserve_url(crawl.id, SEED, 0, None)
+        assert frontier_id is not None
+        repo.attach_capture(frontier_id, capture.id)
+        return crawl.id
+
+    def test_a_crawl_at_its_depth_budget_is_not_reported_stalled(
+        self, client: FlaskClient, database: PostgresDB, repo: PostgresCrawlRepository
+    ) -> None:
+        crawl_id = self._budget_exhausted_crawl(database, repo)
+
+        body = client.get(f"/crawls/{crawl_id}").data.decode()
+
+        assert "stalled" not in body.lower(), (
+            "a crawl that spent its depth budget is complete, not stalled"
+        )
+
+    def test_a_crawl_at_its_page_cap_is_not_reported_stalled(
+        self, client: FlaskClient, database: PostgresDB, repo: PostgresCrawlRepository
+    ) -> None:
+        from src.domain.capture_job import CaptureState
+        from src.services.capture import CaptureObservation, CaptureOutcome
+
+        crawl = repo.add(seed_url=SEED, max_depth=5, scope=SCOPE, max_pages=1)
+        capture, _ = database.enqueue_capture(SEED)
+        database.transition_capture(capture.id, CaptureState.NAVIGATING)
+        stored = database.complete_capture(
+            capture.id,
+            CaptureObservation(
+                outcome=CaptureOutcome.CAPTURED,
+                requested_url=SEED,
+                final_url=SEED,
+                title="t",
+                content='<a href="/more">more</a>',
+            ),
+        )
+        assert stored is not None
+        database.begin_extraction(stored.content_id)
+        database.complete_extraction(stored.content_id, "text")
+        frontier_id = repo.reserve_url(crawl.id, SEED, 0, None)
+        assert frontier_id is not None
+        repo.attach_capture(frontier_id, capture.id)
+
+        body = client.get(f"/crawls/{crawl.id}").data.decode()
+
+        assert "stalled" not in body.lower()
+
+
+class TestBlockedCrawlIsActionable:
+    """The awaiting_human banner told the operator to "resolve the challenge on
+    those captures" while rendering the only capture as unclickable text. A
+    banner that states a required action must offer the means to take it."""
+
+    def _challenged_crawl(
+        self, database: PostgresDB, repo: PostgresCrawlRepository
+    ) -> tuple[int, int]:
+        from src.domain.capture_job import CaptureState
+
+        crawl = repo.add(seed_url=SEED, max_depth=2, scope=SCOPE, max_pages=10)
+        capture, _ = database.enqueue_capture(SEED)
+        database.transition_capture(capture.id, CaptureState.NAVIGATING)
+        database.transition_capture(capture.id, CaptureState.AWAITING_HUMAN)
+        frontier_id = repo.reserve_url(crawl.id, SEED, 0, None)
+        assert frontier_id is not None
+        repo.attach_capture(frontier_id, capture.id)
+        return crawl.id, capture.id
+
+    def test_banner_links_to_the_blocked_capture(
+        self, client: FlaskClient, database: PostgresDB, repo: PostgresCrawlRepository
+    ) -> None:
+        crawl_id, capture_id = self._challenged_crawl(database, repo)
+
+        body = client.get(f"/crawls/{crawl_id}").data.decode()
+
+        assert "awaiting human" in body.lower()
+        assert f"Resolve capture #{capture_id}" in body, (
+            "the banner demands an operator action but offers no link to it"
+        )
+        assert f'href="/captures/{capture_id}"' in body
+
+    def test_admitted_urls_table_links_every_capture(
+        self, client: FlaskClient, database: PostgresDB, repo: PostgresCrawlRepository
+    ) -> None:
+        crawl_id, capture_id = self._challenged_crawl(database, repo)
+
+        body = client.get(f"/crawls/{crawl_id}").data.decode()
+
+        # The capture column was inert text; every other admin surface links out.
+        assert f'<a href="/captures/{capture_id}">#{capture_id}</a>' in body
+
+    def test_a_crawl_whose_below_budget_urls_already_expanded_is_not_stalled(
+        self, client: FlaskClient, database: PostgresDB, repo: PostgresCrawlRepository
+    ) -> None:
+        """The exact java.com shape: URLs remain below max_depth, but every one
+        already reached READY and expanded, so nothing can grow. Testing only
+        whether URLs *sit* below the budget reported this as stalled."""
+        from src.domain.capture_job import CaptureState
+        from src.services.capture import CaptureObservation, CaptureOutcome
+
+        crawl = repo.add(seed_url=SEED, max_depth=2, scope=SCOPE, max_pages=256)
+        # A depth-0 seed that already expanded, plus its depth-2 leaf child.
+        for url, depth in ((SEED, 0), (f"{SEED}leaf", 2)):
+            capture, _ = database.enqueue_capture(url)
+            database.transition_capture(capture.id, CaptureState.NAVIGATING)
+            stored = database.complete_capture(
+                capture.id,
+                CaptureObservation(
+                    outcome=CaptureOutcome.CAPTURED,
+                    requested_url=url,
+                    final_url=url,
+                    title="t",
+                    content='<a href="/leaf">leaf</a>',
+                ),
+            )
+            assert stored is not None
+            database.begin_extraction(stored.content_id)
+            database.complete_extraction(stored.content_id, "text")
+            frontier_id = repo.reserve_url(crawl.id, url, depth, None)
+            assert frontier_id is not None
+            repo.attach_capture(frontier_id, capture.id)
+
+        # The seed sits below max_depth=2, so the depth test alone says "not
+        # exhausted" — but it is READY and has already had its one expansion.
+        assert repo.frontier_is_exhausted(crawl.id, crawl.max_depth, crawl.max_pages) is True
+
+        body = client.get(f"/crawls/{crawl.id}").data.decode()
+
+        assert "stalled" not in body.lower()

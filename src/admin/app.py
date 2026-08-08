@@ -38,7 +38,6 @@ from src.application.extraction.use_cases import (
 from src.config import configure_logging, settings
 from src.db.crawl_repositories import (
     PostgresCrawlRepository,
-    SqliteCrawlRepository,
     build_crawl_repository,
     ensure_crawl_schema,
 )
@@ -47,7 +46,6 @@ from src.db.factory import DatabaseFactory
 from src.db.schedule_repositories import (
     DuplicateSchedule,
     PostgresScheduleRepository,
-    SqliteScheduleRepository,
     build_schedule_repository,
     ensure_schedule_schema,
 )
@@ -78,14 +76,14 @@ CRON_PRESETS: tuple[tuple[str, str], ...] = (
 )
 
 
-def get_schedule_repository() -> SqliteScheduleRepository | PostgresScheduleRepository:
+def get_schedule_repository() -> PostgresScheduleRepository:
     """Build a schedule repository over the request-scoped connection."""
     database = get_db()
     ensure_schedule_schema(database)
     return build_schedule_repository(database)
 
 
-def get_crawl_repository() -> SqliteCrawlRepository | PostgresCrawlRepository:
+def get_crawl_repository() -> PostgresCrawlRepository:
     """Build a crawl repository over the request-scoped connection."""
     database = get_db()
     ensure_crawl_schema(database)
@@ -279,7 +277,9 @@ _CRAWL_IN_FLIGHT_STATES = frozenset(
 )
 
 
-def _crawl_is_stalled(crawl: CrawlJob, state_counts: dict[str, int]) -> str | None:
+def _crawl_is_stalled(
+    crawl: CrawlJob, state_counts: dict[str, int], *, frontier_exhausted: bool = False
+) -> str | None:
     """Explain why a running crawl can no longer grow, or None if it still can.
 
     A crawl only expands when a capture finishes text extraction, so once every
@@ -287,17 +287,27 @@ def _crawl_is_stalled(crawl: CrawlJob, state_counts: dict[str, int]) -> str | No
     still says "running". Reporting that as ordinary progress is what let crawl
     #2 sit at 1/128 with a green badge after its seed came back as an
     interstitial with no links.
+
+    ``frontier_exhausted`` distinguishes *finished* from *stalled*, which this
+    function could not do while it reasoned over capture states alone. A crawl
+    whose every URL sits at the depth budget has simply run out of budget: crawl
+    #4 (java.com) reached 81/81 READY at ``max_depth`` and was reported as
+    "no new URLs ... check for an unexpectedly small stored page", which was
+    false — those pages did yield links, and the budget refused them.
     """
     if crawl.state is not CrawlState.RUNNING or not state_counts:
         return None
     if any(state_counts.get(state) for state in _CRAWL_IN_FLIGHT_STATES):
         return None
+    # A challenge outranks exhaustion: resolving it can still grow the frontier.
     if state_counts.get(CaptureState.AWAITING_HUMAN.value):
         return "awaiting_human"
     if state_counts.get(CaptureState.FAILED.value) and not state_counts.get(
         CaptureState.READY.value
     ):
         return "all_failed"
+    if frontier_exhausted:
+        return None  # spent its depth or page budget: complete, not stalled
     return "no_new_urls"
 
 
@@ -863,12 +873,23 @@ def _register_crawl_routes(app: Flask) -> None:
         page = max(request.args.get("page", 1, type=int) or 1, 1)
         urls_total = repository.count_urls(crawl_id)
         state_counts = repository.state_counts(crawl_id)
+        stalled = _crawl_is_stalled(
+            crawl,
+            state_counts,
+            frontier_exhausted=repository.frontier_is_exhausted(
+                crawl_id, crawl.max_depth, crawl.max_pages
+            ),
+        )
         return render_template(
             "crawl_detail.html",
             crawl=crawl,
             urls_total=urls_total,
             state_counts=state_counts,
-            stalled=_crawl_is_stalled(crawl, state_counts),
+            stalled=stalled,
+            # Named so the banner can link straight to the resolution UI.
+            blocked_captures=(
+                repository.list_blocked_captures(crawl_id) if stalled == "awaiting_human" else []
+            ),
             captures=repository.list_captures(crawl_id, page, CRAWL_CAPTURE_PAGE_SIZE),
             page=page,
             pages=max(-(-urls_total // CRAWL_CAPTURE_PAGE_SIZE), 1),

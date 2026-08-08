@@ -14,7 +14,7 @@ from src.config import configure_logging, settings
 from src.db.crawl_repositories import build_crawl_repository, crawl_schema_exists
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
-from src.services.crawl_policy import SqliteCrawlLedger
+from src.services.crawl_policy import build_crawl_ledger
 from src.services.network_policy import PublicNetworkPolicy
 from src.services.robots import RobotsPolicy, build_robots_fetcher
 from src.services.telemetry import capture_context
@@ -31,7 +31,7 @@ def get_robots_policy() -> RobotsPolicy:
     worker reads them back to pace the domain. ``respect`` is always ``True``
     here; the per-crawl opt-out is honored inside ``expand_crawl``.
     """
-    ledger = SqliteCrawlLedger(settings.crawl_ledger_path)
+    ledger = build_crawl_ledger(settings)
     fetcher = build_robots_fetcher(
         timeout=settings.crawl_robots_timeout, network_policy=PublicNetworkPolicy()
     )

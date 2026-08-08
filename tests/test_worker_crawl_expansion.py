@@ -6,6 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from src.db.postgres_db import PostgresDB
 from src.workers.scrape_worker import run_crawl_expansion
 
@@ -57,10 +59,18 @@ def test_hook_runs_expansion_with_a_robots_gate() -> None:
     assert expand.call_args.kwargs["robots"] is robots
 
 
-def test_get_robots_policy_builds_a_policy() -> None:
+def test_get_robots_policy_builds_a_policy(
+    ledger_connection_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.services.crawl_policy import PostgresCrawlLedger
     from src.services.robots import RobotsPolicy
     from src.workers import scrape_worker
 
+    monkeypatch.setattr(
+        scrape_worker,
+        "build_crawl_ledger",
+        lambda _settings: PostgresCrawlLedger(ledger_connection_factory),
+    )
     scrape_worker.get_robots_policy.cache_clear()
     try:
         assert isinstance(scrape_worker.get_robots_policy(), RobotsPolicy)

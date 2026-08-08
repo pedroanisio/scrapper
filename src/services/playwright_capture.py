@@ -27,6 +27,7 @@ from src.services.capture import (
     _failure,
     classify_rendered_page,
     describe_exception,
+    grab_screenshot,
 )
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
 from src.services.user_agent import UserAgentProvider
@@ -36,6 +37,17 @@ logger = logging.getLogger(__name__)
 #: Route pattern covering every request the page issues, so policy validation
 #: sees subresources and redirects rather than only the top-level document.
 _ROUTE_PATTERN = "**/*"
+
+# Chromium under automation advertises itself: AutomationControlled is exposed
+# to page scripts as navigator.webdriver. This is a signal we emit about
+# ourselves, not a defence on the far side — suppressing it makes the browser
+# report what it actually is, consistent with the user-agent we send.
+_BROWSER_LAUNCH_ARGS: tuple[str, ...] = ("--disable-blink-features=AutomationControlled",)
+
+# Kept consistent with the Selenium engine so both report one identity.
+DEFAULT_LOCALE = "en-US"
+DEFAULT_TIMEZONE = "UTC"
+DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
 
 
 class PlaywrightDriver(Protocol):
@@ -166,11 +178,19 @@ def _capture_page_playwright_sync(
     try:
         driver = playwright_factory()
         try:
-            browser = driver.chromium.launch(headless=config.headless)
+            browser = driver.chromium.launch(
+                headless=config.headless, args=list(_BROWSER_LAUNCH_ARGS)
+            )
             try:
                 context = browser.new_context(
                     user_agent=build_user_agent(),
                     viewport={"width": 1920, "height": 1080},
+                    # A context with no locale renders as a bare fingerprint;
+                    # the header must agree with the locale or the two disagree
+                    # and the mismatch is itself a signal.
+                    locale=DEFAULT_LOCALE,
+                    timezone_id=DEFAULT_TIMEZONE,
+                    extra_http_headers={"Accept-Language": DEFAULT_ACCEPT_LANGUAGE},
                 )
                 try:
                     page = context.new_page()
@@ -262,6 +282,7 @@ def _capture_page_playwright_sync(
                         http_status=http_status,
                         etag=etag,
                         last_modified=last_modified,
+                        screenshot=grab_screenshot(page),
                     )
                 finally:
                     context.close()

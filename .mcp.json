@@ -3,7 +3,11 @@
     "scrapper": {
       "command": ".venv/bin/scrapper-mcp",
       "args": [],
-      "env": {}
+      "env": {
+        "DATABASE_TYPE": "postgres",
+        "POSTGRES_HOST": "127.0.0.1",
+        "POSTGRES_PORT": "${POSTGRES_PORT:-5432}"
+      }
     }
   }
 }

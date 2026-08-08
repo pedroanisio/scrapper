@@ -23,6 +23,25 @@ class CaptureState(StrEnum):
     FAILED = "failed"
 
 
+def terminal_state_for(outcome: CaptureOutcome) -> CaptureState:
+    """Map a failed capture outcome to the state the workflow must park in.
+
+    One rule, one home. Both capture pipelines -- the queue-driven
+    ``capture_and_store`` and the scheduler's ``refetch_and_store`` -- resolve
+    the terminal state here instead of each carrying a copy.
+
+    A detected challenge is not a failure but a pause: it parks at
+    ``AWAITING_HUMAN`` so an operator can finish the navigation through the
+    interaction workflow, which refuses to open a session for any other state.
+    Every other non-captured outcome is terminal.
+    """
+    if outcome is CaptureOutcome.CAPTURED:
+        raise ValueError(f"{outcome.value!r} is not a failure outcome")
+    if outcome is CaptureOutcome.CHALLENGE_DETECTED:
+        return CaptureState.AWAITING_HUMAN
+    return CaptureState.FAILED
+
+
 class InvalidCaptureTransition(ValueError):
     """Raised when a caller skips or reverses a workflow stage."""
 

@@ -28,7 +28,6 @@ from src.application.crawl import resolve_crawl_request, start_crawl
 from src.config import settings
 from src.db.crawl_repositories import (
     PostgresCrawlRepository,
-    SqliteCrawlRepository,
     build_crawl_repository,
     ensure_crawl_schema,
 )
@@ -36,7 +35,7 @@ from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
 
 router = APIRouter()
 
-CrawlRepo = SqliteCrawlRepository | PostgresCrawlRepository
+CrawlRepo = PostgresCrawlRepository
 
 
 def get_crawl_repository(database: DatabaseDependency) -> CrawlRepo:

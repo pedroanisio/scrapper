@@ -53,7 +53,7 @@ class TestScrapeQueueIsTheUniversalJoin:
         assert "enqueue_extraction" in _source("src/services/scheduler.py")
 
     def test_interaction_resolution_rejoins_in_the_same_transaction(self) -> None:
-        for adapter in ("src/db/sqlite_db.py", "src/db/postgres_db.py"):
+        for adapter in ("src/db/postgres_db.py",):
             assert "complete_interaction_session" in _source(adapter)
 
 

@@ -486,3 +486,41 @@ def test_readme_api_table_matches_the_openapi_contract() -> None:
 
     phantom = sorted(f"{m} {p}" for m, p in documented - real if p.startswith("/api"))
     assert not phantom, f"README documents routes that do not exist: {phantom}"
+
+
+def test_object_storage_is_wired_with_secrets_healthcheck_and_loopback_publishing() -> None:
+    """MinIO holds capture evidence (screenshots, raw bodies) as an S3 surface.
+
+    It follows the same posture as the database: credentials come from the
+    environment with no in-repo default, readiness is checked, and the API is
+    published on loopback only so the lab never exposes an unauthenticated
+    bucket to the network.
+    """
+    compose = (ROOT / "docker-compose.yml").read_text()
+
+    assert "minio/minio" in compose, "no S3-compatible object storage service"
+    # A root password must never carry a usable in-repo default.
+    assert "${MINIO_ROOT_PASSWORD:?" in compose
+    assert "minio_data:" in compose, "object storage must survive a container rebuild"
+    # Published on loopback only, exactly like the database.
+    assert "127.0.0.1:${MINIO_API_PORT:-9000}:9000" in compose
+    # `mc ready local` is MinIO's own readiness probe and ships inside the
+    # server image, so the healthcheck needs no extra tooling.
+    assert '["CMD", "mc", "ready", "local"]' in compose
+    assert "minio_data:/data" in compose
+
+
+def test_object_storage_bucket_is_created_before_dependants_start() -> None:
+    """An empty MinIO has no bucket; a service writing to a missing bucket
+    fails at runtime rather than at boot."""
+    compose = (ROOT / "docker-compose.yml").read_text()
+
+    assert "minio_bootstrap:" in compose, "nothing creates the bucket"
+    assert "${MINIO_BUCKET:-scrapper-evidence}" in compose
+
+
+def test_object_storage_credentials_are_documented_in_the_env_example() -> None:
+    example = (ROOT / ".env.example").read_text()
+
+    for key in ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD", "MINIO_BUCKET"):
+        assert key in example, f"{key} is undocumented"

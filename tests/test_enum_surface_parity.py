@@ -150,9 +150,8 @@ def test_state_column_has_no_database_level_constraint() -> None:
     This test asserts the gap is still real, so it fails once a constraint is
     added and this file must be updated to cover it.
     """
-    sqlite_ddl = Path("src/db/sqlite_db.py").read_text(encoding="utf-8")
     postgres_ddl = Path("src/db/postgres_db.py").read_text(encoding="utf-8")
-    for name, source in (("sqlite", sqlite_ddl), ("postgres", postgres_ddl)):
+    for name, source in (("postgres", postgres_ddl),):
         assert "state TEXT NOT NULL" in source, (
             f"the {name} adapter no longer declares `state TEXT NOT NULL`; if a "
             "CHECK constraint or enum type was introduced, replace this "

@@ -200,6 +200,12 @@
     .flash.success::before { content: "▸ ok"; font-family: var(--mono); font-size: 0.7rem; color: var(--ok); text-transform: uppercase; letter-spacing: 0.1em; }
     .flash.error { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); color: var(--text); }
     .flash.error::before { content: "▸ err"; font-family: var(--mono); font-size: 0.7rem; color: var(--danger); text-transform: uppercase; letter-spacing: 0.1em; }
+    /* Resolution links inside a flash: a banner that demands an operator action
+       has to offer the way to take it, on its own line so it reads as a link. */
+    .actions-inline {
+      display: block; margin-top: 0.45rem;
+      font-family: var(--mono); font-size: 0.8rem;
+    }
     .flash-close {
       margin-left: auto; background: none; border: none; color: var(--muted);
       font-size: 1rem; line-height: 1; cursor: pointer; padding: 0 0.2rem;

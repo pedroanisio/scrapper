@@ -1,14 +1,25 @@
 import json
-import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 import pytest
 
 from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
 from src.domain.interaction_session import InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
+
+
+def _columns_of(database: PostgresDB, table: str) -> set[str]:
+    """Return a table's column names from the live server's catalog."""
+    with database.connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = %s AND table_schema = current_schema()",
+            (table,),
+        )
+        return {str(row[0]) for row in cursor.fetchall()}
 
 
 def test_postgres_store_and_retrieve_scraps(postgres_db: PostgresDB) -> None:
@@ -63,7 +74,7 @@ def test_postgres_extracted_text_is_upserted_and_listed(postgres_db: PostgresDB)
 def test_postgres_close_releases_connection(postgres_db: PostgresDB) -> None:
     postgres_db.close()
 
-    with pytest.raises(sqlite3.ProgrammingError):
+    with pytest.raises(psycopg.OperationalError):
         postgres_db.count_scraps()
 
 
@@ -288,8 +299,15 @@ def test_postgres_capture_and_outbox_roll_back_as_one_transaction(postgres_db: P
     postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
     postgres_db.connection.execute(
         """
+        CREATE FUNCTION reject_outbox_fn() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'outbox rejected'; END;
+        $$ LANGUAGE plpgsql
+        """
+    )
+    postgres_db.connection.execute(
+        """
         CREATE TRIGGER reject_outbox BEFORE INSERT ON outbox_events
-        BEGIN SELECT RAISE(ABORT, 'outbox rejected'); END
+        FOR EACH ROW EXECUTE FUNCTION reject_outbox_fn()
         """
     )
     observation = CaptureObservation(
@@ -300,7 +318,7 @@ def test_postgres_capture_and_outbox_roll_back_as_one_transaction(postgres_db: P
         content="<main>Article</main>",
     )
 
-    with pytest.raises(sqlite3.IntegrityError, match="outbox rejected"):
+    with pytest.raises(psycopg.errors.RaiseException, match="outbox rejected"):
         postgres_db.complete_capture(capture.id, observation)
 
     assert postgres_db.count_scraps() == 0
@@ -328,13 +346,20 @@ def test_postgres_text_and_ready_state_roll_back_as_one_transaction(
     postgres_db.begin_extraction(stored.content_id)
     postgres_db.connection.execute(
         """
-        CREATE TRIGGER reject_ready BEFORE UPDATE OF state ON capture_jobs
-        WHEN NEW.state = 'ready'
-        BEGIN SELECT RAISE(ABORT, 'ready rejected'); END
+        CREATE FUNCTION reject_ready_fn() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'ready rejected'; END;
+        $$ LANGUAGE plpgsql
+        """
+    )
+    postgres_db.connection.execute(
+        """
+        CREATE TRIGGER reject_ready BEFORE UPDATE ON capture_jobs
+        FOR EACH ROW WHEN (NEW.state = 'ready')
+        EXECUTE FUNCTION reject_ready_fn()
         """
     )
 
-    with pytest.raises(sqlite3.IntegrityError, match="ready rejected"):
+    with pytest.raises(psycopg.errors.RaiseException, match="ready rejected"):
         postgres_db.complete_extraction(stored.content_id, "Article")
 
     assert postgres_db.get_extracted_text(stored.content_id) is None
@@ -415,12 +440,19 @@ def test_postgres_requeue_state_and_outbox_roll_back_together(postgres_db: Postg
     )
     postgres_db.connection.execute(
         """
+        CREATE FUNCTION reject_requeue_fn() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'requeue rejected'; END;
+        $$ LANGUAGE plpgsql
+        """
+    )
+    postgres_db.connection.execute(
+        """
         CREATE TRIGGER reject_requeue BEFORE INSERT ON outbox_events
-        BEGIN SELECT RAISE(ABORT, 'requeue rejected'); END
+        FOR EACH ROW EXECUTE FUNCTION reject_requeue_fn()
         """
     )
 
-    with pytest.raises(sqlite3.IntegrityError, match="requeue rejected"):
+    with pytest.raises(psycopg.errors.RaiseException, match="requeue rejected"):
         postgres_db.enqueue_extraction(stored.content_id)
 
     current = postgres_db.get_capture(capture.id)
@@ -452,39 +484,57 @@ def test_postgres_schema_upgrade_backfills_legacy_scraps_with_truthful_state(
 
 def test_postgres_schema_upgrade_adds_unresolved_resources_to_existing_capture_jobs(
     new_database: Callable[[], PostgresDB],
-    tmp_path,
+    postgres_connection_kwargs: dict[str, object],
+    postgres_schema: str,
 ) -> None:
-    path = tmp_path / "pre-evidence.db"
-    connection = sqlite3.connect(path)
-    connection.execute(
-        """
-        CREATE TABLE capture_jobs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            requested_url TEXT NOT NULL,
-            final_url TEXT,
-            state TEXT NOT NULL,
-            outcome TEXT,
-            title TEXT NOT NULL DEFAULT '',
-            elapsed_seconds REAL NOT NULL DEFAULT 0,
-            content_sha256 TEXT,
-            error_code TEXT,
-            message TEXT,
-            scrap_id INTEGER,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
+    """A database created before the column must receive it through the migration.
+
+    ``CREATE TABLE IF NOT EXISTS`` is a no-op against an existing table, so the
+    only path by which a deployed database gains ``unresolved_resources`` is the
+    ADD COLUMN migration. This builds the pre-migration shape by hand, then opens
+    the adapter over it and asserts the column arrived.
+    """
+    connection = psycopg.connect(
+        dbname=postgres_connection_kwargs["db_name"],
+        user=postgres_connection_kwargs["user"],
+        password=postgres_connection_kwargs["password"],
+        host=postgres_connection_kwargs["host"],
+        port=postgres_connection_kwargs["port"],
+        autocommit=True,
     )
-    connection.commit()
-    connection.close()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(f'SET search_path TO "{postgres_schema}"')
+            cursor.execute(
+                """
+                CREATE TABLE capture_jobs (
+                    id SERIAL PRIMARY KEY,
+                    requested_url TEXT NOT NULL,
+                    final_url TEXT,
+                    state TEXT NOT NULL,
+                    outcome TEXT,
+                    title TEXT NOT NULL DEFAULT '',
+                    elapsed_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    content_sha256 TEXT,
+                    error_code TEXT,
+                    message TEXT,
+                    scrap_id INTEGER,
+                    created_at TIMESTAMPTZ NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL
+                )
+                """
+            )
+    finally:
+        connection.close()
 
     upgraded = new_database()
     capture = upgraded.create_capture("https://example.com/evidence")
 
-    columns = {row[1] for row in upgraded.connection.execute("PRAGMA table_info(capture_jobs)")}
-    assert "unresolved_resources" in columns
+    columns = _columns_of(upgraded, "capture_jobs")
+    assert "unresolved_resources" in columns, (
+        "the ADD COLUMN migration did not reach a database created before the column"
+    )
     assert capture.unresolved_resources == ()
-    upgraded.close()
 
 
 def _awaiting_human_capture(database: PostgresDB) -> int:
@@ -520,9 +570,7 @@ def test_postgres_interaction_session_round_trip_and_single_open_session(
 def test_postgres_interaction_schema_never_persists_viewer_credentials(
     postgres_db: PostgresDB,
 ) -> None:
-    columns = {
-        row[1] for row in postgres_db.connection.execute("PRAGMA table_info(interaction_sessions)")
-    }
+    columns = _columns_of(postgres_db, "interaction_sessions")
 
     assert {"id", "capture_id", "state", "expires_at"} <= columns
     assert "viewer_url" not in columns
@@ -569,8 +617,15 @@ def test_postgres_manual_resolution_rolls_back_every_record_when_outbox_fails(
     postgres_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
     postgres_db.connection.execute(
         """
+        CREATE FUNCTION reject_manual_outbox_fn() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'manual outbox rejected'; END;
+        $$ LANGUAGE plpgsql
+        """
+    )
+    postgres_db.connection.execute(
+        """
         CREATE TRIGGER reject_manual_outbox BEFORE INSERT ON outbox_events
-        BEGIN SELECT RAISE(ABORT, 'manual outbox rejected'); END
+        FOR EACH ROW EXECUTE FUNCTION reject_manual_outbox_fn()
         """
     )
     observation = CaptureObservation(
@@ -581,7 +636,7 @@ def test_postgres_manual_resolution_rolls_back_every_record_when_outbox_fails(
         content="<main>Article</main>",
     )
 
-    with pytest.raises(sqlite3.IntegrityError, match="manual outbox rejected"):
+    with pytest.raises(psycopg.errors.RaiseException, match="manual outbox rejected"):
         postgres_db.complete_interaction_session("session-1", observation)
 
     capture = postgres_db.get_capture(capture_id)

@@ -2,7 +2,6 @@
 
 import json
 import logging
-from pathlib import Path
 
 from src.services.telemetry import (
     CaptureContextFilter,
@@ -56,9 +55,10 @@ def test_metrics_registry_renders_labelled_histogram_count_and_sum() -> None:
 
 
 def test_metrics_registry_shares_persistent_aggregates_across_processes(
-    tmp_path: Path,
+    postgres_dsn: str, postgres_schema: str
 ) -> None:
-    storage = tmp_path / "metrics.db"
+    """Two registries on one DSN aggregate as two worker processes do."""
+    storage = f"{postgres_dsn}?options=-csearch_path%3D{postgres_schema}"
     writer = MetricsRegistry(storage)
     reader = MetricsRegistry(storage)
 

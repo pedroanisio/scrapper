@@ -30,17 +30,23 @@ POSTGRES_SOURCES = (Path("src/db/postgres_db.py"), Path("src/db/migrations.py"))
 
 #: Columns present in the original ``capture_jobs`` shape. Anything the adapter
 #: declares beyond this set arrived later and therefore needs a backfill.
-_BASELINE_CAPTURE_JOB_COLUMNS = {
-    "id",
-    "url",
-    "scrap_id",
-    "state",
-    "attempts",
-    "error_code",
-    "message",
-    "created_at",
-    "updated_at",
-}
+_BASELINE_CAPTURE_JOB_COLUMNS = frozenset(
+    {
+        "id",
+        "requested_url",
+        "final_url",
+        "state",
+        "outcome",
+        "title",
+        "elapsed_seconds",
+        "content_sha256",
+        "error_code",
+        "message",
+        "scrap_id",
+        "created_at",
+        "updated_at",
+    }
+)
 
 
 def _table_columns(connection: object, table: str) -> set[str]:
