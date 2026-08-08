@@ -728,7 +728,11 @@ class PostgresDB(IDatabase, BaseDB):
         return updated
 
     def complete_capture(
-        self, capture_id: int, observation: CaptureObservation
+        self,
+        capture_id: int,
+        observation: CaptureObservation,
+        *,
+        screenshot_key: str | None = None,
     ) -> StoredCapture | None:
         current = self.get_capture(capture_id)
         if current is None:
@@ -762,7 +766,8 @@ class PostgresDB(IDatabase, BaseDB):
                     SET final_url = %s, state = %s, outcome = %s, title = %s,
                         elapsed_seconds = %s, content_sha256 = %s,
                         unresolved_resources = %s::jsonb, http_status = %s, etag = %s,
-                        last_modified = %s, error_code = NULL,
+                        last_modified = %s, screenshot_key = COALESCE(%s, screenshot_key),
+                        error_code = NULL,
                         message = NULL, scrap_id = %s, updated_at = %s
                     WHERE id = %s
                     """,
@@ -777,6 +782,7 @@ class PostgresDB(IDatabase, BaseDB):
                     observation.http_status,
                     observation.etag,
                     observation.last_modified,
+                    screenshot_key,
                     content_id,
                     now,
                     capture_id,

@@ -23,6 +23,10 @@ x-capture-environment: &capture-environment
   BROWSER_CAPTURE_TIMEOUT: ${BROWSER_CAPTURE_TIMEOUT:-90}
   NAVIGATION_RETRIES: ${NAVIGATION_RETRIES:-3}
   NAVIGATION_RETRY_DELAY: ${NAVIGATION_RETRY_DELAY:-1.0}
+  # Read by the renderer itself: capture_app builds CaptureConfig from this
+  # container's own environment, so the switch must live here and not only on
+  # the services that read captures back.
+  SCREENSHOT_ON_SUCCESS: ${SCREENSHOT_ON_SUCCESS:-false}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-app-service: &app-service

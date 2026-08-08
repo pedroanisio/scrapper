@@ -20,7 +20,8 @@ imply a package-version bump.
 - **Schema version 4**, `capture screenshot evidence key`: adds a nullable
   `screenshot_key TEXT` column to `capture_jobs`.
 - **New runtime dependency**: `minio>=7.2,<8`.
-- **New setting**: `EVIDENCE_URL_TTL_SECONDS` (default `900`).
+- **New settings**: `EVIDENCE_URL_TTL_SECONDS` (default `900`) and
+  `SCREENSHOT_ON_SUCCESS` (default `false`).
 - The existing `MINIO_*` settings, previously declared but unused, are now read
   by the API, the admin app, the capture worker, and the MCP server.
 
@@ -55,6 +56,17 @@ ALTER TABLE capture_jobs ADD COLUMN IF NOT EXISTS screenshot_key TEXT;
 
 It applies automatically on startup and is idempotent. There is no downgrade
 path, per the project's no-backward-compatibility principle.
+
+## Enabling screenshots for successful pages
+
+`SCREENSHOT_ON_SUCCESS=true` retains an image for every page that captures
+cleanly, not only for failures. It must be set on the **capture container**:
+`src/capture_app.py` builds `CaptureConfig` from that container's own
+environment, so setting it on `web`, `admin`, or the workers has no effect and
+produces no error. In Compose it lives on the `x-capture-environment` anchor.
+
+Budget for one additional object per captured page before enabling it across a
+crawl. Failure evidence is unaffected and is always retained.
 
 ## Backfill
 

@@ -23,16 +23,38 @@ from every surface.
 
 | Capture outcome | Screenshot retained |
 |---|---|
-| `challenge_detected` (anti-bot interstitial) | Yes |
-| `navigation_failed`, and every other non-success outcome | Yes |
-| `captured` (success) | **No** |
+| `challenge_detected` (anti-bot interstitial) | Always |
+| `navigation_failed`, and every other non-success outcome | Always |
+| `captured` (success) | Only when `SCREENSHOT_ON_SUCCESS=true` |
 
-A successful capture already has its HTML, so paying to store and serve a PNG
-for it would buy nothing. Evidence is failure evidence.
+Failure evidence is free in the sense that matters: the body is discarded
+anyway, so the image replaces something already lost. It is never governed by
+a setting.
 
-The rule is enforced at the classification boundary in
+A successful capture is different. Its HTML is retained, so the screenshot is a
+pure addition — one object per captured page, paid across an entire crawl. It
+is therefore **opt-in**, off by default.
+
+Both rules are enforced at the classification boundary in
 [`src/services/capture.py`](../src/services/capture.py): `classify_rendered_page`
-retains the screenshot only on a non-success branch.
+always keeps the screenshot on a non-success branch, and keeps it on the
+success branch only when `keep_on_success` is set.
+
+### Turning on success screenshots
+
+```bash
+SCREENSHOT_ON_SUCCESS=true
+```
+
+> **Set it on the renderer.** `src/capture_app.py` builds its `CaptureConfig`
+> from the *capture container's own* environment, not from the caller's. In
+> Compose the variable is on the `x-capture-environment` anchor for exactly
+> this reason. Setting it only on `web` or the workers leaves the switch
+> permanently off, with no error to tell you so.
+
+The setting affects captures taken *after* it is enabled. An existing capture
+has no screenshot and cannot gain one retroactively — the bytes were never
+stored. Re-capture the URL to get an image for it.
 
 ## Where the bytes live
 
@@ -116,9 +138,13 @@ verdict and hands `screenshot_url` to a human when one is needed.
 
 ### Admin UI
 
-The capture status page (`/captures/<id>`, port 5007) renders the screenshot
-inline under a **Capture evidence** heading, above the noVNC handoff controls,
-with the image linked to a full-size view.
+Two pages render the image inline, linked to a full-size view:
+
+- **Capture status** (`/captures/<id>`) — under a **Capture evidence** heading,
+  above the noVNC handoff controls. This is where a *blocked* capture lives.
+- **Capture record** (`/scraps/<id>`) — under a **Rendered page** heading,
+  above **Extractor data**. This is where a *successful* capture lives, so it
+  is where a success screenshot appears.
 
 ## Configuration
 

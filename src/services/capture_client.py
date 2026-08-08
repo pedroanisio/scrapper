@@ -205,6 +205,7 @@ def capture_config(settings: Settings) -> CaptureConfig:
         page_load_timeout=settings.browser_page_load_timeout,
         navigation_retries=settings.navigation_retries,
         retry_delay=settings.navigation_retry_delay,
+        screenshot_on_success=settings.screenshot_on_success,
     )
 
 

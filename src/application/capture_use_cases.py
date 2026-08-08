@@ -87,7 +87,11 @@ def capture_and_store(
         )
         return CaptureAndStoreResult(capture=capture, observation=observation)
 
-    stored = database.complete_capture(capture.id, observation)
+    # A successful capture carries a screenshot only when the operator enabled
+    # retention on success; the classifier has already dropped it otherwise.
+    # Filing it before the row keeps a persisted key resolvable to an object.
+    screenshot_key = sink.put_screenshot(capture_id=capture.id, payload=observation.screenshot)
+    stored = database.complete_capture(capture.id, observation, screenshot_key=screenshot_key)
     if stored is None:
         capture = database.transition_capture(
             capture.id,

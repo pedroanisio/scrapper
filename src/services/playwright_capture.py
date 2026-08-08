@@ -283,6 +283,7 @@ def _capture_page_playwright_sync(
                         etag=etag,
                         last_modified=last_modified,
                         screenshot=grab_screenshot(page),
+                        keep_on_success=config.screenshot_on_success,
                     )
                 finally:
                     context.close()

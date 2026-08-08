@@ -358,6 +358,7 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `MINIO_ROOT_PASSWORD` | `change-me` | Object storage secret key |
 | `MINIO_BUCKET` | `scrapper-evidence` | Bucket holding capture evidence objects |
 | `MINIO_SECURE` | `false` | Use TLS when talking to object storage |
+| `SCREENSHOT_ON_SUCCESS` | `false` | Retain a screenshot of successfully captured pages, not only failed ones. Off by default: a successful capture already stores its HTML, so the image is an extra object per captured page |
 | `EVIDENCE_URL_TTL_SECONDS` | `900` | Lifetime of a generated capture-evidence URL in seconds |
 | `OUTBOX_POLL_INTERVAL` | `1.0` | Seconds the outbox dispatcher waits between delivery batches |
 | `OUTBOX_BATCH_SIZE` | `100` | Maximum pending outbox events attempted in one delivery batch |

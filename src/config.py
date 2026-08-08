@@ -68,6 +68,14 @@ class Settings(BaseSettings):
         default="scrapper-evidence", description="Bucket holding capture evidence objects"
     )
     minio_secure: bool = Field(default=False, description="Use TLS when talking to object storage")
+    screenshot_on_success: bool = Field(
+        default=False,
+        description=(
+            "Retain a screenshot of successfully captured pages, not only failed ones. "
+            "Off by default: a successful capture already stores its HTML, so the image "
+            "is an extra object per captured page"
+        ),
+    )
     evidence_url_ttl_seconds: int = Field(
         default=900,
         ge=1,

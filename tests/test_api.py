@@ -68,7 +68,11 @@ class FakeDatabase:
         return self.capture
 
     def complete_capture(
-        self, capture_id: int, observation: CaptureObservation
+        self,
+        capture_id: int,
+        observation: CaptureObservation,
+        *,
+        screenshot_key: str | None = None,
     ) -> StoredCapture | None:
         assert self.capture is not None and self.capture.id == capture_id
         assert observation.content is not None

@@ -79,6 +79,19 @@
   </div>
 </div>
 
+{% if screenshot_url %}
+<div class="section-head">
+  <h2>Rendered page</h2>
+  <span class="spacer"></span>
+  <span class="hint">screenshot taken at capture time — link expires shortly</span>
+</div>
+<div class="card">
+  <a href="{{ screenshot_url }}" target="_blank" rel="noopener noreferrer">
+    <img src="{{ screenshot_url }}" alt="Screenshot of the captured page" style="max-width:100%;height:auto;border:1px solid var(--border, #ccc);border-radius:4px">
+  </a>
+</div>
+{% endif %}
+
 <div class="section-head">
   <h2>Extractor data</h2>
   <span class="spacer"></span>

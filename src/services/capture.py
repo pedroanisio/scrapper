@@ -42,6 +42,10 @@ class CaptureConfig:
     navigation_retries: int = 3
     retry_delay: float = 1.0
     conditional_headers: tuple[tuple[str, str], ...] = ()
+    # Retain a screenshot of a successfully captured page, not only a failed
+    # one. Travels with the config because the capture child is a separate
+    # process with no access to the caller's settings.
+    screenshot_on_success: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,10 +72,12 @@ class CaptureObservation:
     http_status: int | None = None
     etag: str | None = None
     last_modified: str | None = None
-    # Failure evidence. A challenge or error body is discarded because it is not
-    # the document we wanted, which also destroys the only record of what
-    # blocked us — the screenshot is what survives that discard. Retained only
-    # for non-success outcomes: a successful capture already has its HTML.
+    # Capture evidence. Always retained for a non-success outcome: a challenge
+    # or error body is discarded because it is not the document we wanted, which
+    # also destroys the only record of what blocked us, and the screenshot is
+    # what survives that discard. On a successful capture it is retained only
+    # when the operator enabled ``screenshot_on_success``, since that page
+    # already stores its HTML.
     screenshot: bytes | None = None
 
 
@@ -120,11 +126,17 @@ def classify_rendered_page(
     etag: str | None = None,
     last_modified: str | None = None,
     screenshot: bytes | None = None,
+    keep_on_success: bool = False,
 ) -> CaptureObservation:
     """Classify rendered evidence and discard challenge bodies.
 
-    ``screenshot`` is retained only on a challenge: it is the evidence that
-    outlives the discarded body. A successful capture keeps its HTML instead.
+    ``screenshot`` is always retained on a non-success outcome: it is the
+    evidence that outlives the discarded body.
+
+    On a successful capture it is retained only when ``keep_on_success`` is set.
+    That page already stores its HTML, so the image is a pure addition paid on
+    every captured page — worth it when an operator wants to see what a page
+    looked like, but not something to spend by default across a whole crawl.
     """
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     lowered_title = title.lower()
@@ -163,6 +175,7 @@ def classify_rendered_page(
         http_status=http_status,
         etag=etag,
         last_modified=last_modified,
+        screenshot=screenshot if keep_on_success else None,
     )
 
 
@@ -395,6 +408,7 @@ def capture_page(
                 final_url=final_url,
                 title=str(driver.title or ""),
                 screenshot=grab_screenshot(driver),
+                keep_on_success=config.screenshot_on_success,
                 content=content,
                 elapsed_seconds=max(0.0, clock() - started),
                 http_status=http_status,

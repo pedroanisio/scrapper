@@ -340,6 +340,16 @@ class TestMcpSurface:
         assert "screenshot" in doc.lower()
 
 
+class TestNoVncCollectsEvidence:
+    """The interactive path is where a human most needs to see the block."""
+
+    def test_snapshot_passes_a_screenshot_to_classification(self) -> None:
+        import inspect
+
+        from src.services import novnc
+
+        source = inspect.getsource(novnc.NoVNCSessionManager.snapshot)
+        assert "screenshot=" in source, "the interactive snapshot collects no evidence"
 
 
 @pytest.mark.parametrize(
@@ -486,3 +496,180 @@ class TestComposeWiring:
         """A writer that starts before the bucket exists would log warnings for nothing."""
         compose = self._compose()
         assert "minio_bootstrap" in compose
+
+
+class TestSuccessScreenshotSetting:
+    """A rendered page can keep its own screenshot, when the operator asks for it.
+
+    Failure evidence is free: a blocked capture discards its body, so the image
+    replaces something already lost. A successful capture is different — the
+    HTML is retained, so the PNG is a pure addition, paid on every crawled page.
+    It is therefore opt-in rather than the default.
+    """
+
+    def test_default_keeps_the_screenshot_off_for_a_successful_capture(self) -> None:
+        from src.config import Settings
+
+        assert Settings().screenshot_on_success is False, (
+            "retaining an image for every captured page must be a deliberate choice"
+        )
+
+    def test_a_successful_capture_retains_no_screenshot_when_disabled(self) -> None:
+        from src.services.capture import classify_rendered_page
+
+        observation = classify_rendered_page(
+            requested_url="https://ok.test/a",
+            final_url="https://ok.test/a",
+            title="Fine",
+            content="<html><body>a real document</body></html>",
+            elapsed_seconds=0.4,
+            screenshot=PNG,
+            keep_on_success=False,
+        )
+
+        assert observation.outcome is CaptureOutcome.CAPTURED
+        assert observation.screenshot is None
+
+    def test_a_successful_capture_retains_its_screenshot_when_enabled(self) -> None:
+        from src.services.capture import classify_rendered_page
+
+        observation = classify_rendered_page(
+            requested_url="https://ok.test/a",
+            final_url="https://ok.test/a",
+            title="Fine",
+            content="<html><body>a real document</body></html>",
+            elapsed_seconds=0.4,
+            screenshot=PNG,
+            keep_on_success=True,
+        )
+
+        assert observation.outcome is CaptureOutcome.CAPTURED
+        assert observation.screenshot == PNG
+
+    def test_a_challenge_keeps_its_evidence_regardless_of_the_setting(self) -> None:
+        """Failure evidence is never governed by the success-retention switch."""
+        from src.services.capture import classify_rendered_page
+
+        for keep in (True, False):
+            observation = classify_rendered_page(
+                requested_url="https://blocked.test/a",
+                final_url="https://blocked.test/a",
+                title="Just a moment",
+                content="<html>_cf_chl_opt</html>",
+                elapsed_seconds=0.4,
+                screenshot=PNG,
+                keep_on_success=keep,
+            )
+            assert observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
+            assert observation.screenshot == PNG, "failure evidence was dropped"
+
+
+class TestSuccessfulCaptureEvidenceIsPersisted:
+    """A retained success screenshot must reach storage and the capture row."""
+
+    def test_a_captured_page_stores_its_screenshot(self, postgres_db: Any) -> None:
+        store = _RecordingStore()
+        observation = CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://ok.test/shot",
+            final_url="https://ok.test/shot",
+            title="Fine",
+            elapsed_seconds=0.5,
+            content_sha256="c" * 64,
+            content="<html><body>ok</body></html>",
+            screenshot=PNG,
+        )
+        capture = postgres_db.create_capture("https://ok.test/shot")
+
+        capture_and_store(
+            "https://ok.test/shot",
+            database=postgres_db,
+            gateway=_Gateway(observation),
+            capture=capture,
+            evidence_store=store,
+        )
+
+        assert store.puts == [(capture.id, PNG)], "a retained success image never reached storage"
+        reread = postgres_db.get_capture(capture.id)
+        assert reread is not None
+        assert reread.screenshot_key == store.key, "the key did not survive the success path"
+
+    def test_a_captured_page_without_a_screenshot_stores_nothing(self, postgres_db: Any) -> None:
+        store = _RecordingStore()
+        observation = CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://ok.test/none",
+            final_url="https://ok.test/none",
+            title="Fine",
+            elapsed_seconds=0.5,
+            content_sha256="d" * 64,
+            content="<html><body>ok</body></html>",
+        )
+        capture = postgres_db.create_capture("https://ok.test/none")
+
+        capture_and_store(
+            "https://ok.test/none",
+            database=postgres_db,
+            gateway=_Gateway(observation),
+            capture=capture,
+            evidence_store=store,
+        )
+
+        assert store.puts == []
+
+
+class TestScrapDetailShowsEvidence:
+    """The page an operator actually lands on must show the image."""
+
+    def test_scrap_detail_renders_the_screenshot(self, postgres_db: Any) -> None:
+        from src.admin.app import create_app
+
+        observation = CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://ok.test/scrap",
+            final_url="https://ok.test/scrap",
+            title="Fine",
+            elapsed_seconds=0.4,
+            content_sha256="e" * 64,
+            content="<html><body>ok</body></html>",
+            screenshot=PNG,
+        )
+        capture = postgres_db.create_capture("https://ok.test/scrap")
+        result = capture_and_store(
+            "https://ok.test/scrap",
+            database=postgres_db,
+            gateway=_Gateway(observation),
+            capture=capture,
+            evidence_store=_RecordingStore(),
+        )
+        content_id = result.content_id
+        assert content_id is not None
+
+        app = create_app()
+        app.config.update(
+            TESTING=True,
+            DB_PROVIDER=lambda: postgres_db,
+            EVIDENCE_PROVIDER=lambda: _RecordingStore(),
+        )
+        with app.test_client() as client:
+            page = client.get(f"/scraps/{content_id}").get_data(as_text=True)
+
+        assert "storage.test" in page, "the rendered page's screenshot is not shown here"
+        assert "<img" in page
+
+    def test_the_capture_service_receives_the_success_setting(self) -> None:
+        """The renderer builds CaptureConfig from its OWN environment.
+
+        src/capture_app.py calls capture_config(settings) inside the isolated
+        capture container, so the flag must be on the capture environment
+        anchor. Setting it only on the app services would leave the switch
+        permanently off with no error anywhere.
+        """
+        from pathlib import Path
+
+        compose = Path(__file__).resolve().parents[1].joinpath("docker-compose.yml").read_text()
+        capture_env = compose.split("x-capture-environment:")[1].split("x-app-service:")[0]
+
+        assert "SCREENSHOT_ON_SUCCESS" in capture_env, (
+            "the renderer cannot see the setting, so success screenshots are silently never taken"
+        )

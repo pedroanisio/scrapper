@@ -550,6 +550,9 @@ def _register_scrap_routes(app: Flask) -> None:
             capture=capture,
             transitions=db.get_capture_transitions(capture.id) if capture else [],
             extractor_rows=extractor_rows,
+            screenshot_url=get_evidence_store().presigned_url(
+                capture.screenshot_key if capture else None
+            ),
         )
 
     @app.get("/scraps/<int:scrap_id>/download/html")
