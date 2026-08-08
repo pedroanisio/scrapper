@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import httpx
@@ -14,8 +14,8 @@ from fastapi.testclient import TestClient
 from src.api import schedule_routes
 from src.api.routes import get_database
 from src.api.schedule_routes import router as schedule_router
+from src.db.postgres_db import PostgresDB
 from src.db.schedule_repositories import ensure_schedule_schema
-from src.db.sqlite_db import SQLiteDB
 
 URL = "https://www.estadao.com.br"
 
@@ -48,8 +48,10 @@ class ASGIClient:
 
 
 @pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ASGIClient]:
-    database = SQLiteDB(tmp_path / "api.db")
+def client(
+    new_database: Callable[[], PostgresDB], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ASGIClient]:
+    database = new_database()
     ensure_schedule_schema(database)
 
     application = FastAPI()
@@ -59,7 +61,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ASGIClie
     async def inline(function: object, *args: object, **kwargs: object) -> object:
         return function(*args, **kwargs)  # type: ignore[operator]
 
-    async def override() -> SQLiteDB:
+    async def override() -> PostgresDB:
         return database
 
     async def override_repository() -> object:

@@ -427,3 +427,34 @@ def test_unresolved_urls_are_deduplicated_and_bounded() -> None:
     assert browser.unresolved_urls.count(dead) == 1
     assert len(browser.unresolved_urls) <= 20
     assert browser.blocked_url is None
+
+
+def test_browser_does_not_advertise_itself_as_automation() -> None:
+    """Headless Chrome self-identifies unless told otherwise.
+
+    ``--enable-automation`` sets navigator.webdriver=true and shows the
+    "Chrome is being controlled by automated test software" infobar; the
+    AutomationControlled blink feature is a second, independent tell. Both are
+    signals we emit about ourselves — suppressing them makes the browser report
+    what it actually is (a real Chrome), not that a script is driving it.
+    """
+    driver_factory = MagicMock(return_value=MagicMock())
+
+    Browser(driver_factory=driver_factory).setup()
+
+    options = driver_factory.call_args.kwargs["options"]
+    assert "--disable-blink-features=AutomationControlled" in options.arguments
+    excluded = options.experimental_options.get("excludeSwitches") or []
+    assert "enable-automation" in excluded
+    assert options.experimental_options.get("useAutomationExtension") is False
+
+
+def test_browser_declares_a_language_so_headless_does_not_send_an_empty_accept_language() -> None:
+    """Headless Chrome sends no Accept-Language by default, which no real
+    browser does. An absent header is itself the anomaly."""
+    driver_factory = MagicMock(return_value=MagicMock())
+
+    Browser(driver_factory=driver_factory).setup()
+
+    options = driver_factory.call_args.kwargs["options"]
+    assert any(argument.startswith("--lang=") for argument in options.arguments)

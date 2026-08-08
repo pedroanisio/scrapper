@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.workers.scrape_worker import run_crawl_expansion
 
 
-def test_hook_is_a_noop_without_crawl_schema(tmp_path: Path) -> None:
-    database = SQLiteDB(tmp_path / "plain.db")
+def test_hook_is_a_noop_without_crawl_schema(
+    new_database: Callable[[], PostgresDB], tmp_path: Path
+) -> None:
+    database = new_database()
     try:
         # No ensure_crawl_schema: crawl tables do not exist, so the hook must
         # not touch the crawl subsystem at all.

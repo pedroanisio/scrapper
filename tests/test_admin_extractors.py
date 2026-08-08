@@ -6,6 +6,7 @@ render what it returns (including line-annotated HXL compile errors).
 
 import io
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from flask.testing import FlaskClient
 
 import src.admin.app as admin_module
 from src.db.factory import DatabaseFactory
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.extraction.model import ExtractorDefinition, HxlRule, ScopeKind, UrlScope
 
 RULE = 'extract "article" { field title = $("h1") | text | collapse | required }'
@@ -24,11 +25,11 @@ HTML = "<html><h1>  A   Title </h1><p>Body</p></html>"
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> Flask:
+def app(new_database: Callable[[], PostgresDB], tmp_path: Path) -> Flask:
     application = admin_module.create_app()
     application.config.update(
         TESTING=True,
-        DB_PROVIDER=lambda: SQLiteDB(tmp_path / "admin.db"),
+        DB_PROVIDER=new_database,
     )
     return application
 
@@ -39,9 +40,9 @@ def client(app: Flask) -> FlaskClient:
 
 
 @pytest.fixture
-def seeded(tmp_path: Path, app: Flask) -> tuple[int, int]:
+def seeded(new_database: Callable[[], PostgresDB], tmp_path: Path, app: Flask) -> tuple[int, int]:
     """Returns (extractor_id, scrap_id) seeded directly through the repositories."""
-    database = SQLiteDB(tmp_path / "admin.db")
+    database = new_database()
     extractors, _ = DatabaseFactory.extractor_repositories(database)
     extractor_id = extractors.add(
         ExtractorDefinition.create(

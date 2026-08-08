@@ -2,7 +2,7 @@
 worker process it, and read the structured records back through the API."""
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import httpx
@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 from src.api.routes import get_database
 from src.app import create_app
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.workers.scrape_worker import process_content
 
 RULE = """
@@ -54,11 +54,13 @@ class ASGIClient:
 
 
 @pytest.fixture
-def harness(tmp_path: Path) -> Iterator[tuple[ASGIClient, SQLiteDB]]:
-    database = SQLiteDB(tmp_path / "e2e.db")
+def harness(
+    new_database: Callable[[], PostgresDB], tmp_path: Path
+) -> Iterator[tuple[ASGIClient, PostgresDB]]:
+    database = new_database()
     app = create_app()
 
-    async def override_database() -> SQLiteDB:
+    async def override_database() -> PostgresDB:
         return database
 
     app.dependency_overrides[get_database] = override_database
@@ -66,7 +68,7 @@ def harness(tmp_path: Path) -> Iterator[tuple[ASGIClient, SQLiteDB]]:
     database.close()
 
 
-def test_extractor_lifecycle_end_to_end(harness: tuple[ASGIClient, SQLiteDB]) -> None:
+def test_extractor_lifecycle_end_to_end(harness: tuple[ASGIClient, PostgresDB]) -> None:
     client, database = harness
 
     # 1. Operator defines an extractor for the domain via the API.

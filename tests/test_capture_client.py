@@ -2,12 +2,13 @@ import hashlib
 import io
 import json
 import urllib.error
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 from src.application.capture_use_cases import capture_and_store
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.services.capture import CaptureConfig, CaptureObservation, CaptureOutcome
 from src.services.capture_client import HttpCaptureGateway, HttpValidators, LocalCaptureGateway
 
@@ -180,7 +181,9 @@ def test_capture_gateways_round_trip_conditional_validators() -> None:
     assert remote_observation.etag == '"edition-7"'
 
 
-def test_http_capture_evidence_survives_gateway_and_persistence(tmp_path: Path) -> None:
+def test_http_capture_evidence_survives_gateway_and_persistence(
+    new_database: Callable[[], PostgresDB], tmp_path: Path
+) -> None:
     content = "<main>ok</main>"
     dead_resource = "https://dead.example/asset.js"
     gateway = HttpCaptureGateway(
@@ -208,7 +211,7 @@ def test_http_capture_evidence_survives_gateway_and_persistence(tmp_path: Path) 
             )
         ),
     )
-    database = SQLiteDB(tmp_path / "wire-evidence.db")
+    database = new_database()
 
     result = capture_and_store("https://example.com/", database=database, gateway=gateway)
     persisted = database.get_capture(result.capture.id)

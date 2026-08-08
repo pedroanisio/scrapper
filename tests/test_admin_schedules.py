@@ -2,53 +2,49 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from flask.testing import FlaskClient
 
 from src.admin.app import create_app
-from src.db.schedule_repositories import SqliteScheduleRepository, ensure_schedule_schema
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
+from src.db.schedule_repositories import PostgresScheduleRepository, ensure_schedule_schema
 from src.domain.schedule import RefetchSchedule, ScheduleRun
 
 URL = "https://www.estadao.com.br"
 
 
 @pytest.fixture
-def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SQLiteDB]:
-    from src.config import settings
-
-    monkeypatch.setattr(settings, "database_type", "sqlite")
-    monkeypatch.setattr(settings, "sqlite_path", tmp_path / "admin.db")
-    db = SQLiteDB(tmp_path / "admin.db")
+def database(new_database: Callable[[], PostgresDB]) -> Iterator[PostgresDB]:
+    db = new_database()
     ensure_schedule_schema(db)
     yield db
     db.close()
 
 
 @pytest.fixture
-def client(database: SQLiteDB) -> Iterator[FlaskClient]:
+def client(database: PostgresDB, new_database: Callable[[], PostgresDB]) -> Iterator[FlaskClient]:
     app = create_app()
-    app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+    app.config.update(TESTING=True, WTF_CSRF_ENABLED=False, DB_PROVIDER=new_database)
     with app.test_client() as test_client:
         yield test_client
 
 
 @pytest.fixture
-def repo(database: SQLiteDB) -> SqliteScheduleRepository:
-    return SqliteScheduleRepository(database.connection)
+def repo(database: PostgresDB) -> PostgresScheduleRepository:
+    return PostgresScheduleRepository(database.connection)
 
 
-def seed(repo: SqliteScheduleRepository, *, url: str = URL, cron: str = "0 */2 * * *"):  # type: ignore[no-untyped-def]
+def seed(repo: PostgresScheduleRepository, *, url: str = URL, cron: str = "0 */2 * * *"):  # type: ignore[no-untyped-def]
     from datetime import UTC, datetime
 
     return repo.add(RefetchSchedule.create(url=url, cron=cron, now=datetime.now(UTC)))
 
 
 class TestScheduleList:
-    def test_lists_schedules(self, client: FlaskClient, repo: SqliteScheduleRepository) -> None:
+    def test_lists_schedules(self, client: FlaskClient, repo: PostgresScheduleRepository) -> None:
         seed(repo)
         response = client.get("/schedules")
 
@@ -75,7 +71,7 @@ class TestScheduleCreate:
         assert "cron" in response.get_data(as_text=True).lower()
 
     def test_creates_a_two_hourly_schedule(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         response = client.post(
             "/schedules/new",
@@ -91,7 +87,7 @@ class TestScheduleCreate:
         assert stored[0].next_run_at is not None
 
     def test_rejects_a_malformed_cron_without_persisting(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         response = client.post("/schedules/new", data={"url": URL, "cron": "not a cron"})
 
@@ -100,7 +96,7 @@ class TestScheduleCreate:
         assert repo.list_all() == []
 
     def test_rejects_a_non_http_url_without_persisting(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         response = client.post(
             "/schedules/new", data={"url": "ftp://example.com", "cron": "0 */2 * * *"}
@@ -110,7 +106,7 @@ class TestScheduleCreate:
         assert repo.list_all() == []
 
     def test_reports_a_duplicate_cadence(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         seed(repo)
         response = client.post(
@@ -124,7 +120,7 @@ class TestScheduleCreate:
 
 class TestScheduleEdit:
     def test_renders_the_edit_form_with_current_values(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         schedule = seed(repo)
         response = client.get(f"/schedules/{schedule.id}/edit")
@@ -135,7 +131,7 @@ class TestScheduleEdit:
         assert URL in body
 
     def test_retargets_the_cadence(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         schedule = seed(repo)
         response = client.post(
@@ -148,7 +144,7 @@ class TestScheduleEdit:
         assert str(repo.get(schedule.id).cron) == "*/15 * * * *"
 
     def test_rejects_a_malformed_cron_on_edit(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         schedule = seed(repo)
         response = client.post(f"/schedules/{schedule.id}/edit", data={"cron": "* * *"})
@@ -161,7 +157,9 @@ class TestScheduleEdit:
 
 
 class TestSchedulePauseAndDelete:
-    def test_pauses_and_resumes(self, client: FlaskClient, repo: SqliteScheduleRepository) -> None:
+    def test_pauses_and_resumes(
+        self, client: FlaskClient, repo: PostgresScheduleRepository
+    ) -> None:
         schedule = seed(repo)
 
         client.post(f"/schedules/{schedule.id}/toggle", follow_redirects=True)
@@ -177,7 +175,9 @@ class TestSchedulePauseAndDelete:
     def test_toggling_a_missing_schedule_is_404(self, client: FlaskClient) -> None:
         assert client.post("/schedules/4242/toggle").status_code == 404
 
-    def test_deletes_a_schedule(self, client: FlaskClient, repo: SqliteScheduleRepository) -> None:
+    def test_deletes_a_schedule(
+        self, client: FlaskClient, repo: PostgresScheduleRepository
+    ) -> None:
         schedule = seed(repo)
         response = client.post(f"/schedules/{schedule.id}/delete", follow_redirects=True)
 
@@ -190,7 +190,7 @@ class TestSchedulePauseAndDelete:
 
 class TestScheduleRunHistory:
     def test_shows_run_history_with_the_unchanged_marker(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         from datetime import UTC, datetime
 
@@ -222,7 +222,7 @@ class TestScheduleRunHistory:
         assert "navigation_failed" in body
 
     def test_run_history_links_to_the_capture(
-        self, client: FlaskClient, repo: SqliteScheduleRepository
+        self, client: FlaskClient, repo: PostgresScheduleRepository
     ) -> None:
         from datetime import UTC, datetime
 

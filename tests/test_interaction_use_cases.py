@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -12,7 +13,7 @@ from src.application.interaction_use_cases import (
     resolve_interaction,
     start_interaction,
 )
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CaptureState
 from src.domain.interaction_session import InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
@@ -23,13 +24,13 @@ NOW = datetime(2026, 8, 6, 18, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def database(tmp_path: Path) -> SQLiteDB:
-    db = SQLiteDB(tmp_path / "interactions.db")
+def database(new_database: Callable[[], PostgresDB], tmp_path: Path) -> PostgresDB:
+    db = new_database()
     yield db
     db.close()
 
 
-def awaiting_human(database: SQLiteDB, state: CaptureState = CaptureState.AWAITING_HUMAN) -> int:
+def awaiting_human(database: PostgresDB, state: CaptureState = CaptureState.AWAITING_HUMAN) -> int:
     capture = database.create_capture(URL)
     database.transition_capture(capture.id, CaptureState.NAVIGATING)
     database.transition_capture(
@@ -53,7 +54,7 @@ def gateway() -> MagicMock:
 
 
 def test_start_interaction_returns_one_time_viewer_url_but_does_not_persist_it(
-    database: SQLiteDB,
+    database: PostgresDB,
 ) -> None:
     capture_id = awaiting_human(database)
     service = gateway()
@@ -73,7 +74,7 @@ def test_start_interaction_returns_one_time_viewer_url_but_does_not_persist_it(
     service.start.assert_called_once_with("session-1", URL, ttl_seconds=600)
 
 
-def test_start_interaction_migrates_legacy_challenge_state(database: SQLiteDB) -> None:
+def test_start_interaction_migrates_legacy_challenge_state(database: PostgresDB) -> None:
     capture_id = awaiting_human(database, CaptureState.CHALLENGE)
 
     start_interaction(
@@ -89,7 +90,7 @@ def test_start_interaction_migrates_legacy_challenge_state(database: SQLiteDB) -
     assert capture is not None and capture.state is CaptureState.AWAITING_HUMAN
 
 
-def test_start_interaction_rejects_parallel_open_session(database: SQLiteDB) -> None:
+def test_start_interaction_rejects_parallel_open_session(database: PostgresDB) -> None:
     capture_id = awaiting_human(database)
     service = gateway()
     arguments = {
@@ -107,7 +108,7 @@ def test_start_interaction_rejects_parallel_open_session(database: SQLiteDB) -> 
 
 
 def test_start_interaction_failure_is_sanitized_and_session_is_closed(
-    database: SQLiteDB,
+    database: PostgresDB,
 ) -> None:
     capture_id = awaiting_human(database)
     service = gateway()
@@ -131,7 +132,7 @@ def test_start_interaction_failure_is_sanitized_and_session_is_closed(
     service.close.assert_called_once_with("session-1")
 
 
-def _start(database: SQLiteDB, service: MagicMock) -> int:
+def _start(database: PostgresDB, service: MagicMock) -> int:
     capture_id = awaiting_human(database)
     start_interaction(
         capture_id,
@@ -145,7 +146,7 @@ def _start(database: SQLiteDB, service: MagicMock) -> int:
 
 
 def test_resolve_interaction_keeps_session_open_when_challenge_remains(
-    database: SQLiteDB,
+    database: PostgresDB,
 ) -> None:
     service = gateway()
     capture_id = _start(database, service)
@@ -167,7 +168,7 @@ def test_resolve_interaction_keeps_session_open_when_challenge_remains(
     service.close.assert_not_called()
 
 
-def test_resolve_interaction_imports_content_and_closes_browser(database: SQLiteDB) -> None:
+def test_resolve_interaction_imports_content_and_closes_browser(database: PostgresDB) -> None:
     service = gateway()
     capture_id = _start(database, service)
     service.snapshot.return_value = CaptureObservation(
@@ -189,7 +190,7 @@ def test_resolve_interaction_imports_content_and_closes_browser(database: SQLite
     service.close.assert_called_once_with("session-1")
 
 
-def test_resolve_expired_interaction_never_snapshots_browser(database: SQLiteDB) -> None:
+def test_resolve_expired_interaction_never_snapshots_browser(database: PostgresDB) -> None:
     service = gateway()
     capture_id = _start(database, service)
 
@@ -209,7 +210,7 @@ def test_resolve_expired_interaction_never_snapshots_browser(database: SQLiteDB)
     service.close.assert_called_once_with("session-1")
 
 
-def test_cancel_interaction_closes_browser_and_capture(database: SQLiteDB) -> None:
+def test_cancel_interaction_closes_browser_and_capture(database: PostgresDB) -> None:
     service = gateway()
     capture_id = _start(database, service)
 

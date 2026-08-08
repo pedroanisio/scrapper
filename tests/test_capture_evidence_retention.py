@@ -30,10 +30,12 @@ controlled A/B on the same image: without ``--init`` zombies grew 2, 4, 6; with
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from src.db.postgres_db import PostgresDB
 from src.services.capture import (
     CaptureConfig,
     CaptureObservation,
@@ -538,16 +540,17 @@ def test_rest_and_mcp_expose_the_same_diagnosable_failure_fields() -> None:
     assert "Errno 11" in payload["message"]
 
 
-def test_diagnosable_message_survives_database_persistence(tmp_path: Path) -> None:
+def test_diagnosable_message_survives_database_persistence(
+    new_database: Callable[[], PostgresDB], tmp_path: Path
+) -> None:
     """A redacted, diagnosable failure message must round-trip through the store.
 
     The message is only useful if an operator can read it back from the capture
     row, which is where the 51 opaque ``"Exception."`` rows were observed.
     """
-    from src.db.sqlite_db import SQLiteDB
     from src.domain.capture_job import CaptureState
 
-    database = SQLiteDB(str(tmp_path / "evidence.db"))
+    database = new_database()
     try:
         capture, _event_id = database.enqueue_capture("https://example.com/")
         assert capture.id is not None

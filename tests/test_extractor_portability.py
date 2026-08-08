@@ -6,7 +6,7 @@ worth having: an exported bundle re-imports to an identical extractor set.
 """
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +24,7 @@ from src.application.extraction.use_cases import (
     UnsupportedBundleFormat,
 )
 from src.db.factory import DatabaseFactory
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 
 RULE = 'extract "article" { field title = $("h1") | text | collapse | required }'
 OTHER_RULE = 'extract "other" { field body = $("p") | text | collapse }'
@@ -44,7 +44,7 @@ class ASGIClient:
         return asyncio.run(send())
 
 
-def make_service(database: SQLiteDB) -> ExtractionService:
+def make_service(database: PostgresDB) -> ExtractionService:
     extractors, results = DatabaseFactory.extractor_repositories(database)
     return ExtractionService(
         extractors=extractors,
@@ -54,23 +54,23 @@ def make_service(database: SQLiteDB) -> ExtractionService:
 
 
 @pytest.fixture
-def service(tmp_path: Path) -> Iterator[ExtractionService]:
-    database = SQLiteDB(tmp_path / "svc.db")
+def service(new_database: Callable[[], PostgresDB], tmp_path: Path) -> Iterator[ExtractionService]:
+    database = new_database()
     yield make_service(database)
     database.close()
 
 
 @pytest.fixture
 def harness(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[ASGIClient, SQLiteDB]]:
-    database = SQLiteDB(tmp_path / "api.db")
+    new_database: Callable[[], PostgresDB], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[ASGIClient, PostgresDB]]:
+    database = new_database()
     app = create_app()
 
     async def inline(function: object, *args: object, **kwargs: object) -> object:
         return function(*args, **kwargs)  # type: ignore[operator]
 
-    async def override_database() -> SQLiteDB:
+    async def override_database() -> PostgresDB:
         return database
 
     async def override_service() -> object:
@@ -138,13 +138,13 @@ class TestBundleFormat:
 
 class TestImportRoundTrip:
     def test_export_all_then_import_into_empty_instance_reproduces_the_set(
-        self, service: ExtractionService, tmp_path: Path
+        self, new_database: Callable[[], PostgresDB], service: ExtractionService, tmp_path: Path
     ) -> None:
         seed(service, "a-one", value="one.com")
         seed(service, "b-two", rule=OTHER_RULE, value="two.com")
         bundle = service.export_all_extractors()
 
-        target_db = SQLiteDB(tmp_path / "target.db")
+        target_db = new_database()
         target = make_service(target_db)
         report = target.import_extractors(bundle)
         assert report["created"] == 2
@@ -160,7 +160,7 @@ class TestImportRoundTrip:
         assert service.export_all_extractors()["extractors"] == before["extractors"]
 
     def test_disabled_state_is_not_preserved_across_a_round_trip(
-        self, service: ExtractionService, tmp_path: Path
+        self, new_database: Callable[[], PostgresDB], service: ExtractionService, tmp_path: Path
     ) -> None:
         """Documented lossy edge: imports always land enabled.
 
@@ -172,7 +172,7 @@ class TestImportRoundTrip:
         service.update_extractor(created.id, enabled=False)
         bundle = service.export_all_extractors()
 
-        target_db = SQLiteDB(tmp_path / "t.db")
+        target_db = new_database()
         target = make_service(target_db)
         target.import_extractors(bundle)
         [restored] = target.list_extractors()
@@ -320,7 +320,7 @@ class TestRestSurface:
     def create(self, client: ASGIClient, name: str, **kwargs: Any) -> Any:
         return client.request("POST", "/api/extractors", json=entry(name, **kwargs))
 
-    def test_export_one(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_export_one(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         created = self.create(client, "veja-article").json()
         response = client.request("GET", f"/api/extractors/{created['id']}/export")
@@ -328,7 +328,7 @@ class TestRestSurface:
         assert response.json()["extractors"][0]["name"] == "veja-article"
 
     def test_export_one_sets_a_download_filename(
-        self, harness: tuple[ASGIClient, SQLiteDB]
+        self, harness: tuple[ASGIClient, PostgresDB]
     ) -> None:
         client, _ = harness
         created = self.create(client, "veja-article").json()
@@ -338,7 +338,7 @@ class TestRestSurface:
         assert "scrapper-extractor-veja-article.json" in disposition
 
     def test_export_filename_is_slugified_against_header_injection(
-        self, harness: tuple[ASGIClient, SQLiteDB]
+        self, harness: tuple[ASGIClient, PostgresDB]
     ) -> None:
         client, _ = harness
         created = self.create(client, 'a/b c"d').json()
@@ -347,11 +347,11 @@ class TestRestSurface:
         assert '"' not in disposition.split("filename=")[1][1:-1]
         assert "/" not in disposition.split("filename=")[1]
 
-    def test_export_unknown_extractor_is_404(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_export_unknown_extractor_is_404(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         assert client.request("GET", "/api/extractors/9999/export").status_code == 404
 
-    def test_export_all(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_export_all(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         self.create(client, "b-two", value="two.com")
         self.create(client, "a-one", value="one.com")
@@ -359,7 +359,7 @@ class TestRestSurface:
         assert response.status_code == 200
         assert [e["name"] for e in response.json()["extractors"]] == ["a-one", "b-two"]
 
-    def test_import_creates(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_import_creates(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         response = client.request(
             "POST",
@@ -369,7 +369,7 @@ class TestRestSurface:
         assert response.status_code == 200
         assert response.json()["created"] == 1
 
-    def test_import_conflict_with_fail_is_409(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_import_conflict_with_fail_is_409(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         self.create(client, "dup", value="d.com")
         response = client.request(
@@ -384,7 +384,7 @@ class TestRestSurface:
         assert response.status_code == 409
 
     def test_import_invalid_rule_is_422_and_persists_nothing(
-        self, harness: tuple[ASGIClient, SQLiteDB]
+        self, harness: tuple[ASGIClient, PostgresDB]
     ) -> None:
         client, _ = harness
         response = client.request(
@@ -398,7 +398,7 @@ class TestRestSurface:
         assert response.status_code == 422
         assert client.request("GET", "/api/extractors").json()["total"] == 0
 
-    def test_import_unknown_format_is_400(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_import_unknown_format_is_400(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         response = client.request(
             "POST",
@@ -407,7 +407,9 @@ class TestRestSurface:
         )
         assert response.status_code == 400
 
-    def test_rest_round_trip_export_then_import(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_rest_round_trip_export_then_import(
+        self, harness: tuple[ASGIClient, PostgresDB]
+    ) -> None:
         client, _ = harness
         self.create(client, "veja-article", value="veja.abril.com.br")
         exported = client.request("GET", "/api/extractors/export").json()

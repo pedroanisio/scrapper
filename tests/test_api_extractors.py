@@ -1,7 +1,7 @@
 """REST surface for extractor management: /api/extractors CRUD, dry run, results."""
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import httpx
@@ -12,7 +12,7 @@ from src.api import extractor_routes
 from src.api.routes import get_database
 from src.app import create_app
 from src.db.factory import DatabaseFactory
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.extraction.model import ExtractionResult
 
 RULE = 'extract "article" { field title = $("h1") | text | collapse | required }'
@@ -35,15 +35,15 @@ class ASGIClient:
 
 @pytest.fixture
 def harness(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[ASGIClient, SQLiteDB]]:
-    database = SQLiteDB(tmp_path / "api.db")
+    new_database: Callable[[], PostgresDB], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[ASGIClient, PostgresDB]]:
+    database = new_database()
     app = create_app()
 
     async def inline(function: object, *args: object, **kwargs: object) -> object:
         return function(*args, **kwargs)  # type: ignore[operator]
 
-    async def override_database() -> SQLiteDB:
+    async def override_database() -> PostgresDB:
         return database
 
     async def override_service() -> object:
@@ -66,7 +66,9 @@ def payload(name: str = "estadao", rule: str = RULE) -> dict[str, str]:
 
 
 class TestCreate:
-    def test_create_returns_201_with_definition(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_create_returns_201_with_definition(
+        self, harness: tuple[ASGIClient, PostgresDB]
+    ) -> None:
         client, _ = harness
         response = client.request("POST", "/api/extractors", json=payload())
         assert response.status_code == 201
@@ -78,7 +80,7 @@ class TestCreate:
         assert body["created_at"]
 
     def test_invalid_rule_is_422_with_line_detail(
-        self, harness: tuple[ASGIClient, SQLiteDB]
+        self, harness: tuple[ASGIClient, PostgresDB]
     ) -> None:
         client, _ = harness
         response = client.request(
@@ -89,20 +91,20 @@ class TestCreate:
         assert response.status_code == 422
         assert "line 1" in response.json()["detail"]
 
-    def test_unknown_scope_kind_is_422(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_unknown_scope_kind_is_422(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         bad = payload() | {"scope_kind": "galaxy"}
         response = client.request("POST", "/api/extractors", json=bad)
         assert response.status_code == 422
 
-    def test_duplicate_name_is_409(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_duplicate_name_is_409(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         assert client.request("POST", "/api/extractors", json=payload()).status_code == 201
         assert client.request("POST", "/api/extractors", json=payload()).status_code == 409
 
 
 class TestReadUpdateDelete:
-    def test_list_and_get(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_list_and_get(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         client.request("POST", "/api/extractors", json=payload())
         listing = client.request("GET", "/api/extractors")
@@ -111,7 +113,7 @@ class TestReadUpdateDelete:
         assert client.request("GET", "/api/extractors/1").status_code == 200
         assert client.request("GET", "/api/extractors/404").status_code == 404
 
-    def test_update_selective_fields(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_update_selective_fields(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         client.request("POST", "/api/extractors", json=payload())
         response = client.request(
@@ -123,7 +125,7 @@ class TestReadUpdateDelete:
         assert body["enabled"] is False
         assert body["scope_value"] == "estadao.com.br"
 
-    def test_update_error_mapping(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_update_error_mapping(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         client.request("POST", "/api/extractors", json=payload("one"))
         client.request("POST", "/api/extractors", json=payload("two"))
@@ -134,7 +136,7 @@ class TestReadUpdateDelete:
             == 422
         )
 
-    def test_delete(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_delete(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         client.request("POST", "/api/extractors", json=payload())
         assert client.request("DELETE", "/api/extractors/1").status_code == 204
@@ -144,7 +146,7 @@ class TestReadUpdateDelete:
 
 class TestDryRunAndResults:
     def test_dry_run_returns_records_and_coverage(
-        self, harness: tuple[ASGIClient, SQLiteDB]
+        self, harness: tuple[ASGIClient, PostgresDB]
     ) -> None:
         client, database = harness
         client.request("POST", "/api/extractors", json=payload())
@@ -161,7 +163,7 @@ class TestDryRunAndResults:
         assert body["rule_hash"]
 
     def test_dry_run_missing_capture_or_extractor_is_404(
-        self, harness: tuple[ASGIClient, SQLiteDB]
+        self, harness: tuple[ASGIClient, PostgresDB]
     ) -> None:
         client, database = harness
         client.request("POST", "/api/extractors", json=payload())
@@ -178,7 +180,7 @@ class TestDryRunAndResults:
             == 404
         )
 
-    def test_results_listing_for_capture(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_results_listing_for_capture(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, database = harness
         client.request("POST", "/api/extractors", json=payload())
         content_id = database.store_scrap("https://estadao.com.br/z", HTML)
@@ -201,7 +203,7 @@ class TestDryRunAndResults:
         assert rows[0]["records"] == {"title": "A Title"}
         assert rows[0]["extractor_id"] == 1
 
-    def test_openapi_exposes_new_paths(self, harness: tuple[ASGIClient, SQLiteDB]) -> None:
+    def test_openapi_exposes_new_paths(self, harness: tuple[ASGIClient, PostgresDB]) -> None:
         client, _ = harness
         paths = client.app.openapi()["paths"]
         assert "/api/extractors" in paths

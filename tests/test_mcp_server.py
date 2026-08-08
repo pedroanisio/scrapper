@@ -8,8 +8,8 @@ text it hands to agents.
 
 import asyncio
 import hashlib
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -17,7 +17,7 @@ import pytest
 
 from src.application.capture_use_cases import capture_and_store
 from src.db.factory import DatabaseFactory
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
 from src.domain.extraction.model import ExtractorDefinition, HxlRule, ScopeKind, UrlScope
 from src.mcp_server.server import TRUST_LABEL, build_server
@@ -57,11 +57,6 @@ EXPECTED_TOOLS = {
 
 
 @pytest.fixture
-def db_path(tmp_path: Path) -> Path:
-    return tmp_path / "mcp.db"
-
-
-@pytest.fixture
 def gateway() -> MagicMock:
     gateway = MagicMock()
     gateway.capture.return_value = CaptureObservation(
@@ -88,9 +83,13 @@ def interaction_gateway() -> MagicMock:
 
 
 @pytest.fixture
-def server(db_path: Path, gateway: MagicMock, interaction_gateway: MagicMock) -> Any:
+def server(
+    new_database: Callable[[], PostgresDB],
+    gateway: MagicMock,
+    interaction_gateway: MagicMock,
+) -> Any:
     return build_server(
-        database_provider=lambda: SQLiteDB(db_path),
+        database_provider=new_database,
         gateway_provider=lambda: gateway,
         interaction_gateway_provider=lambda: interaction_gateway,
     )
@@ -103,8 +102,10 @@ def call(server: Any, tool: str, args: dict[str, Any]) -> Any:
     return result
 
 
-def seed_scrap(db_path: Path, *, text: str | None = "extracted text") -> int:
-    db = SQLiteDB(db_path)
+def seed_scrap(
+    new_database: Callable[[], PostgresDB], *, text: str | None = "extracted text"
+) -> int:
+    db = new_database()
     content_id = db.store_scrap(URL, HTML)
     assert content_id is not None
     if text is not None:
@@ -113,8 +114,8 @@ def seed_scrap(db_path: Path, *, text: str | None = "extracted text") -> int:
     return content_id
 
 
-def seed_extractor(db_path: Path) -> int:
-    db = SQLiteDB(db_path)
+def seed_extractor(new_database: Callable[[], PostgresDB]) -> int:
+    db = new_database()
     extractors, _ = DatabaseFactory.extractor_repositories(db)
     extractor_id = extractors.add(
         ExtractorDefinition.create(
@@ -151,14 +152,17 @@ def test_scrape_url_queues_capture_without_rendering_or_returning_raw_html(
 
 
 def test_scrape_url_accepts_repeated_requests_as_independent_jobs(
-    server: Any, db_path: Path, gateway: MagicMock
+    new_database: Callable[[], PostgresDB],
+    server: Any,
+    new_database: Callable[[], PostgresDB],
+    gateway: MagicMock,
 ) -> None:
     first = call(server, "scrape_url", {"url": URL})
     second = call(server, "scrape_url", {"url": URL})
 
     assert first["status"] == second["status"] == "accepted"
     assert first["capture_id"] != second["capture_id"]
-    database = SQLiteDB(db_path)
+    database = new_database()
     events = database.list_pending_outbox_events(10)
     database.close()
     assert [event.topic for event in events] == [CAPTURE_QUEUE_TOPIC, CAPTURE_QUEUE_TOPIC]
@@ -177,8 +181,10 @@ def test_get_capture_returns_state_and_missing_raises(server: Any) -> None:
         call(server, "get_capture", {"capture_id": 9999})
 
 
-def test_search_captures_returns_summaries_without_content(server: Any, db_path: Path) -> None:
-    seed_scrap(db_path)
+def test_search_captures_returns_summaries_without_content(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    seed_scrap(new_database)
 
     result = call(server, "search_captures", {"url_contains": "estadao"})
 
@@ -193,9 +199,9 @@ def test_search_captures_returns_summaries_without_content(server: Any, db_path:
 
 
 def test_get_text_content_wraps_text_in_untrusted_provenance_envelope(
-    server: Any, db_path: Path
+    server: Any, new_database: Callable[[], PostgresDB]
 ) -> None:
-    content_id = seed_scrap(db_path)
+    content_id = seed_scrap(new_database)
 
     result = call(server, "get_text_content", {"content_id": content_id})
 
@@ -207,8 +213,10 @@ def test_get_text_content_wraps_text_in_untrusted_provenance_envelope(
     assert result["provenance"]["source_url"] == URL
 
 
-def test_get_text_content_slices_for_context_windows(server: Any, db_path: Path) -> None:
-    content_id = seed_scrap(db_path, text="0123456789")
+def test_get_text_content_slices_for_context_windows(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    content_id = seed_scrap(new_database, text="0123456789")
 
     result = call(
         server, "get_text_content", {"content_id": content_id, "start": 2, "max_chars": 3}
@@ -221,8 +229,10 @@ def test_get_text_content_slices_for_context_windows(server: Any, db_path: Path)
     assert result["truncated"] is True
 
 
-def test_get_text_content_missing_raises(server: Any, db_path: Path) -> None:
-    content_id = seed_scrap(db_path, text=None)
+def test_get_text_content_missing_raises(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    content_id = seed_scrap(new_database, text=None)
 
     with pytest.raises(Exception, match="not found"):
         call(server, "get_text_content", {"content_id": content_id})
@@ -230,8 +240,10 @@ def test_get_text_content_missing_raises(server: Any, db_path: Path) -> None:
         call(server, "get_text_content", {"content_id": 9999})
 
 
-def test_export_extractor_returns_a_single_entry_bundle(server: Any, db_path: Path) -> None:
-    extractor_id = seed_extractor(db_path)
+def test_export_extractor_returns_a_single_entry_bundle(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    extractor_id = seed_extractor(new_database)
 
     result = call(server, "export_extractor", {"extractor_id": extractor_id})
 
@@ -240,8 +252,10 @@ def test_export_extractor_returns_a_single_entry_bundle(server: Any, db_path: Pa
     assert "id" not in result["extractors"][0]
 
 
-def test_export_extractors_returns_every_definition(server: Any, db_path: Path) -> None:
-    seed_extractor(db_path)
+def test_export_extractors_returns_every_definition(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    seed_extractor(new_database)
 
     result = call(server, "export_extractors", {})
 
@@ -249,8 +263,10 @@ def test_export_extractors_returns_every_definition(server: Any, db_path: Path) 
     assert [e["name"] for e in result["extractors"]] == ["estadao-article"]
 
 
-def test_import_extractors_round_trips_through_mcp(server: Any, db_path: Path) -> None:
-    seed_extractor(db_path)
+def test_import_extractors_round_trips_through_mcp(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    seed_extractor(new_database)
     bundle = call(server, "export_extractors", {})
 
     report = call(server, "import_extractors", {"bundle": bundle})
@@ -258,7 +274,9 @@ def test_import_extractors_round_trips_through_mcp(server: Any, db_path: Path) -
     assert (report["created"], report["skipped"]) == (0, 1)
 
 
-def test_import_extractors_dry_run_persists_nothing(server: Any, db_path: Path) -> None:
+def test_import_extractors_dry_run_persists_nothing(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
     bundle = {
         "format": "scrapper.extractors/v1",
         "extractors": [
@@ -277,8 +295,10 @@ def test_import_extractors_dry_run_persists_nothing(server: Any, db_path: Path) 
     assert call(server, "list_extractors", {})["extractors"] == []
 
 
-def test_list_extractors_reports_definitions(server: Any, db_path: Path) -> None:
-    extractor_id = seed_extractor(db_path)
+def test_list_extractors_reports_definitions(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    extractor_id = seed_extractor(new_database)
 
     result = call(server, "list_extractors", {})
 
@@ -293,9 +313,11 @@ def test_list_extractors_reports_definitions(server: Any, db_path: Path) -> None
     ]
 
 
-def test_dry_run_extractor_executes_without_persisting(server: Any, db_path: Path) -> None:
-    extractor_id = seed_extractor(db_path)
-    content_id = seed_scrap(db_path)
+def test_dry_run_extractor_executes_without_persisting(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    extractor_id = seed_extractor(new_database)
+    content_id = seed_scrap(new_database)
 
     result = call(
         server,
@@ -309,10 +331,12 @@ def test_dry_run_extractor_executes_without_persisting(server: Any, db_path: Pat
     assert stored["results"] == []
 
 
-def test_get_extraction_results_returns_stored_records(server: Any, db_path: Path) -> None:
-    extractor_id = seed_extractor(db_path)
-    content_id = seed_scrap(db_path)
-    db = SQLiteDB(db_path)
+def test_get_extraction_results_returns_stored_records(
+    new_database: Callable[[], PostgresDB], server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    extractor_id = seed_extractor(new_database)
+    content_id = seed_scrap(new_database)
+    db = new_database()
     from src.domain.extraction.model import ExtractionResult
 
     _, results = DatabaseFactory.extractor_repositories(db)
@@ -337,7 +361,9 @@ def test_get_extraction_results_returns_stored_records(server: Any, db_path: Pat
     assert result["provenance"]["trust"] == TRUST_LABEL
 
 
-def test_get_capture_reports_persisted_unresolved_subresources(db_path: Path) -> None:
+def test_get_capture_reports_persisted_unresolved_subresources(
+    new_database: Callable[[], PostgresDB],
+) -> None:
     """Dead third-party hosts are visible to agents but do not fail the capture."""
     dead = ("https://globo-ab.globo.com/v2/selected-alternatives",)
     gateway = MagicMock()
@@ -354,10 +380,10 @@ def test_get_capture_reports_persisted_unresolved_subresources(db_path: Path) ->
         etag='W/"edition-7"',
         last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
     )
-    database = SQLiteDB(db_path)
+    database = new_database()
     captured = capture_and_store(URL, database=database, gateway=gateway)
     database.close()
-    server = build_server(database_provider=lambda: SQLiteDB(db_path))
+    server = build_server(database_provider=new_database)
 
     result = call(server, "get_capture", {"capture_id": captured.capture.id})
 
@@ -375,8 +401,8 @@ def test_get_capture_returns_empty_unresolved_list_before_rendering(server: Any)
     assert result["unresolved_resources"] == []
 
 
-def seed_challenged_capture(db_path: Path) -> int:
-    database = SQLiteDB(db_path)
+def seed_challenged_capture(new_database: Callable[[], PostgresDB]) -> int:
+    database = new_database()
     capture = database.create_capture(URL)
     database.transition_capture(capture.id, CaptureState.NAVIGATING)
     database.transition_capture(
@@ -391,9 +417,9 @@ def seed_challenged_capture(db_path: Path) -> int:
 
 
 def test_mcp_interaction_tools_start_and_inspect_without_replaying_viewer_url(
-    server: Any, db_path: Path
+    server: Any, new_database: Callable[[], PostgresDB]
 ) -> None:
-    capture_id = seed_challenged_capture(db_path)
+    capture_id = seed_challenged_capture(new_database)
 
     started = call(server, "start_capture_interaction", {"capture_id": capture_id})
     inspected = call(server, "get_interaction_session", {"session_id": started["session_id"]})
@@ -405,9 +431,9 @@ def test_mcp_interaction_tools_start_and_inspect_without_replaying_viewer_url(
 
 
 def test_mcp_resolve_interaction_enters_capture_pipeline(
-    server: Any, db_path: Path, interaction_gateway: MagicMock
+    server: Any, new_database: Callable[[], PostgresDB], interaction_gateway: MagicMock
 ) -> None:
-    capture_id = seed_challenged_capture(db_path)
+    capture_id = seed_challenged_capture(new_database)
     session_id = call(server, "start_capture_interaction", {"capture_id": capture_id})["session_id"]
     interaction_gateway.snapshot.return_value = CaptureObservation(
         outcome=CaptureOutcome.CAPTURED,
@@ -426,8 +452,10 @@ def test_mcp_resolve_interaction_enters_capture_pipeline(
     assert resolved["content_id"] > 0
 
 
-def test_mcp_cancel_interaction_closes_workflow(server: Any, db_path: Path) -> None:
-    capture_id = seed_challenged_capture(db_path)
+def test_mcp_cancel_interaction_closes_workflow(
+    server: Any, new_database: Callable[[], PostgresDB]
+) -> None:
+    capture_id = seed_challenged_capture(new_database)
     session_id = call(server, "start_capture_interaction", {"capture_id": capture_id})["session_id"]
 
     cancelled = call(server, "cancel_capture_interaction", {"session_id": session_id})

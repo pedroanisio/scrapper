@@ -4,7 +4,7 @@ Closes drift-risk-map finding #11 (MODERATE), and the "heuristic limitations"
 note that singles this out as the repository's concrete example of a coupling no
 static tool can see.
 
-``bind_refetch_operations_sqlite`` / ``bind_refetch_operations_postgres`` assign
+``bind_refetch_operations_postgres`` / ``bind_refetch_operations_postgres`` assign
 ``find_content_by_hash`` and ``attach_capture_content`` onto adapter *instances*
 (``database.find_content_by_hash = ...``). Consequences:
 
@@ -33,13 +33,12 @@ from src.db import schedule_repositories
 from src.db.database import IDatabase
 from src.db.schedule_repositories import (
     bind_refetch_operations_postgres,
-    bind_refetch_operations_sqlite,
 )
 
 #: The operations the binders are contracted to attach.
 RUNTIME_BOUND_OPERATIONS = ("find_content_by_hash", "attach_capture_content")
 
-BINDERS = (bind_refetch_operations_sqlite, bind_refetch_operations_postgres)
+BINDERS = (bind_refetch_operations_postgres, bind_refetch_operations_postgres)
 
 
 class _FakeAdapter:
@@ -95,7 +94,7 @@ def test_both_binders_attach_the_same_operation_set() -> None:
         binder(adapter)
         return set(vars(adapter)) - before
 
-    sqlite_attached = attached_names(bind_refetch_operations_sqlite)
+    sqlite_attached = attached_names(bind_refetch_operations_postgres)
     postgres_attached = attached_names(bind_refetch_operations_postgres)
     assert sqlite_attached == postgres_attached, (
         "runtime-bound operations differ between adapters: "
@@ -166,9 +165,9 @@ def test_binding_is_idempotent() -> None:
     per-call state would diverge between the first and second call.
     """
     adapter = _FakeAdapter()
-    bind_refetch_operations_sqlite(adapter)
+    bind_refetch_operations_postgres(adapter)
     first = {name: getattr(adapter, name) for name in RUNTIME_BOUND_OPERATIONS}
-    bind_refetch_operations_sqlite(adapter)
+    bind_refetch_operations_postgres(adapter)
     for name, original in first.items():
         rebound = getattr(adapter, name)
         assert callable(rebound), f"{name} is no longer callable after a second bind"

@@ -6,6 +6,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -687,3 +688,69 @@ def test_classify_rendered_page_does_not_flag_an_article_that_mentions_aws_waf()
     )
 
     assert observation.outcome is CaptureOutcome.CAPTURED
+
+
+def test_challenge_observation_retains_a_screenshot_as_evidence() -> None:
+    """A discarded challenge body leaves nothing to look at.
+
+    classify_rendered_page drops the HTML of an interstitial (correctly — it is
+    not the document), but that also destroys the only evidence of what blocked
+    us. A screenshot is the evidence that survives the body being dropped.
+    """
+    shot = b"\x89PNG\r\n\x1a\n" + b"fake"
+
+    observation = classify_rendered_page(
+        requested_url="https://arstechnica.com/",
+        final_url="https://arstechnica.com/",
+        title="",
+        content=_AWS_WAF_CHALLENGE,
+        elapsed_seconds=1.2,
+        screenshot=shot,
+    )
+
+    assert observation.outcome is CaptureOutcome.CHALLENGE_DETECTED
+    assert observation.content is None, "challenge body must still be discarded"
+    assert observation.screenshot == shot, "evidence of the block was thrown away"
+
+
+def test_successful_observation_does_not_retain_a_screenshot_by_default() -> None:
+    """Screenshots are failure evidence, not a per-capture cost on the happy
+    path — a successful capture already has its HTML."""
+    observation = classify_rendered_page(
+        requested_url="https://example.com/",
+        final_url="https://example.com/",
+        title="Fine",
+        content="<html><body><h1>Fine</h1></body></html>",
+        elapsed_seconds=0.2,
+        screenshot=b"\x89PNG\r\n\x1a\nfake",
+    )
+
+    assert observation.outcome is CaptureOutcome.CAPTURED
+    assert observation.screenshot is None
+
+
+def test_grab_screenshot_never_lets_evidence_collection_break_a_capture() -> None:
+    """A driver that cannot screenshot must still produce a capture.
+
+    Evidence is a diagnostic aid; if collecting it could raise, a transient
+    driver quirk would turn a successful capture into a failure.
+    """
+    from src.services.capture import grab_screenshot
+
+    exploding = SimpleNamespace(get_screenshot_as_png=MagicMock(side_effect=RuntimeError("boom")))
+
+    assert grab_screenshot(exploding) is None
+    assert grab_screenshot(None) is None
+    assert grab_screenshot(SimpleNamespace()) is None
+
+
+def test_grab_screenshot_drops_an_implausibly_large_image() -> None:
+    from src.services.capture import _MAX_SCREENSHOT_BYTES, grab_screenshot
+
+    huge = SimpleNamespace(
+        get_screenshot_as_png=MagicMock(return_value=b"x" * (_MAX_SCREENSHOT_BYTES + 1))
+    )
+    fine = SimpleNamespace(get_screenshot_as_png=MagicMock(return_value=b"\x89PNG\r\n\x1a\n"))
+
+    assert grab_screenshot(huge) is None
+    assert grab_screenshot(fine) == b"\x89PNG\r\n\x1a\n"

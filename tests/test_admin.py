@@ -2,6 +2,7 @@ import io
 import json
 import sqlite3
 import urllib.error
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -10,17 +11,17 @@ from flask import Flask
 from flask.testing import FlaskClient
 
 import src.admin.app as admin_module
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CaptureState
 from src.services.capture import CaptureOutcome
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> Flask:
+def app(new_database: Callable[[], PostgresDB], tmp_path: Path) -> Flask:
     application = admin_module.create_app()
     application.config.update(
         TESTING=True,
-        DB_PROVIDER=lambda: SQLiteDB(tmp_path / "admin.db"),
+        DB_PROVIDER=new_database,
     )
     return application
 
@@ -31,8 +32,10 @@ def client(app: Flask) -> FlaskClient:
 
 
 @pytest.fixture
-def seeded_ids(tmp_path: Path, app: Flask) -> tuple[int, int]:
-    database = SQLiteDB(tmp_path / "admin.db")
+def seeded_ids(
+    new_database: Callable[[], PostgresDB], tmp_path: Path, app: Flask
+) -> tuple[int, int]:
+    database = new_database()
     first = database.store_scrap("https://example.com/a", "<h1>A</h1>")
     second = database.store_scrap("https://other.test/b", "<h1>B</h1>")
     assert first is not None and second is not None
@@ -97,7 +100,10 @@ def test_delete_missing_scrap_flashes_error(client: FlaskClient) -> None:
 
 
 def test_requeue_persists_outbox_event_and_resets_state(
-    client: FlaskClient, seeded_ids: tuple[int, int], tmp_path: Path
+    new_database: Callable[[], PostgresDB],
+    client: FlaskClient,
+    seeded_ids: tuple[int, int],
+    tmp_path: Path,
 ) -> None:
     first, _ = seeded_ids
 
@@ -105,7 +111,7 @@ def test_requeue_persists_outbox_event_and_resets_state(
 
     assert response.status_code == 200
     assert b"durably queued" in response.data
-    database = SQLiteDB(tmp_path / "admin.db")
+    database = new_database()
     capture = database.get_capture_for_scrap(first)
     events = database.list_pending_outbox_events(10)
     database.close()
@@ -120,10 +126,10 @@ def test_requeue_reports_transaction_failure(
 ) -> None:
     first, _ = seeded_ids
 
-    def explode(_self: SQLiteDB, content_id: int) -> None:
+    def explode(_self: PostgresDB, content_id: int) -> None:
         raise sqlite3.OperationalError(f"cannot queue {content_id}")
 
-    monkeypatch.setattr(SQLiteDB, "enqueue_extraction", explode)
+    monkeypatch.setattr(PostgresDB, "enqueue_extraction", explode)
 
     response = client.post(f"/scraps/{first}/requeue", follow_redirects=True)
 
@@ -131,10 +137,13 @@ def test_requeue_reports_transaction_failure(
 
 
 def test_scrape_form_submits_to_api(
-    client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    new_database: Callable[[], PostgresDB],
+    client: FlaskClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     submitted: list[str] = []
-    database = SQLiteDB(tmp_path / "admin.db")
+    database = new_database()
     capture = database.create_capture("https://example.com")
     database.close()
 
@@ -296,9 +305,9 @@ def test_submit_scrape_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_capture_status_offers_manual_novnc_only_for_challenge(
-    client: FlaskClient, tmp_path: Path
+    new_database: Callable[[], PostgresDB], client: FlaskClient, tmp_path: Path
 ) -> None:
-    database = SQLiteDB(tmp_path / "admin.db")
+    database = new_database()
     capture = database.create_capture("https://example.com/challenge")
     database.transition_capture(capture.id, CaptureState.NAVIGATING)
     database.transition_capture(
@@ -318,9 +327,12 @@ def test_capture_status_offers_manual_novnc_only_for_challenge(
 
 
 def test_admin_start_interaction_renders_return_once_viewer_url(
-    client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    new_database: Callable[[], PostgresDB],
+    client: FlaskClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    database = SQLiteDB(tmp_path / "admin.db")
+    database = new_database()
     capture = database.create_capture("https://example.com/challenge")
     database.transition_capture(capture.id, CaptureState.NAVIGATING)
     database.transition_capture(capture.id, CaptureState.AWAITING_HUMAN)
@@ -417,12 +429,14 @@ HXL_RULE = 'extract "article" { field title = $("h1") | text | collapse | requir
 
 
 @pytest.fixture
-def extractor_scrap(tmp_path: Path, app: Flask) -> tuple[int, int]:
+def extractor_scrap(
+    new_database: Callable[[], PostgresDB], tmp_path: Path, app: Flask
+) -> tuple[int, int]:
     """Returns (extractor_id, scrap_id) with a live extractor matching the scrap URL."""
     from src.db.factory import DatabaseFactory
     from src.domain.extraction.model import ExtractorDefinition, HxlRule, ScopeKind, UrlScope
 
-    database = SQLiteDB(tmp_path / "admin.db")
+    database = new_database()
     extractors, _ = DatabaseFactory.extractor_repositories(database)
     extractor_id = extractors.add(
         ExtractorDefinition.create(
@@ -437,11 +451,13 @@ def extractor_scrap(tmp_path: Path, app: Flask) -> tuple[int, int]:
     return extractor_id, scrap_id
 
 
-def _store_result(tmp_path: Path, scrap_id: int, extractor_id: int) -> None:
+def _store_result(
+    new_database: Callable[[], PostgresDB], tmp_path: Path, scrap_id: int, extractor_id: int
+) -> None:
     from src.db.factory import DatabaseFactory
     from src.domain.extraction.model import ExtractionResult
 
-    database = SQLiteDB(tmp_path / "admin.db")
+    database = new_database()
     _, results = DatabaseFactory.extractor_repositories(database)
     results.upsert(
         ExtractionResult(
@@ -537,11 +553,14 @@ def test_scrap_detail_places_extractor_data_above_extracted_text(
 
 
 def test_scrap_detail_collapses_extracted_text_into_a_disclosure(
-    client: FlaskClient, tmp_path: Path, extractor_scrap: tuple[int, int]
+    new_database: Callable[[], PostgresDB],
+    client: FlaskClient,
+    tmp_path: Path,
+    extractor_scrap: tuple[int, int],
 ) -> None:
     extractor_id, scrap_id = extractor_scrap
     _store_result(tmp_path, scrap_id, extractor_id)
-    database = SQLiteDB(tmp_path / "admin.db")
+    database = new_database()
     database.store_extracted_text(scrap_id, "A Title")
     database.close()
 

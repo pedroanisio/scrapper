@@ -30,11 +30,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 
 POSTGRES_SOURCES = (Path("src/db/postgres_db.py"), Path("src/db/migrations.py"))
 
@@ -65,9 +66,11 @@ def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
     return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
-def _fresh_schema_columns(tmp_path: Path, table: str) -> set[str]:
+def _fresh_schema_columns(
+    new_database: Callable[[], PostgresDB], tmp_path: Path, table: str
+) -> set[str]:
     """Columns a brand-new database gets for ``table``."""
-    database = SQLiteDB(str(tmp_path / "fresh.db"))
+    database = new_database()
     try:
         return _table_columns(database.connection, table)
     finally:
@@ -84,7 +87,9 @@ def test_fresh_schema_is_discoverable(tmp_path: Path) -> None:
     )
 
 
-def test_existing_database_converges_to_fresh_schema(tmp_path: Path) -> None:
+def test_existing_database_converges_to_fresh_schema(
+    new_database: Callable[[], PostgresDB], tmp_path: Path
+) -> None:
     """An older database reopened by the current adapter must gain every new column.
 
     This is the regression test for a forgotten backfill. It creates
@@ -121,7 +126,7 @@ def test_existing_database_converges_to_fresh_schema(tmp_path: Path) -> None:
         legacy.close()
 
     # Reopening through the adapter must run whatever upgrade logic exists.
-    upgraded = SQLiteDB(str(database_path))
+    upgraded = new_database()
     try:
         upgraded_columns = _table_columns(upgraded.connection, "capture_jobs")
     finally:
@@ -137,7 +142,9 @@ def test_existing_database_converges_to_fresh_schema(tmp_path: Path) -> None:
     )
 
 
-def test_existing_database_remains_writable_after_upgrade(tmp_path: Path) -> None:
+def test_existing_database_remains_writable_after_upgrade(
+    new_database: Callable[[], PostgresDB], tmp_path: Path
+) -> None:
     """The upgraded table must accept a write, proving the backfill is usable.
 
     A column added as ``NOT NULL`` without a default cannot be backfilled onto a
@@ -173,12 +180,12 @@ def test_existing_database_remains_writable_after_upgrade(tmp_path: Path) -> Non
     finally:
         legacy.close()
 
-    upgraded = SQLiteDB(str(database_path))
+    upgraded = new_database()
     try:
         count = upgraded.connection.execute("SELECT COUNT(*) FROM capture_jobs").fetchone()[0]
         assert count == 1, "pre-existing row was lost during the upgrade"
         # A second open must be idempotent — re-running the backfill must not fail.
-        reopened = SQLiteDB(str(database_path))
+        reopened = new_database()
         reopened.close()
     finally:
         upgraded.close()
@@ -293,19 +300,20 @@ def test_postgres_migration_runner_serializes_parallel_service_startup() -> None
 
 
 @pytest.mark.parametrize("table", ["capture_jobs", "scraps", "capture_transitions"])
-def test_reopening_a_fresh_database_is_idempotent(tmp_path: Path, table: str) -> None:
+def test_reopening_a_fresh_database_is_idempotent(
+    new_database: Callable[[], PostgresDB], tmp_path: Path, table: str
+) -> None:
     """Constructing the adapter twice must not change the schema.
 
     Startup-time DDL runs on every boot; a non-idempotent statement would make
     the second container start diverge from the first.
     """
-    path = str(tmp_path / "idempotent.db")
-    first = SQLiteDB(path)
+    first = new_database()
     try:
         first_columns = _table_columns(first.connection, table)
     finally:
         first.close()
-    second = SQLiteDB(path)
+    second = new_database()
     try:
         second_columns = _table_columns(second.connection, table)
     finally:

@@ -8,14 +8,16 @@ controls are one policy.
 """
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from src.services.crawl_policy import (
     CrawlPolicy,
     DomainConcurrencyLimiter,
-    SqliteCrawlLedger,
+    PostgresCrawlLedger,
     registrable_domain,
 )
 from src.services.telemetry import metrics
@@ -42,8 +44,8 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
-def ledger(tmp_path: Path) -> SqliteCrawlLedger:
-    return SqliteCrawlLedger(tmp_path / "crawl.db")
+def ledger(ledger_connection_factory: Callable[[], Any]) -> PostgresCrawlLedger:
+    return PostgresCrawlLedger(ledger_connection_factory)
 
 
 # -- domain identity ---------------------------------------------------------
@@ -73,7 +75,7 @@ def test_registrable_domain_handles_hosts_without_a_public_suffix() -> None:
 
 
 def test_first_request_to_a_domain_is_not_delayed(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     policy = CrawlPolicy(ledger=ledger, default_delay=5.0, clock=clock.time, sleeper=clock.sleep)
 
@@ -84,7 +86,7 @@ def test_first_request_to_a_domain_is_not_delayed(
 
 
 def test_second_request_to_the_same_domain_waits_the_remaining_delay(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     policy = CrawlPolicy(ledger=ledger, default_delay=5.0, clock=clock.time, sleeper=clock.sleep)
     policy.wait_for_turn("https://example.org/first")
@@ -97,7 +99,7 @@ def test_second_request_to_the_same_domain_waits_the_remaining_delay(
 
 
 def test_nonzero_crawl_wait_is_recorded_as_a_metric(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     metrics.reset()
     try:
@@ -117,7 +119,7 @@ def test_nonzero_crawl_wait_is_recorded_as_a_metric(
 
 
 def test_no_wait_once_the_delay_has_already_elapsed(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     policy = CrawlPolicy(ledger=ledger, default_delay=5.0, clock=clock.time, sleeper=clock.sleep)
     policy.wait_for_turn("https://example.org/first")
@@ -128,7 +130,7 @@ def test_no_wait_once_the_delay_has_already_elapsed(
 
 
 def test_different_domains_do_not_delay_each_other(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     policy = CrawlPolicy(ledger=ledger, default_delay=5.0, clock=clock.time, sleeper=clock.sleep)
     policy.wait_for_turn("https://example.org/a")
@@ -138,7 +140,7 @@ def test_different_domains_do_not_delay_each_other(
 
 
 def test_subdomains_of_one_site_share_the_delay(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     policy = CrawlPolicy(ledger=ledger, default_delay=5.0, clock=clock.time, sleeper=clock.sleep)
     policy.wait_for_turn("https://valor.globo.com/a")
@@ -147,7 +149,7 @@ def test_subdomains_of_one_site_share_the_delay(
     assert policy.wait_for_turn("https://g1.globo.com/b") == pytest.approx(4.0)
 
 
-def test_a_zero_delay_disables_pacing(ledger: SqliteCrawlLedger, clock: FakeClock) -> None:
+def test_a_zero_delay_disables_pacing(ledger: PostgresCrawlLedger, clock: FakeClock) -> None:
     policy = CrawlPolicy(ledger=ledger, default_delay=0.0, clock=clock.time, sleeper=clock.sleep)
     policy.wait_for_turn("https://example.org/a")
 
@@ -156,7 +158,7 @@ def test_a_zero_delay_disables_pacing(ledger: SqliteCrawlLedger, clock: FakeCloc
 
 
 def test_a_site_specific_delay_overrides_the_default(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     """Leaves room for a robots.txt Crawl-delay to be supplied later (#2)."""
     policy = CrawlPolicy(
@@ -176,21 +178,23 @@ def test_a_site_specific_delay_overrides_the_default(
 
 
 def test_the_ledger_persists_across_policy_instances(
-    ledger: SqliteCrawlLedger, tmp_path: Path, clock: FakeClock
+    ledger: PostgresCrawlLedger,
+    ledger_connection_factory: Callable[[], Any],
+    clock: FakeClock,
 ) -> None:
     """Workers are separate processes; an in-memory timer would not pace them."""
     first = CrawlPolicy(ledger=ledger, default_delay=5.0, clock=clock.time, sleeper=clock.sleep)
     first.wait_for_turn("https://example.org/a")
     clock.now += 1.0
 
-    reopened = SqliteCrawlLedger(tmp_path / "crawl.db")
+    reopened = PostgresCrawlLedger(ledger_connection_factory)
     second = CrawlPolicy(ledger=reopened, default_delay=5.0, clock=clock.time, sleeper=clock.sleep)
 
     assert second.wait_for_turn("https://example.org/b") == pytest.approx(4.0)
 
 
 def test_the_ledger_records_the_time_the_turn_was_taken_not_requested(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     """After waiting, the next turn is measured from the end of the wait."""
     policy = CrawlPolicy(ledger=ledger, default_delay=5.0, clock=clock.time, sleeper=clock.sleep)
@@ -201,12 +205,11 @@ def test_the_ledger_records_the_time_the_turn_was_taken_not_requested(
 
 
 def test_atomic_reservations_assign_distinct_turns_across_policy_instances(
-    tmp_path: Path, clock: FakeClock
+    ledger_connection_factory: Callable[[], Any], clock: FakeClock
 ) -> None:
     """Two processes racing at one timestamp must not reserve the same turn."""
-    path = tmp_path / "shared-crawl.db"
-    first = SqliteCrawlLedger(path)
-    second = SqliteCrawlLedger(path)
+    first = PostgresCrawlLedger(ledger_connection_factory)
+    second = PostgresCrawlLedger(ledger_connection_factory)
 
     first_turn = first.reserve_fetch("example.org", requested_at=clock.time(), delay=5.0)
     second_turn = second.reserve_fetch("example.org", requested_at=clock.time(), delay=5.0)
@@ -218,21 +221,24 @@ def test_atomic_reservations_assign_distinct_turns_across_policy_instances(
 # -- robots Crawl-delay directive channel ------------------------------------
 
 
-def test_crawl_delay_directive_absent_by_default(ledger: SqliteCrawlLedger) -> None:
+def test_crawl_delay_directive_absent_by_default(ledger: PostgresCrawlLedger) -> None:
     assert ledger.get_crawl_delay("example.com") is None
 
 
-def test_crawl_delay_directive_roundtrips_and_upserts(ledger: SqliteCrawlLedger) -> None:
+def test_crawl_delay_directive_roundtrips_and_upserts(ledger: PostgresCrawlLedger) -> None:
     ledger.set_crawl_delay("example.com", 7.0)
     assert ledger.get_crawl_delay("example.com") == pytest.approx(7.0)
     ledger.set_crawl_delay("example.com", 3.0)
     assert ledger.get_crawl_delay("example.com") == pytest.approx(3.0)
 
 
-def test_crawl_delay_directive_is_shared_across_ledger_instances(tmp_path: Path) -> None:
-    path = tmp_path / "shared.db"
-    SqliteCrawlLedger(path).set_crawl_delay("example.com", 4.0)
-    assert SqliteCrawlLedger(path).get_crawl_delay("example.com") == pytest.approx(4.0)
+def test_crawl_delay_directive_is_shared_across_ledger_instances(
+    ledger_connection_factory: Callable[[], Any],
+) -> None:
+    PostgresCrawlLedger(ledger_connection_factory).set_crawl_delay("example.com", 4.0)
+    assert PostgresCrawlLedger(ledger_connection_factory).get_crawl_delay(
+        "example.com"
+    ) == pytest.approx(4.0)
 
 
 def test_capture_worker_policy_honors_the_stricter_of_default_and_robots_delay(
@@ -260,7 +266,7 @@ def test_capture_worker_policy_honors_the_stricter_of_default_and_robots_delay(
 # -- #3 concurrency limit ----------------------------------------------------
 
 
-def test_concurrency_limiter_admits_up_to_the_limit(ledger: SqliteCrawlLedger) -> None:
+def test_concurrency_limiter_admits_up_to_the_limit(ledger: PostgresCrawlLedger) -> None:
     limiter = DomainConcurrencyLimiter(max_per_domain=2)
 
     with limiter.slot("https://example.org/a"), limiter.slot("https://example.org/b"):
@@ -268,7 +274,7 @@ def test_concurrency_limiter_admits_up_to_the_limit(ledger: SqliteCrawlLedger) -
 
 
 def test_concurrency_limiter_blocks_the_request_over_the_limit(
-    ledger: SqliteCrawlLedger,
+    ledger: PostgresCrawlLedger,
 ) -> None:
     limiter = DomainConcurrencyLimiter(max_per_domain=1)
     admitted = threading.Event()
@@ -299,7 +305,7 @@ def test_concurrency_limiter_blocks_the_request_over_the_limit(
     assert third_entered.is_set()
 
 
-def test_concurrency_limiter_scopes_slots_per_domain(ledger: SqliteCrawlLedger) -> None:
+def test_concurrency_limiter_scopes_slots_per_domain(ledger: PostgresCrawlLedger) -> None:
     limiter = DomainConcurrencyLimiter(max_per_domain=1)
 
     with limiter.slot("https://example.org/a"), limiter.slot("https://other.test/a"):
@@ -308,7 +314,7 @@ def test_concurrency_limiter_scopes_slots_per_domain(ledger: SqliteCrawlLedger) 
 
 
 def test_concurrency_slot_is_released_even_when_the_capture_raises(
-    ledger: SqliteCrawlLedger,
+    ledger: PostgresCrawlLedger,
 ) -> None:
     limiter = DomainConcurrencyLimiter(max_per_domain=1)
 
@@ -323,7 +329,7 @@ def test_concurrency_slot_is_released_even_when_the_capture_raises(
         assert limiter.in_flight("example.org") == 1
 
 
-def test_a_zero_or_negative_limit_means_unlimited(ledger: SqliteCrawlLedger) -> None:
+def test_a_zero_or_negative_limit_means_unlimited(ledger: PostgresCrawlLedger) -> None:
     limiter = DomainConcurrencyLimiter(max_per_domain=0)
 
     with limiter.slot("https://example.org/a"), limiter.slot("https://example.org/b"):
@@ -331,7 +337,7 @@ def test_a_zero_or_negative_limit_means_unlimited(ledger: SqliteCrawlLedger) -> 
 
 
 def test_shared_ledger_serializes_slots_across_limiter_instances(
-    ledger: SqliteCrawlLedger,
+    ledger: PostgresCrawlLedger,
 ) -> None:
     first = DomainConcurrencyLimiter(max_per_domain=1, ledger=ledger, lease_ttl=5.0)
     second = DomainConcurrencyLimiter(max_per_domain=1, ledger=ledger, lease_ttl=5.0)
@@ -362,7 +368,7 @@ def test_shared_ledger_serializes_slots_across_limiter_instances(
 
 
 def test_expired_shared_slot_is_recovered_after_worker_crash(
-    ledger: SqliteCrawlLedger, clock: FakeClock
+    ledger: PostgresCrawlLedger, clock: FakeClock
 ) -> None:
     assert (
         ledger.try_acquire_slot(

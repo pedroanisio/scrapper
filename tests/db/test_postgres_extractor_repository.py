@@ -20,6 +20,7 @@ from src.db.extractor_repositories import (
     PostgresExtractionResultRepository,
     PostgresExtractorRepository,
 )
+from src.db.postgres_db import PostgresDB
 from src.domain.extraction.model import DuplicateExtractorName, ExtractionResult
 from tests.db.contract import ExtractorRepositoryContract, RepoHarness, make_definition
 
@@ -134,7 +135,6 @@ def harness() -> Iterator[RepoHarness]:
     dsn = os.environ.get("PG_CONTRACT_DSN")
     if not dsn:
         pytest.skip("PG_CONTRACT_DSN not set; live Postgres contract run skipped")
-    from src.db.postgres_db import PostgresDB
 
     connection = psycopg.connect(dsn, autocommit=True)
     db = PostgresDB(connection=connection)

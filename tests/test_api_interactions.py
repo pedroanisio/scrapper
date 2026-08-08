@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ import src.api.interaction_routes as interaction_routes
 from src.api.interaction_routes import get_interaction_database, get_interaction_gateway
 from src.app import create_app
 from src.config import Settings
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CaptureState
 from src.domain.interaction_session import InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
@@ -46,9 +47,9 @@ class ASGIClient:
 
 @pytest.fixture
 def interaction_api(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[ASGIClient, SQLiteDB, MagicMock, dict[str, str]]:
-    database = SQLiteDB(tmp_path / "api-interactions.db")
+    new_database: Callable[[], PostgresDB], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[ASGIClient, PostgresDB, MagicMock, dict[str, str]]:
+    database = new_database()
     gateway = MagicMock()
     gateway.start.side_effect = lambda session_id, _url, **_options: ProvisionedInteraction(
         session_id=session_id,
@@ -59,7 +60,7 @@ def interaction_api(
         Settings(interaction_operator_token="fixture-operator-token", _env_file=None)
     )
 
-    async def database_dependency() -> SQLiteDB:
+    async def database_dependency() -> PostgresDB:
         return database
 
     async def gateway_dependency() -> MagicMock:
@@ -78,7 +79,7 @@ def interaction_api(
 
 
 def challenged_capture(
-    database: SQLiteDB, state: CaptureState = CaptureState.AWAITING_HUMAN
+    database: PostgresDB, state: CaptureState = CaptureState.AWAITING_HUMAN
 ) -> int:
     capture = database.create_capture(URL)
     database.transition_capture(capture.id, CaptureState.NAVIGATING)

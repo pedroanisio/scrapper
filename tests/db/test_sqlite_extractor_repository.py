@@ -1,22 +1,22 @@
 """SQLite binding of the extraction repository contract suite."""
 
 import itertools
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from src.db.extractor_repositories import (
-    SqliteExtractionResultRepository,
-    SqliteExtractorRepository,
+    PostgresExtractionResultRepository,
+    PostgresExtractorRepository,
 )
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from tests.db.contract import ExtractorRepositoryContract, RepoHarness
 
 
 @pytest.fixture
-def harness(tmp_path: Path) -> Iterator[RepoHarness]:
-    db = SQLiteDB(tmp_path / "contract.db")
+def harness(new_database: Callable[[], PostgresDB], tmp_path: Path) -> Iterator[RepoHarness]:
+    db = new_database()
     counter = itertools.count()
 
     def make_scrap() -> int:
@@ -29,13 +29,13 @@ def harness(tmp_path: Path) -> Iterator[RepoHarness]:
         assert db.delete_scrap(scrap_id)
 
     yield RepoHarness(
-        extractors=SqliteExtractorRepository(db.connection),
-        results=SqliteExtractionResultRepository(db.connection),
+        extractors=PostgresExtractorRepository(db.connection),
+        results=PostgresExtractionResultRepository(db.connection),
         make_scrap=make_scrap,
         delete_scrap=delete_scrap,
     )
     db.close()
 
 
-class TestSqliteExtractorRepository(ExtractorRepositoryContract):
+class TestPostgresExtractorRepository(ExtractorRepositoryContract):
     """Runs the shared contract against the SQLite adapter."""

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,7 +10,7 @@ import pytest
 
 from src.application.crawl import CrawlExpansion, expand_crawl, start_crawl
 from src.db.crawl_repositories import build_crawl_repository, ensure_crawl_schema
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CaptureState
 from src.domain.crawl_job import CrawlState
 from src.domain.scoping import ScopeKind, UrlScope
@@ -21,18 +21,18 @@ SCOPE = UrlScope(ScopeKind.DOMAIN, "example.com")
 
 
 @pytest.fixture
-def db(tmp_path: Path) -> Iterator[SQLiteDB]:
-    database = SQLiteDB(tmp_path / "crawl.db")
+def db(new_database: Callable[[], PostgresDB], tmp_path: Path) -> Iterator[PostgresDB]:
+    database = new_database()
     ensure_crawl_schema(database)
     yield database
     database.close()
 
 
-def _repo(db: SQLiteDB):  # type: ignore[no-untyped-def]
+def _repo(db: PostgresDB):  # type: ignore[no-untyped-def]
     return build_crawl_repository(db)
 
 
-def _capture_page(db: SQLiteDB, crawl_id: int, url: str, html: str, depth: int) -> int:
+def _capture_page(db: PostgresDB, crawl_id: int, url: str, html: str, depth: int) -> int:
     """Drive a URL to CAPTURED with stored HTML and admit it to the frontier."""
     capture, _ = db.enqueue_capture(url)
     db.transition_capture(capture.id, CaptureState.NAVIGATING)
@@ -68,7 +68,7 @@ class _FakeRobots:
         return not urlsplit(url).path.startswith(self.blocked_prefix)
 
 
-def test_start_crawl_persists_respect_robots(db: SQLiteDB) -> None:
+def test_start_crawl_persists_respect_robots(db: PostgresDB) -> None:
     crawl, _ = start_crawl(
         seed_url="https://example.com/",
         max_depth=1,
@@ -82,7 +82,7 @@ def test_start_crawl_persists_respect_robots(db: SQLiteDB) -> None:
     assert loaded is not None and loaded.respect_robots is False
 
 
-def test_robots_disallowed_links_are_skipped(db: SQLiteDB) -> None:
+def test_robots_disallowed_links_are_skipped(db: PostgresDB) -> None:
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
     html = '<a href="/public/a">a</a><a href="/private/b">b</a>'
     content_id = _capture_page(db, crawl.id, "https://example.com/", html, depth=0)
@@ -97,7 +97,7 @@ def test_robots_disallowed_links_are_skipped(db: SQLiteDB) -> None:
     assert urls == {"https://example.com/public/a"}
 
 
-def test_robots_ignored_when_crawl_opts_out(db: SQLiteDB) -> None:
+def test_robots_ignored_when_crawl_opts_out(db: PostgresDB) -> None:
     crawl = _repo(db).add(
         seed_url="https://example.com/",
         max_depth=2,
@@ -116,7 +116,7 @@ def test_robots_ignored_when_crawl_opts_out(db: SQLiteDB) -> None:
     assert result.robots_blocked == 0
 
 
-def test_start_crawl_enqueues_seed_at_depth_zero(db: SQLiteDB) -> None:
+def test_start_crawl_enqueues_seed_at_depth_zero(db: PostgresDB) -> None:
     crawl, capture = start_crawl(
         seed_url="https://example.com/",
         max_depth=2,
@@ -135,7 +135,7 @@ def test_start_crawl_enqueues_seed_at_depth_zero(db: SQLiteDB) -> None:
 # -- expand_crawl ------------------------------------------------------------
 
 
-def test_expand_enqueues_in_scope_children_and_filters_others(db: SQLiteDB) -> None:
+def test_expand_enqueues_in_scope_children_and_filters_others(db: PostgresDB) -> None:
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
     html = (
         '<a href="/a">a</a>'
@@ -162,7 +162,7 @@ def test_expand_enqueues_in_scope_children_and_filters_others(db: SQLiteDB) -> N
             assert row.capture_state == "queued"
 
 
-def test_children_are_recorded_at_next_depth(db: SQLiteDB) -> None:
+def test_children_are_recorded_at_next_depth(db: PostgresDB) -> None:
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=3, scope=SCOPE, max_pages=50)
     content_id = _capture_page(db, crawl.id, "https://example.com/", '<a href="/x">x</a>', depth=1)
     expand_crawl(content_id, database=db, crawl_repo=_repo(db))
@@ -171,7 +171,7 @@ def test_children_are_recorded_at_next_depth(db: SQLiteDB) -> None:
     assert child.depth == 2
 
 
-def test_leaf_at_max_depth_does_not_expand(db: SQLiteDB) -> None:
+def test_leaf_at_max_depth_does_not_expand(db: PostgresDB) -> None:
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=1, scope=SCOPE, max_pages=50)
     content_id = _capture_page(db, crawl.id, "https://example.com/p", '<a href="/y">y</a>', depth=1)
     result = expand_crawl(content_id, database=db, crawl_repo=_repo(db))
@@ -179,7 +179,7 @@ def test_leaf_at_max_depth_does_not_expand(db: SQLiteDB) -> None:
     assert _repo(db).count_urls(crawl.id) == 1  # only the leaf itself
 
 
-def test_cancelled_crawl_does_not_expand(db: SQLiteDB) -> None:
+def test_cancelled_crawl_does_not_expand(db: PostgresDB) -> None:
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
     content_id = _capture_page(db, crawl.id, "https://example.com/", '<a href="/a">a</a>', depth=0)
     _repo(db).set_state(crawl.id, CrawlState.CANCELLED)
@@ -187,7 +187,7 @@ def test_cancelled_crawl_does_not_expand(db: SQLiteDB) -> None:
     assert result.children_enqueued == 0
 
 
-def test_duplicate_links_are_enqueued_once(db: SQLiteDB) -> None:
+def test_duplicate_links_are_enqueued_once(db: PostgresDB) -> None:
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
     # Pre-admit /a so expansion should skip it and only add /b.
     _repo(db).reserve_url(crawl.id, "https://example.com/a", 1, None)
@@ -197,7 +197,7 @@ def test_duplicate_links_are_enqueued_once(db: SQLiteDB) -> None:
     assert result.children_enqueued == 1  # only /b, and only once
 
 
-def test_page_cap_truncates_and_reports(db: SQLiteDB) -> None:
+def test_page_cap_truncates_and_reports(db: PostgresDB) -> None:
     # max_pages=2: seed page fills one slot, so only one child fits.
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=2)
     html = '<a href="/a">a</a><a href="/b">b</a><a href="/c">c</a>'
@@ -208,7 +208,7 @@ def test_page_cap_truncates_and_reports(db: SQLiteDB) -> None:
     assert _repo(db).count_urls(crawl.id) == 2
 
 
-def test_non_crawl_capture_is_ignored(db: SQLiteDB) -> None:
+def test_non_crawl_capture_is_ignored(db: PostgresDB) -> None:
     # A plain capture never admitted to any crawl.
     capture, _ = db.enqueue_capture("https://example.com/solo")
     db.transition_capture(capture.id, CaptureState.NAVIGATING)
@@ -259,7 +259,7 @@ def test_missing_html_stops_expansion() -> None:
     database.enqueue_capture.assert_not_called()
 
 
-def test_expansion_reports_a_page_that_contained_no_links_at_all(db: SQLiteDB) -> None:
+def test_expansion_reports_a_page_that_contained_no_links_at_all(db: PostgresDB) -> None:
     """A dead-end page is the most diagnostic event in a crawl.
 
     A bot interstitial stored as a successful capture yields zero links, which
@@ -278,7 +278,7 @@ def test_expansion_reports_a_page_that_contained_no_links_at_all(db: SQLiteDB) -
     assert expansion.is_dead_end is True
 
 
-def test_expansion_distinguishes_out_of_scope_links_from_no_links(db: SQLiteDB) -> None:
+def test_expansion_distinguishes_out_of_scope_links_from_no_links(db: PostgresDB) -> None:
     crawl = _repo(db).add(seed_url="https://example.com/", max_depth=2, scope=SCOPE, max_pages=50)
     html = '<a href="https://elsewhere.test/a">a</a><a href="https://elsewhere.test/b">b</a>'
     content_id = _capture_page(db, crawl.id, "https://example.com/", html, 0)

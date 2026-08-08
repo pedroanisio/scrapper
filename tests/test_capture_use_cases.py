@@ -1,12 +1,13 @@
 """Shared capture-and-store use case consumed by both the REST API and MCP server."""
 
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from src.application.capture_use_cases import CaptureAndStoreResult, capture_and_store
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CaptureState
 from src.services.capture import CaptureObservation, CaptureOutcome
 
@@ -14,8 +15,8 @@ URL = "https://example.com/article"
 
 
 @pytest.fixture
-def database(tmp_path: Path) -> SQLiteDB:
-    db = SQLiteDB(tmp_path / "use-cases.db")
+def database(new_database: Callable[[], PostgresDB], tmp_path: Path) -> PostgresDB:
+    db = new_database()
     yield db
     db.close()
 
@@ -39,7 +40,7 @@ def _captured(
     )
 
 
-def test_successful_capture_stores_content_and_reaches_ready(database: SQLiteDB) -> None:
+def test_successful_capture_stores_content_and_reaches_ready(database: PostgresDB) -> None:
     gateway = MagicMock()
     gateway.capture.return_value = _captured(
         unresolved_resources=("https://dead.example/tracker.js",)
@@ -59,7 +60,7 @@ def test_successful_capture_stores_content_and_reaches_ready(database: SQLiteDB)
 
 
 def test_challenge_outcome_transitions_to_awaiting_human_without_persisting_body(
-    database: SQLiteDB,
+    database: PostgresDB,
 ) -> None:
     gateway = MagicMock()
     gateway.capture.return_value = CaptureObservation(
@@ -84,7 +85,7 @@ def test_challenge_outcome_transitions_to_awaiting_human_without_persisting_body
     assert result.observation.content is None
 
 
-def test_navigation_failure_transitions_to_failed_state(database: SQLiteDB) -> None:
+def test_navigation_failure_transitions_to_failed_state(database: PostgresDB) -> None:
     gateway = MagicMock()
     gateway.capture.return_value = CaptureObservation(
         outcome=CaptureOutcome.NAVIGATION_FAILED,
@@ -103,7 +104,7 @@ def test_navigation_failure_transitions_to_failed_state(database: SQLiteDB) -> N
     assert result.capture.etag == '"unavailable"'
 
 
-def test_duplicate_content_is_reported_not_stored_twice(database: SQLiteDB) -> None:
+def test_duplicate_content_is_reported_not_stored_twice(database: PostgresDB) -> None:
     gateway = MagicMock()
     gateway.capture.return_value = _captured()
 

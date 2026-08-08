@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from flask.testing import FlaskClient
 
 from src.admin.app import create_app
-from src.db.crawl_repositories import SqliteCrawlRepository, ensure_crawl_schema
-from src.db.sqlite_db import SQLiteDB
+from src.db.crawl_repositories import PostgresCrawlRepository, ensure_crawl_schema
+from src.db.postgres_db import PostgresDB
 from src.domain.scoping import ScopeKind, UrlScope
 
 SEED = "https://www.example.com/"
@@ -18,31 +18,27 @@ SCOPE = UrlScope(ScopeKind.DOMAIN, "example.com")
 
 
 @pytest.fixture
-def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SQLiteDB]:
-    from src.config import settings
-
-    monkeypatch.setattr(settings, "database_type", "sqlite")
-    monkeypatch.setattr(settings, "sqlite_path", tmp_path / "admin.db")
-    db = SQLiteDB(tmp_path / "admin.db")
+def database(new_database: Callable[[], PostgresDB]) -> Iterator[PostgresDB]:
+    db = new_database()
     ensure_crawl_schema(db)
     yield db
     db.close()
 
 
 @pytest.fixture
-def client(database: SQLiteDB) -> Iterator[FlaskClient]:
+def client(database: PostgresDB, new_database: Callable[[], PostgresDB]) -> Iterator[FlaskClient]:
     app = create_app()
-    app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+    app.config.update(TESTING=True, WTF_CSRF_ENABLED=False, DB_PROVIDER=new_database)
     with app.test_client() as test_client:
         yield test_client
 
 
 @pytest.fixture
-def repo(database: SQLiteDB) -> SqliteCrawlRepository:
-    return SqliteCrawlRepository(database.connection)
+def repo(database: PostgresDB) -> PostgresCrawlRepository:
+    return PostgresCrawlRepository(database.connection)
 
 
-def _seed(repo: SqliteCrawlRepository):  # type: ignore[no-untyped-def]
+def _seed(repo: PostgresCrawlRepository):  # type: ignore[no-untyped-def]
     return repo.add(seed_url=SEED, max_depth=1, scope=SCOPE, max_pages=10)
 
 
@@ -52,7 +48,7 @@ class TestCrawlList:
         assert response.status_code == 200
         assert b"No crawls yet" in response.data
 
-    def test_lists_crawls(self, client: FlaskClient, repo: SqliteCrawlRepository) -> None:
+    def test_lists_crawls(self, client: FlaskClient, repo: PostgresCrawlRepository) -> None:
         _seed(repo)
         response = client.get("/crawls")
         assert response.status_code == 200
@@ -64,7 +60,7 @@ class TestCrawlCreate:
         assert client.get("/crawls/new").status_code == 200
 
     def test_creates_and_redirects_to_detail(
-        self, client: FlaskClient, repo: SqliteCrawlRepository
+        self, client: FlaskClient, repo: PostgresCrawlRepository
     ) -> None:
         response = client.post("/crawls/new", data={"seed_url": SEED, "max_depth": "2"})
         assert response.status_code == 302
@@ -89,7 +85,7 @@ class TestCrawlCreate:
         assert b"Respect robots.txt" in client.get("/crawls/new").data
 
     def test_checked_robots_box_enables_compliance(
-        self, client: FlaskClient, repo: SqliteCrawlRepository
+        self, client: FlaskClient, repo: PostgresCrawlRepository
     ) -> None:
         client.post(
             "/crawls/new", data={"seed_url": SEED, "max_depth": "1", "respect_robots": "on"}
@@ -97,14 +93,14 @@ class TestCrawlCreate:
         assert repo.list_all()[0].respect_robots is True
 
     def test_unchecked_robots_box_opts_out(
-        self, client: FlaskClient, repo: SqliteCrawlRepository
+        self, client: FlaskClient, repo: PostgresCrawlRepository
     ) -> None:
         client.post("/crawls/new", data={"seed_url": SEED, "max_depth": "1"})
         assert repo.list_all()[0].respect_robots is False
 
 
 class TestCrawlDetail:
-    def test_detail_shows_counts(self, client: FlaskClient, repo: SqliteCrawlRepository) -> None:
+    def test_detail_shows_counts(self, client: FlaskClient, repo: PostgresCrawlRepository) -> None:
         crawl = _seed(repo)
         response = client.get(f"/crawls/{crawl.id}")
         assert response.status_code == 200
@@ -114,7 +110,7 @@ class TestCrawlDetail:
         assert client.get("/crawls/999").status_code == 404
 
     def test_detail_pages_through_admitted_urls(
-        self, client: FlaskClient, repo: SqliteCrawlRepository, monkeypatch: pytest.MonkeyPatch
+        self, client: FlaskClient, repo: PostgresCrawlRepository, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Admitted URLs are capped per page; the cap must be navigable, not silent."""
         monkeypatch.setattr("src.admin.app.CRAWL_CAPTURE_PAGE_SIZE", 2)
@@ -138,7 +134,7 @@ class TestCrawlDetail:
 
 
 class TestCrawlCancel:
-    def test_cancel_sets_state(self, client: FlaskClient, repo: SqliteCrawlRepository) -> None:
+    def test_cancel_sets_state(self, client: FlaskClient, repo: PostgresCrawlRepository) -> None:
         crawl = _seed(repo)
         response = client.post(f"/crawls/{crawl.id}/cancel")
         assert response.status_code == 302
@@ -149,7 +145,7 @@ class TestCrawlCancel:
         assert client.post("/crawls/999/cancel").status_code == 404
 
     def test_cancel_finished_crawl_flashes_error(
-        self, client: FlaskClient, repo: SqliteCrawlRepository
+        self, client: FlaskClient, repo: PostgresCrawlRepository
     ) -> None:
         crawl = _seed(repo)
         client.post(f"/crawls/{crawl.id}/cancel")
@@ -162,7 +158,9 @@ class TestStalledCrawlDiagnosis:
     matters, but reads as in-progress. Crawl #2 sat at 1/128 URLs with a green
     'running' badge because the seed was an interstitial with no links."""
 
-    def _exhausted_seed_only_crawl(self, database: SQLiteDB, repo: SqliteCrawlRepository) -> int:
+    def _exhausted_seed_only_crawl(
+        self, database: PostgresDB, repo: PostgresCrawlRepository
+    ) -> int:
         from src.domain.capture_job import CaptureState
         from src.services.capture import CaptureObservation, CaptureOutcome
 
@@ -191,7 +189,7 @@ class TestStalledCrawlDiagnosis:
         return crawl.id
 
     def test_detail_flags_a_running_crawl_whose_frontier_is_exhausted(
-        self, client: FlaskClient, database: SQLiteDB, repo: SqliteCrawlRepository
+        self, client: FlaskClient, database: PostgresDB, repo: PostgresCrawlRepository
     ) -> None:
         crawl_id = self._exhausted_seed_only_crawl(database, repo)
 
@@ -202,7 +200,7 @@ class TestStalledCrawlDiagnosis:
         )
 
     def test_detail_does_not_flag_a_crawl_with_work_outstanding(
-        self, client: FlaskClient, repo: SqliteCrawlRepository
+        self, client: FlaskClient, repo: PostgresCrawlRepository
     ) -> None:
         crawl = _seed(repo)
         assert crawl.id is not None

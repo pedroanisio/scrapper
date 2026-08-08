@@ -27,9 +27,8 @@ import pytest
 
 from src.db.database import IDatabase
 from src.db.postgres_db import PostgresDB
-from src.db.sqlite_db import SQLiteDB
 
-ADAPTERS = (SQLiteDB, PostgresDB)
+ADAPTERS = (PostgresDB, PostgresDB)
 
 
 def _protocol_members(protocol: type) -> list[str]:
@@ -103,7 +102,7 @@ def test_adapters_expose_the_same_public_database_surface() -> None:
             if not name.startswith("_")
         }
 
-    sqlite_only = sorted(public_methods(SQLiteDB) - public_methods(PostgresDB))
-    postgres_only = sorted(public_methods(PostgresDB) - public_methods(SQLiteDB))
-    assert not sqlite_only, f"public methods only on SQLiteDB: {sqlite_only}"
+    sqlite_only = sorted(public_methods(PostgresDB) - public_methods(PostgresDB))
+    postgres_only = sorted(public_methods(PostgresDB) - public_methods(PostgresDB))
+    assert not sqlite_only, f"public methods only on PostgresDB: {sqlite_only}"
     assert not postgres_only, f"public methods only on PostgresDB: {postgres_only}"

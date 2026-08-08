@@ -1,115 +1,116 @@
 import json
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
 from src.domain.interaction_session import InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
 
 
-def test_sqlite_store_and_retrieve_scraps(sqlite_db: SQLiteDB) -> None:
-    first_id = sqlite_db.store_scrap("https://example.com/one", "<h1>Hello</h1>")
-    second_id = sqlite_db.store_scrap("https://example.com/two", "<h1>Hello</h1>")
+def test_postgres_store_and_retrieve_scraps(postgres_db: PostgresDB) -> None:
+    first_id = postgres_db.store_scrap("https://example.com/one", "<h1>Hello</h1>")
+    second_id = postgres_db.store_scrap("https://example.com/two", "<h1>Hello</h1>")
 
     assert first_id == 1
     assert second_id == 2
-    assert sqlite_db.store_scrap("https://example.com/one", "<h1>Hello</h1>") is None
-    assert sqlite_db.get_html_content(first_id) == "<h1>Hello</h1>"
-    assert sqlite_db.get_html_content(999) is None
-    assert sqlite_db.get_scrap_url(second_id) == "https://example.com/two"
-    assert sqlite_db.get_scrap_url(999) is None
+    assert postgres_db.store_scrap("https://example.com/one", "<h1>Hello</h1>") is None
+    assert postgres_db.get_html_content(first_id) == "<h1>Hello</h1>"
+    assert postgres_db.get_html_content(999) is None
+    assert postgres_db.get_scrap_url(second_id) == "https://example.com/two"
+    assert postgres_db.get_scrap_url(999) is None
 
 
-def test_sqlite_search_and_pagination_are_stable(sqlite_db: SQLiteDB) -> None:
-    sqlite_db.store_scrap("https://example.com/a", "A")
-    sqlite_db.store_scrap("https://other.test/b", "B")
-    sqlite_db.store_scrap("https://example.com/c", "C")
+def test_postgres_search_and_pagination_are_stable(postgres_db: PostgresDB) -> None:
+    postgres_db.store_scrap("https://example.com/a", "A")
+    postgres_db.store_scrap("https://other.test/b", "B")
+    postgres_db.store_scrap("https://example.com/c", "C")
 
-    first_page = sqlite_db.get_all_scraps(page=1, per_page=2)
-    second_page = sqlite_db.get_all_scraps(page=2, per_page=2)
+    first_page = postgres_db.get_all_scraps(page=1, per_page=2)
+    second_page = postgres_db.get_all_scraps(page=2, per_page=2)
 
     assert [row[1] for row in first_page] == [
         "https://example.com/a",
         "https://other.test/b",
     ]
     assert [row[1] for row in second_page] == ["https://example.com/c"]
-    assert sqlite_db.count_scraps() == 3
-    assert sqlite_db.count_scraps("example.com") == 2
-    assert len(sqlite_db.search_scrap_by_url("example.com", 1, 10)) == 2
-    assert len(sqlite_db.get_scrap_by_url("https://other.test/b", 1, 10)) == 1
+    assert postgres_db.count_scraps() == 3
+    assert postgres_db.count_scraps("example.com") == 2
+    assert len(postgres_db.search_scrap_by_url("example.com", 1, 10)) == 2
+    assert len(postgres_db.get_scrap_by_url("https://other.test/b", 1, 10)) == 1
 
 
-def test_sqlite_extracted_text_is_upserted_and_listed(sqlite_db: SQLiteDB) -> None:
-    content_id = sqlite_db.store_scrap("https://example.com", "<p>Hello</p>")
+def test_postgres_extracted_text_is_upserted_and_listed(postgres_db: PostgresDB) -> None:
+    content_id = postgres_db.store_scrap("https://example.com", "<p>Hello</p>")
     assert content_id is not None
 
-    sqlite_db.store_extracted_text(content_id, "Hello")
-    sqlite_db.store_extracted_text(content_id, "Hello, updated")
+    postgres_db.store_extracted_text(content_id, "Hello")
+    postgres_db.store_extracted_text(content_id, "Hello, updated")
 
-    assert sqlite_db.get_extracted_text(content_id) == "Hello, updated"
-    assert sqlite_db.get_extracted_text(999) is None
-    assert sqlite_db.get_text_content_by_url("https://example.com") == "Hello, updated"
-    assert sqlite_db.get_text_content_by_url("https://missing.test") is None
-    assert sqlite_db.list_all_content() == [(content_id, "https://example.com", "<p>Hello</p>")]
-    assert sqlite_db.get_all_extracted_texts() == [
+    assert postgres_db.get_extracted_text(content_id) == "Hello, updated"
+    assert postgres_db.get_extracted_text(999) is None
+    assert postgres_db.get_text_content_by_url("https://example.com") == "Hello, updated"
+    assert postgres_db.get_text_content_by_url("https://missing.test") is None
+    assert postgres_db.list_all_content() == [(content_id, "https://example.com", "<p>Hello</p>")]
+    assert postgres_db.get_all_extracted_texts() == [
         (content_id, "https://example.com", "Hello, updated")
     ]
 
 
-def test_sqlite_close_releases_connection(sqlite_db: SQLiteDB) -> None:
-    sqlite_db.close()
+def test_postgres_close_releases_connection(postgres_db: PostgresDB) -> None:
+    postgres_db.close()
 
     with pytest.raises(sqlite3.ProgrammingError):
-        sqlite_db.count_scraps()
+        postgres_db.count_scraps()
 
 
-def test_sqlite_admin_summaries_and_extracted_count(sqlite_db: SQLiteDB) -> None:
-    first = sqlite_db.store_scrap("https://example.com/a", "A")
-    second = sqlite_db.store_scrap("https://other.test/b", "B")
+def test_postgres_admin_summaries_and_extracted_count(postgres_db: PostgresDB) -> None:
+    first = postgres_db.store_scrap("https://example.com/a", "A")
+    second = postgres_db.store_scrap("https://other.test/b", "B")
     assert first is not None and second is not None
-    sqlite_db.store_extracted_text(first, "text a")
+    postgres_db.store_extracted_text(first, "text a")
 
-    summaries = sqlite_db.list_scrap_summaries(page=1, per_page=10)
+    summaries = postgres_db.list_scrap_summaries(page=1, per_page=10)
     assert [row[0] for row in summaries] == [second, first]
     assert summaries[0][4] is CaptureState.CAPTURED
     assert summaries[1][4] is CaptureState.READY
 
-    filtered = sqlite_db.list_scrap_summaries(page=1, per_page=10, url_contains="example.com")
+    filtered = postgres_db.list_scrap_summaries(page=1, per_page=10, url_contains="example.com")
     assert [row[0] for row in filtered] == [first]
-    assert sqlite_db.list_scrap_summaries(page=2, per_page=10) == []
-    assert sqlite_db.count_extracted_texts() == 1
+    assert postgres_db.list_scrap_summaries(page=2, per_page=10) == []
+    assert postgres_db.count_extracted_texts() == 1
 
 
-def test_sqlite_get_and_delete_scrap_by_id(sqlite_db: SQLiteDB) -> None:
-    content_id = sqlite_db.store_scrap("https://example.com", "<p>Hi</p>")
+def test_postgres_get_and_delete_scrap_by_id(postgres_db: PostgresDB) -> None:
+    content_id = postgres_db.store_scrap("https://example.com", "<p>Hi</p>")
     assert content_id is not None
-    sqlite_db.store_extracted_text(content_id, "Hi")
+    postgres_db.store_extracted_text(content_id, "Hi")
 
-    row = sqlite_db.get_scrap_by_id(content_id)
+    row = postgres_db.get_scrap_by_id(content_id)
     assert row is not None
     assert row[0] == content_id
     assert row[1] == "https://example.com"
     assert row[2] == "<p>Hi</p>"
-    assert sqlite_db.get_scrap_by_id(999) is None
+    assert postgres_db.get_scrap_by_id(999) is None
 
-    assert sqlite_db.delete_scrap(content_id) is True
-    assert sqlite_db.delete_scrap(content_id) is False
-    assert sqlite_db.get_extracted_text(content_id) is None
-    assert sqlite_db.count_scraps() == 0
+    assert postgres_db.delete_scrap(content_id) is True
+    assert postgres_db.delete_scrap(content_id) is False
+    assert postgres_db.get_extracted_text(content_id) is None
+    assert postgres_db.count_scraps() == 0
 
 
-def test_sqlite_persists_capture_state_and_transition_history(sqlite_db: SQLiteDB) -> None:
-    capture = sqlite_db.create_capture("https://example.com/article")
+def test_postgres_persists_capture_state_and_transition_history(postgres_db: PostgresDB) -> None:
+    capture = postgres_db.create_capture("https://example.com/article")
     assert capture.state is CaptureState.QUEUED
-    assert [event.to_state for event in sqlite_db.get_capture_transitions(capture.id)] == [
+    assert [event.to_state for event in postgres_db.get_capture_transitions(capture.id)] == [
         CaptureState.QUEUED
     ]
 
-    navigating = sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
-    failed = sqlite_db.transition_capture(
+    navigating = postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    failed = postgres_db.transition_capture(
         capture.id,
         CaptureState.FAILED,
         outcome=CaptureOutcome.DEADLINE_EXCEEDED,
@@ -121,16 +122,16 @@ def test_sqlite_persists_capture_state_and_transition_history(sqlite_db: SQLiteD
     assert failed.state is CaptureState.FAILED
     assert failed.outcome is CaptureOutcome.DEADLINE_EXCEEDED
     assert failed.error_code == "capture_deadline_exceeded"
-    assert [event.to_state for event in sqlite_db.get_capture_transitions(capture.id)] == [
+    assert [event.to_state for event in postgres_db.get_capture_transitions(capture.id)] == [
         CaptureState.QUEUED,
         CaptureState.NAVIGATING,
         CaptureState.FAILED,
     ]
 
 
-def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) -> None:
-    capture = sqlite_db.create_capture("https://example.com/article")
-    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+def test_postgres_atomically_stores_capture_and_outbox_event(postgres_db: PostgresDB) -> None:
+    capture = postgres_db.create_capture("https://example.com/article")
+    postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
     observation = CaptureObservation(
         outcome=CaptureOutcome.CAPTURED,
         requested_url=capture.requested_url,
@@ -145,11 +146,11 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
         last_modified="Wed, 21 Oct 2015 07:28:00 GMT",
     )
 
-    stored = sqlite_db.complete_capture(capture.id, observation)
+    stored = postgres_db.complete_capture(capture.id, observation)
 
     assert stored is not None
     assert stored.content_id == 1
-    current = sqlite_db.get_capture(capture.id)
+    current = postgres_db.get_capture(capture.id)
     assert current is not None
     assert current.state is CaptureState.CAPTURED
     assert current.scrap_id == stored.content_id
@@ -157,7 +158,7 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
     assert current.http_status == 200
     assert current.etag == 'W/"edition-7"'
     assert current.last_modified == "Wed, 21 Oct 2015 07:28:00 GMT"
-    events = sqlite_db.list_pending_outbox_events(limit=10)
+    events = postgres_db.list_pending_outbox_events(limit=10)
     assert [event.id for event in events] == [stored.outbox_event_id]
     assert json.loads(events[0].payload) == {
         "version": 1,
@@ -167,8 +168,8 @@ def test_sqlite_atomically_stores_capture_and_outbox_event(sqlite_db: SQLiteDB) 
     }
 
 
-def test_sqlite_records_the_complete_core_migration_history(sqlite_db: SQLiteDB) -> None:
-    history = sqlite_db.connection.execute(
+def test_postgres_records_the_complete_core_migration_history(postgres_db: PostgresDB) -> None:
+    history = postgres_db.connection.execute(
         "SELECT version, name FROM schema_version WHERE component = 'core' ORDER BY version"
     ).fetchall()
 
@@ -179,14 +180,14 @@ def test_sqlite_records_the_complete_core_migration_history(sqlite_db: SQLiteDB)
     ]
 
 
-def test_sqlite_enqueue_capture_commits_the_job_and_its_dispatch_event(
-    sqlite_db: SQLiteDB,
+def test_postgres_enqueue_capture_commits_the_job_and_its_dispatch_event(
+    postgres_db: PostgresDB,
 ) -> None:
-    capture, event_id = sqlite_db.enqueue_capture("https://example.com/article")
+    capture, event_id = postgres_db.enqueue_capture("https://example.com/article")
 
     assert capture.state is CaptureState.QUEUED
     assert capture.requested_url == "https://example.com/article"
-    events = sqlite_db.list_pending_outbox_events(limit=10)
+    events = postgres_db.list_pending_outbox_events(limit=10)
     assert [event.id for event in events] == [event_id]
     assert events[0].topic == CAPTURE_QUEUE_TOPIC
     assert json.loads(events[0].payload) == {
@@ -197,14 +198,14 @@ def test_sqlite_enqueue_capture_commits_the_job_and_its_dispatch_event(
     }
 
 
-def test_sqlite_enqueue_capture_uses_a_topic_distinct_from_extraction(
-    sqlite_db: SQLiteDB,
+def test_postgres_enqueue_capture_uses_a_topic_distinct_from_extraction(
+    postgres_db: PostgresDB,
 ) -> None:
     """Routing a capture job to the extraction queue would hand the text
     extractor a job whose HTML does not exist yet."""
-    capture, _event_id = sqlite_db.enqueue_capture("https://example.com/article")
-    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
-    stored = sqlite_db.complete_capture(
+    capture, _event_id = postgres_db.enqueue_capture("https://example.com/article")
+    postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = postgres_db.complete_capture(
         capture.id,
         CaptureObservation(
             outcome=CaptureOutcome.CAPTURED,
@@ -216,23 +217,25 @@ def test_sqlite_enqueue_capture_uses_a_topic_distinct_from_extraction(
     )
     assert stored is not None
 
-    topics = [event.topic for event in sqlite_db.list_pending_outbox_events(limit=10)]
+    topics = [event.topic for event in postgres_db.list_pending_outbox_events(limit=10)]
 
     assert topics == [CAPTURE_QUEUE_TOPIC, "scrape_queue"]
 
 
-def test_sqlite_enqueue_capture_records_the_queued_transition(sqlite_db: SQLiteDB) -> None:
-    capture, _event_id = sqlite_db.enqueue_capture("https://example.com/article")
+def test_postgres_enqueue_capture_records_the_queued_transition(postgres_db: PostgresDB) -> None:
+    capture, _event_id = postgres_db.enqueue_capture("https://example.com/article")
 
-    transitions = sqlite_db.get_capture_transitions(capture.id)
+    transitions = postgres_db.get_capture_transitions(capture.id)
 
     assert [transition.to_state for transition in transitions] == [CaptureState.QUEUED]
 
 
-def test_sqlite_outbox_attempts_survive_failure_and_stop_after_publish(sqlite_db: SQLiteDB) -> None:
-    capture = sqlite_db.create_capture("https://example.com/article")
-    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
-    stored = sqlite_db.complete_capture(
+def test_postgres_outbox_attempts_survive_failure_and_stop_after_publish(
+    postgres_db: PostgresDB,
+) -> None:
+    capture = postgres_db.create_capture("https://example.com/article")
+    postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = postgres_db.complete_capture(
         capture.id,
         CaptureObservation(
             outcome=CaptureOutcome.CAPTURED,
@@ -244,19 +247,19 @@ def test_sqlite_outbox_attempts_survive_failure_and_stop_after_publish(sqlite_db
     )
     assert stored is not None
 
-    sqlite_db.mark_outbox_failed(stored.outbox_event_id, "ConnectionError")
-    pending = sqlite_db.list_pending_outbox_events(limit=10)
+    postgres_db.mark_outbox_failed(stored.outbox_event_id, "ConnectionError")
+    pending = postgres_db.list_pending_outbox_events(limit=10)
     assert pending[0].attempts == 1
     assert pending[0].last_error == "ConnectionError"
 
-    sqlite_db.mark_outbox_published(stored.outbox_event_id)
-    assert sqlite_db.list_pending_outbox_events(limit=10) == []
+    postgres_db.mark_outbox_published(stored.outbox_event_id)
+    assert postgres_db.list_pending_outbox_events(limit=10) == []
 
 
-def test_sqlite_extraction_transitions_are_persisted_with_text(sqlite_db: SQLiteDB) -> None:
-    capture = sqlite_db.create_capture("https://example.com/article")
-    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
-    stored = sqlite_db.complete_capture(
+def test_postgres_extraction_transitions_are_persisted_with_text(postgres_db: PostgresDB) -> None:
+    capture = postgres_db.create_capture("https://example.com/article")
+    postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = postgres_db.complete_capture(
         capture.id,
         CaptureObservation(
             outcome=CaptureOutcome.CAPTURED,
@@ -268,22 +271,22 @@ def test_sqlite_extraction_transitions_are_persisted_with_text(sqlite_db: SQLite
     )
     assert stored is not None
 
-    sqlite_db.begin_extraction(stored.content_id)
-    sqlite_db.complete_extraction(stored.content_id, "Article")
+    postgres_db.begin_extraction(stored.content_id)
+    postgres_db.complete_extraction(stored.content_id, "Article")
 
-    current = sqlite_db.get_capture(capture.id)
+    current = postgres_db.get_capture(capture.id)
     assert current is not None and current.state is CaptureState.READY
-    assert sqlite_db.get_extracted_text(stored.content_id) == "Article"
-    assert [event.to_state for event in sqlite_db.get_capture_transitions(capture.id)][-2:] == [
+    assert postgres_db.get_extracted_text(stored.content_id) == "Article"
+    assert [event.to_state for event in postgres_db.get_capture_transitions(capture.id)][-2:] == [
         CaptureState.EXTRACTING,
         CaptureState.READY,
     ]
 
 
-def test_sqlite_capture_and_outbox_roll_back_as_one_transaction(sqlite_db: SQLiteDB) -> None:
-    capture = sqlite_db.create_capture("https://example.com/article")
-    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
-    sqlite_db.connection.execute(
+def test_postgres_capture_and_outbox_roll_back_as_one_transaction(postgres_db: PostgresDB) -> None:
+    capture = postgres_db.create_capture("https://example.com/article")
+    postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    postgres_db.connection.execute(
         """
         CREATE TRIGGER reject_outbox BEFORE INSERT ON outbox_events
         BEGIN SELECT RAISE(ABORT, 'outbox rejected'); END
@@ -298,18 +301,20 @@ def test_sqlite_capture_and_outbox_roll_back_as_one_transaction(sqlite_db: SQLit
     )
 
     with pytest.raises(sqlite3.IntegrityError, match="outbox rejected"):
-        sqlite_db.complete_capture(capture.id, observation)
+        postgres_db.complete_capture(capture.id, observation)
 
-    assert sqlite_db.count_scraps() == 0
-    current = sqlite_db.get_capture(capture.id)
+    assert postgres_db.count_scraps() == 0
+    current = postgres_db.get_capture(capture.id)
     assert current is not None and current.state is CaptureState.NAVIGATING
-    assert sqlite_db.list_pending_outbox_events(10) == []
+    assert postgres_db.list_pending_outbox_events(10) == []
 
 
-def test_sqlite_text_and_ready_state_roll_back_as_one_transaction(sqlite_db: SQLiteDB) -> None:
-    capture = sqlite_db.create_capture("https://example.com/article")
-    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
-    stored = sqlite_db.complete_capture(
+def test_postgres_text_and_ready_state_roll_back_as_one_transaction(
+    postgres_db: PostgresDB,
+) -> None:
+    capture = postgres_db.create_capture("https://example.com/article")
+    postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = postgres_db.complete_capture(
         capture.id,
         CaptureObservation(
             outcome=CaptureOutcome.CAPTURED,
@@ -320,8 +325,8 @@ def test_sqlite_text_and_ready_state_roll_back_as_one_transaction(sqlite_db: SQL
         ),
     )
     assert stored is not None
-    sqlite_db.begin_extraction(stored.content_id)
-    sqlite_db.connection.execute(
+    postgres_db.begin_extraction(stored.content_id)
+    postgres_db.connection.execute(
         """
         CREATE TRIGGER reject_ready BEFORE UPDATE OF state ON capture_jobs
         WHEN NEW.state = 'ready'
@@ -330,14 +335,14 @@ def test_sqlite_text_and_ready_state_roll_back_as_one_transaction(sqlite_db: SQL
     )
 
     with pytest.raises(sqlite3.IntegrityError, match="ready rejected"):
-        sqlite_db.complete_extraction(stored.content_id, "Article")
+        postgres_db.complete_extraction(stored.content_id, "Article")
 
-    assert sqlite_db.get_extracted_text(stored.content_id) is None
-    current = sqlite_db.get_capture(capture.id)
+    assert postgres_db.get_extracted_text(stored.content_id) is None
+    current = postgres_db.get_capture(capture.id)
     assert current is not None and current.state is CaptureState.EXTRACTING
 
 
-def test_sqlite_duplicate_and_missing_capture_edges(sqlite_db: SQLiteDB) -> None:
+def test_postgres_duplicate_and_missing_capture_edges(postgres_db: PostgresDB) -> None:
     observation = CaptureObservation(
         outcome=CaptureOutcome.CAPTURED,
         requested_url="https://example.com/article",
@@ -345,27 +350,27 @@ def test_sqlite_duplicate_and_missing_capture_edges(sqlite_db: SQLiteDB) -> None
         content_sha256="f" * 64,
         content="<main>Article</main>",
     )
-    first = sqlite_db.create_capture(observation.requested_url)
-    sqlite_db.transition_capture(first.id, CaptureState.NAVIGATING)
-    assert sqlite_db.complete_capture(first.id, observation) is not None
-    duplicate = sqlite_db.create_capture(observation.requested_url)
-    sqlite_db.transition_capture(duplicate.id, CaptureState.NAVIGATING)
+    first = postgres_db.create_capture(observation.requested_url)
+    postgres_db.transition_capture(first.id, CaptureState.NAVIGATING)
+    assert postgres_db.complete_capture(first.id, observation) is not None
+    duplicate = postgres_db.create_capture(observation.requested_url)
+    postgres_db.transition_capture(duplicate.id, CaptureState.NAVIGATING)
 
-    assert sqlite_db.complete_capture(duplicate.id, observation) is None
-    assert sqlite_db.get_capture(999) is None
+    assert postgres_db.complete_capture(duplicate.id, observation) is None
+    assert postgres_db.get_capture(999) is None
     with pytest.raises(KeyError, match="999"):
-        sqlite_db.transition_capture(999, CaptureState.FAILED)
+        postgres_db.transition_capture(999, CaptureState.FAILED)
     with pytest.raises(KeyError, match="999"):
-        sqlite_db.complete_capture(999, observation)
-    assert sqlite_db.begin_extraction(999) is None
-    assert sqlite_db.fail_extraction(999, error_code="missing", message="Missing") is None
-    assert sqlite_db.enqueue_extraction(999) is None
+        postgres_db.complete_capture(999, observation)
+    assert postgres_db.begin_extraction(999) is None
+    assert postgres_db.fail_extraction(999, error_code="missing", message="Missing") is None
+    assert postgres_db.enqueue_extraction(999) is None
 
 
-def test_sqlite_failed_extraction_can_be_durably_requeued(sqlite_db: SQLiteDB) -> None:
-    capture = sqlite_db.create_capture("https://example.com/article")
-    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
-    stored = sqlite_db.complete_capture(
+def test_postgres_failed_extraction_can_be_durably_requeued(postgres_db: PostgresDB) -> None:
+    capture = postgres_db.create_capture("https://example.com/article")
+    postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = postgres_db.complete_capture(
         capture.id,
         CaptureObservation(
             outcome=CaptureOutcome.CAPTURED,
@@ -376,24 +381,24 @@ def test_sqlite_failed_extraction_can_be_durably_requeued(sqlite_db: SQLiteDB) -
         ),
     )
     assert stored is not None
-    sqlite_db.begin_extraction(stored.content_id)
-    failed = sqlite_db.fail_extraction(
+    postgres_db.begin_extraction(stored.content_id)
+    failed = postgres_db.fail_extraction(
         stored.content_id, error_code="ParserError", message="Text extraction failed."
     )
     assert failed is not None and failed.state is CaptureState.FAILED
 
-    event_id = sqlite_db.enqueue_extraction(stored.content_id)
+    event_id = postgres_db.enqueue_extraction(stored.content_id)
 
     assert event_id is not None
-    current = sqlite_db.get_capture(capture.id)
+    current = postgres_db.get_capture(capture.id)
     assert current is not None and current.state is CaptureState.CAPTURED
-    assert sqlite_db.begin_extraction(stored.content_id).state is CaptureState.EXTRACTING
+    assert postgres_db.begin_extraction(stored.content_id).state is CaptureState.EXTRACTING
 
 
-def test_sqlite_requeue_state_and_outbox_roll_back_together(sqlite_db: SQLiteDB) -> None:
-    capture = sqlite_db.create_capture("https://example.com/article")
-    sqlite_db.transition_capture(capture.id, CaptureState.NAVIGATING)
-    stored = sqlite_db.complete_capture(
+def test_postgres_requeue_state_and_outbox_roll_back_together(postgres_db: PostgresDB) -> None:
+    capture = postgres_db.create_capture("https://example.com/article")
+    postgres_db.transition_capture(capture.id, CaptureState.NAVIGATING)
+    stored = postgres_db.complete_capture(
         capture.id,
         CaptureObservation(
             outcome=CaptureOutcome.CAPTURED,
@@ -404,11 +409,11 @@ def test_sqlite_requeue_state_and_outbox_roll_back_together(sqlite_db: SQLiteDB)
         ),
     )
     assert stored is not None
-    sqlite_db.begin_extraction(stored.content_id)
-    sqlite_db.fail_extraction(
+    postgres_db.begin_extraction(stored.content_id)
+    postgres_db.fail_extraction(
         stored.content_id, error_code="ParserError", message="Text extraction failed."
     )
-    sqlite_db.connection.execute(
+    postgres_db.connection.execute(
         """
         CREATE TRIGGER reject_requeue BEFORE INSERT ON outbox_events
         BEGIN SELECT RAISE(ABORT, 'requeue rejected'); END
@@ -416,22 +421,23 @@ def test_sqlite_requeue_state_and_outbox_roll_back_together(sqlite_db: SQLiteDB)
     )
 
     with pytest.raises(sqlite3.IntegrityError, match="requeue rejected"):
-        sqlite_db.enqueue_extraction(stored.content_id)
+        postgres_db.enqueue_extraction(stored.content_id)
 
-    current = sqlite_db.get_capture(capture.id)
+    current = postgres_db.get_capture(capture.id)
     assert current is not None and current.state is CaptureState.FAILED
 
 
-def test_sqlite_schema_upgrade_backfills_legacy_scraps_with_truthful_state(tmp_path) -> None:
-    path = tmp_path / "legacy.db"
-    legacy = SQLiteDB(path)
+def test_postgres_schema_upgrade_backfills_legacy_scraps_with_truthful_state(
+    new_database: Callable[[], PostgresDB],
+) -> None:
+    legacy = new_database()
     captured_id = legacy.store_scrap("https://example.com/pending", "pending")
     ready_id = legacy.store_scrap("https://example.com/ready", "ready")
     assert captured_id is not None and ready_id is not None
     legacy.store_extracted_text(ready_id, "ready")
     legacy.close()
 
-    upgraded = SQLiteDB(path)
+    upgraded = new_database()
     try:
         captured = upgraded.get_capture_for_scrap(captured_id)
         ready = upgraded.get_capture_for_scrap(ready_id)
@@ -444,7 +450,8 @@ def test_sqlite_schema_upgrade_backfills_legacy_scraps_with_truthful_state(tmp_p
         upgraded.close()
 
 
-def test_sqlite_schema_upgrade_adds_unresolved_resources_to_existing_capture_jobs(
+def test_postgres_schema_upgrade_adds_unresolved_resources_to_existing_capture_jobs(
+    new_database: Callable[[], PostgresDB],
     tmp_path,
 ) -> None:
     path = tmp_path / "pre-evidence.db"
@@ -471,7 +478,7 @@ def test_sqlite_schema_upgrade_adds_unresolved_resources_to_existing_capture_job
     connection.commit()
     connection.close()
 
-    upgraded = SQLiteDB(path)
+    upgraded = new_database()
     capture = upgraded.create_capture("https://example.com/evidence")
 
     columns = {row[1] for row in upgraded.connection.execute("PRAGMA table_info(capture_jobs)")}
@@ -480,7 +487,7 @@ def test_sqlite_schema_upgrade_adds_unresolved_resources_to_existing_capture_job
     upgraded.close()
 
 
-def _awaiting_human_capture(database: SQLiteDB) -> int:
+def _awaiting_human_capture(database: PostgresDB) -> int:
     capture = database.create_capture("https://example.com/challenge")
     database.transition_capture(capture.id, CaptureState.NAVIGATING)
     database.transition_capture(
@@ -493,28 +500,28 @@ def _awaiting_human_capture(database: SQLiteDB) -> int:
     return capture.id
 
 
-def test_sqlite_interaction_session_round_trip_and_single_open_session(
-    sqlite_db: SQLiteDB,
+def test_postgres_interaction_session_round_trip_and_single_open_session(
+    postgres_db: PostgresDB,
 ) -> None:
-    capture_id = _awaiting_human_capture(sqlite_db)
+    capture_id = _awaiting_human_capture(postgres_db)
     expires_at = datetime(2026, 8, 6, 19, 0, tzinfo=UTC)
 
-    requested = sqlite_db.create_interaction_session("session-1", capture_id, expires_at)
-    active = sqlite_db.transition_interaction_session(requested.id, InteractionState.ACTIVE)
+    requested = postgres_db.create_interaction_session("session-1", capture_id, expires_at)
+    active = postgres_db.transition_interaction_session(requested.id, InteractionState.ACTIVE)
 
     assert requested.state is InteractionState.REQUESTED
     assert active.state is InteractionState.ACTIVE
-    assert sqlite_db.get_interaction_session("session-1") == active
-    assert sqlite_db.get_open_interaction_session(capture_id) == active
+    assert postgres_db.get_interaction_session("session-1") == active
+    assert postgres_db.get_open_interaction_session(capture_id) == active
     with pytest.raises(ValueError, match="open interaction session"):
-        sqlite_db.create_interaction_session("session-2", capture_id, expires_at)
+        postgres_db.create_interaction_session("session-2", capture_id, expires_at)
 
 
-def test_sqlite_interaction_schema_never_persists_viewer_credentials(
-    sqlite_db: SQLiteDB,
+def test_postgres_interaction_schema_never_persists_viewer_credentials(
+    postgres_db: PostgresDB,
 ) -> None:
     columns = {
-        row[1] for row in sqlite_db.connection.execute("PRAGMA table_info(interaction_sessions)")
+        row[1] for row in postgres_db.connection.execute("PRAGMA table_info(interaction_sessions)")
     }
 
     assert {"id", "capture_id", "state", "expires_at"} <= columns
@@ -522,13 +529,13 @@ def test_sqlite_interaction_schema_never_persists_viewer_credentials(
     assert "access_token" not in columns
 
 
-def test_sqlite_manual_resolution_commits_capture_outbox_and_session_atomically(
-    sqlite_db: SQLiteDB,
+def test_postgres_manual_resolution_commits_capture_outbox_and_session_atomically(
+    postgres_db: PostgresDB,
 ) -> None:
-    capture_id = _awaiting_human_capture(sqlite_db)
+    capture_id = _awaiting_human_capture(postgres_db)
     expires_at = datetime.now(UTC) + timedelta(minutes=10)
-    sqlite_db.create_interaction_session("session-1", capture_id, expires_at)
-    sqlite_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
+    postgres_db.create_interaction_session("session-1", capture_id, expires_at)
+    postgres_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
     observation = CaptureObservation(
         outcome=CaptureOutcome.CAPTURED,
         requested_url="https://example.com/challenge",
@@ -539,28 +546,28 @@ def test_sqlite_manual_resolution_commits_capture_outbox_and_session_atomically(
         content="<main>Human-authorized article</main>",
     )
 
-    stored = sqlite_db.complete_interaction_session("session-1", observation)
+    stored = postgres_db.complete_interaction_session("session-1", observation)
 
     assert stored is not None
-    capture = sqlite_db.get_capture(capture_id)
-    session = sqlite_db.get_interaction_session("session-1")
+    capture = postgres_db.get_capture(capture_id)
+    session = postgres_db.get_interaction_session("session-1")
     assert capture is not None and capture.state is CaptureState.CAPTURED
     assert capture.scrap_id == stored.content_id
     assert session is not None and session.state is InteractionState.RESOLVED
     assert session.closed_at is not None
-    assert sqlite_db.get_html_content(stored.content_id) == observation.content
-    assert sqlite_db.list_pending_outbox_events(10)[-1].id == stored.outbox_event_id
+    assert postgres_db.get_html_content(stored.content_id) == observation.content
+    assert postgres_db.list_pending_outbox_events(10)[-1].id == stored.outbox_event_id
 
 
-def test_sqlite_manual_resolution_rolls_back_every_record_when_outbox_fails(
-    sqlite_db: SQLiteDB,
+def test_postgres_manual_resolution_rolls_back_every_record_when_outbox_fails(
+    postgres_db: PostgresDB,
 ) -> None:
-    capture_id = _awaiting_human_capture(sqlite_db)
-    sqlite_db.create_interaction_session(
+    capture_id = _awaiting_human_capture(postgres_db)
+    postgres_db.create_interaction_session(
         "session-1", capture_id, datetime.now(UTC) + timedelta(minutes=10)
     )
-    sqlite_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
-    sqlite_db.connection.execute(
+    postgres_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
+    postgres_db.connection.execute(
         """
         CREATE TRIGGER reject_manual_outbox BEFORE INSERT ON outbox_events
         BEGIN SELECT RAISE(ABORT, 'manual outbox rejected'); END
@@ -575,33 +582,33 @@ def test_sqlite_manual_resolution_rolls_back_every_record_when_outbox_fails(
     )
 
     with pytest.raises(sqlite3.IntegrityError, match="manual outbox rejected"):
-        sqlite_db.complete_interaction_session("session-1", observation)
+        postgres_db.complete_interaction_session("session-1", observation)
 
-    capture = sqlite_db.get_capture(capture_id)
-    session = sqlite_db.get_interaction_session("session-1")
+    capture = postgres_db.get_capture(capture_id)
+    session = postgres_db.get_interaction_session("session-1")
     assert capture is not None and capture.state is CaptureState.AWAITING_HUMAN
     assert session is not None and session.state is InteractionState.ACTIVE
-    assert sqlite_db.count_scraps() == 0
+    assert postgres_db.count_scraps() == 0
 
 
 @pytest.mark.parametrize("terminal_state", [InteractionState.EXPIRED, InteractionState.CANCELLED])
-def test_sqlite_terminal_interaction_failure_closes_session_and_capture(
-    sqlite_db: SQLiteDB, terminal_state: InteractionState
+def test_postgres_terminal_interaction_failure_closes_session_and_capture(
+    postgres_db: PostgresDB, terminal_state: InteractionState
 ) -> None:
-    capture_id = _awaiting_human_capture(sqlite_db)
-    sqlite_db.create_interaction_session(
+    capture_id = _awaiting_human_capture(postgres_db)
+    postgres_db.create_interaction_session(
         "session-1", capture_id, datetime.now(UTC) + timedelta(minutes=10)
     )
-    sqlite_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
+    postgres_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
 
-    session = sqlite_db.fail_interaction_session(
+    session = postgres_db.fail_interaction_session(
         "session-1",
         terminal_state,
         error_code=f"interaction_{terminal_state.value}",
         message=f"Interaction {terminal_state.value}.",
     )
 
-    capture = sqlite_db.get_capture(capture_id)
+    capture = postgres_db.get_capture(capture_id)
     assert session.state is terminal_state
     assert session.closed_at is not None
     assert capture is not None and capture.state is CaptureState.FAILED

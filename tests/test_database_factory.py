@@ -16,7 +16,7 @@ def test_content_hash_is_deterministic_sha256() -> None:
 
 def test_factory_creates_sqlite_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     sqlite_cls = Mock()
-    monkeypatch.setattr("src.db.factory.SQLiteDB", sqlite_cls)
+    monkeypatch.setattr("src.db.factory.PostgresDB", sqlite_cls)
     settings = Settings(database_type="sqlite", sqlite_path="test.db", _env_file=None)
 
     result = DatabaseFactory.from_settings(settings)

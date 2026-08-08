@@ -12,14 +12,14 @@ names are refused, and deletion cascades stored results away.
 """
 
 import asyncio
-from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
 from src.db.factory import DatabaseFactory
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.extraction.model import (
     ExtractionResult,
     ExtractorDefinition,
@@ -37,13 +37,8 @@ BAD_RULE = 'extract "bad" { field a = $("h1") | frobnicate }'
 
 
 @pytest.fixture
-def db_path(tmp_path: Path) -> Path:
-    return tmp_path / "mcp.db"
-
-
-@pytest.fixture
-def server(db_path: Path) -> Any:
-    return build_server(database_provider=lambda: SQLiteDB(db_path))
+def server(new_database: Callable[[], PostgresDB]) -> Any:
+    return build_server(database_provider=new_database)
 
 
 def call(server: Any, tool: str, args: dict[str, Any]) -> Any:
@@ -53,8 +48,8 @@ def call(server: Any, tool: str, args: dict[str, Any]) -> Any:
     return result
 
 
-def seed_extractor(db_path: Path, name: str = "estadao-article") -> int:
-    db = SQLiteDB(db_path)
+def seed_extractor(new_database: Callable[[], PostgresDB], name: str = "estadao-article") -> int:
+    db = new_database()
     extractors, _ = DatabaseFactory.extractor_repositories(db)
     extractor_id = extractors.add(
         ExtractorDefinition.create(
@@ -74,7 +69,9 @@ class TestToolSurface:
 
 
 class TestCreate:
-    def test_create_persists_and_returns_the_definition(self, server: Any, db_path: Path) -> None:
+    def test_create_persists_and_returns_the_definition(
+        self, server: Any, new_database: Callable[[], PostgresDB]
+    ) -> None:
         result = call(
             server,
             "create_extractor",
@@ -121,8 +118,10 @@ class TestCreate:
             )
         assert call(server, "list_extractors", {})["extractors"] == []
 
-    def test_create_rejects_a_duplicate_name(self, server: Any, db_path: Path) -> None:
-        seed_extractor(db_path)
+    def test_create_rejects_a_duplicate_name(
+        self, server: Any, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        seed_extractor(new_database)
         with pytest.raises(ToolError):
             call(
                 server,
@@ -138,8 +137,10 @@ class TestCreate:
 
 
 class TestUpdate:
-    def test_update_changes_only_supplied_fields(self, server: Any, db_path: Path) -> None:
-        extractor_id = seed_extractor(db_path)
+    def test_update_changes_only_supplied_fields(
+        self, server: Any, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        extractor_id = seed_extractor(new_database)
         result = call(
             server, "update_extractor", {"extractor_id": extractor_id, "rule_source": OTHER_RULE}
         )
@@ -147,15 +148,19 @@ class TestUpdate:
         assert result["name"] == "estadao-article"
         assert result["scope_value"] == "estadao.com.br"
 
-    def test_update_preserves_the_id(self, server: Any, db_path: Path) -> None:
-        extractor_id = seed_extractor(db_path)
+    def test_update_preserves_the_id(
+        self, server: Any, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        extractor_id = seed_extractor(new_database)
         result = call(
             server, "update_extractor", {"extractor_id": extractor_id, "scope_value": "new.com"}
         )
         assert result["id"] == extractor_id
 
-    def test_update_can_toggle_enabled(self, server: Any, db_path: Path) -> None:
-        extractor_id = seed_extractor(db_path)
+    def test_update_can_toggle_enabled(
+        self, server: Any, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        extractor_id = seed_extractor(new_database)
         assert (
             call(server, "update_extractor", {"extractor_id": extractor_id, "enabled": False})[
                 "enabled"
@@ -169,8 +174,10 @@ class TestUpdate:
             is True
         )
 
-    def test_update_rejects_an_uncompilable_rule(self, server: Any, db_path: Path) -> None:
-        extractor_id = seed_extractor(db_path)
+    def test_update_rejects_an_uncompilable_rule(
+        self, server: Any, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        extractor_id = seed_extractor(new_database)
         with pytest.raises(ToolError, match="frobnicate"):
             call(
                 server,
@@ -187,8 +194,10 @@ class TestUpdate:
 
 
 class TestDelete:
-    def test_delete_removes_the_extractor(self, server: Any, db_path: Path) -> None:
-        extractor_id = seed_extractor(db_path)
+    def test_delete_removes_the_extractor(
+        self, server: Any, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        extractor_id = seed_extractor(new_database)
         result = call(server, "delete_extractor", {"extractor_id": extractor_id})
         assert result["deleted"] is True
         assert result["extractor_id"] == extractor_id
@@ -198,15 +207,20 @@ class TestDelete:
         with pytest.raises(ToolError):
             call(server, "delete_extractor", {"extractor_id": 9999})
 
-    def test_delete_cascades_stored_results_away(self, server: Any, db_path: Path) -> None:
+    def test_delete_cascades_stored_results_away(
+        self,
+        new_database: Callable[[], PostgresDB],
+        server: Any,
+        new_database: Callable[[], PostgresDB],
+    ) -> None:
         """The destructive consequence an agent now holds: results vanish with the rule.
 
         extraction_results.extractor_id is ON DELETE CASCADE in both adapters,
         so deleting an extractor discards every record it ever produced. This
         is why the operation is worth pinning rather than assuming.
         """
-        extractor_id = seed_extractor(db_path)
-        db = SQLiteDB(db_path)
+        extractor_id = seed_extractor(new_database)
+        db = new_database()
         scrap_id = db.store_scrap(URL, HTML)
         assert scrap_id is not None
         _, results = DatabaseFactory.extractor_repositories(db)
@@ -225,7 +239,7 @@ class TestDelete:
 
         call(server, "delete_extractor", {"extractor_id": extractor_id})
 
-        db = SQLiteDB(db_path)
+        db = new_database()
         _, results = DatabaseFactory.extractor_repositories(db)
         assert results.list_for_scrap(scrap_id) == []
         db.close()
@@ -234,7 +248,9 @@ class TestDelete:
 class TestRestParity:
     """The MCP write surface must reach the same states REST does."""
 
-    def test_create_then_update_then_delete_round_trip(self, server: Any, db_path: Path) -> None:
+    def test_create_then_update_then_delete_round_trip(
+        self, server: Any, new_database: Callable[[], PostgresDB]
+    ) -> None:
         created = call(
             server,
             "create_extractor",
@@ -268,8 +284,13 @@ class TestRestParity:
         bundle = call(server, "export_extractor", {"extractor_id": created["id"]})
         assert bundle["extractors"][0]["name"] == "exportable"
 
-    def test_created_extractor_runs_in_a_dry_run(self, server: Any, db_path: Path) -> None:
-        db = SQLiteDB(db_path)
+    def test_created_extractor_runs_in_a_dry_run(
+        self,
+        new_database: Callable[[], PostgresDB],
+        server: Any,
+        new_database: Callable[[], PostgresDB],
+    ) -> None:
+        db = new_database()
         content_id = db.store_scrap(URL, HTML)
         db.close()
         created = call(

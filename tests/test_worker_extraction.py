@@ -4,13 +4,14 @@ Invariant c6 (phase-2 plan): a failing extractor NEVER blocks or loses the
 visible-text extraction for the same capture.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from src.application.extraction.use_cases import ExtractionService
 from src.db.factory import DatabaseFactory
-from src.db.sqlite_db import SQLiteDB
+from src.db.postgres_db import PostgresDB
 from src.domain.extraction.model import ExtractorDefinition, HxlRule, ScopeKind, UrlScope
 from src.workers.scrape_worker import process_content
 
@@ -19,11 +20,11 @@ HTML = "<html><h1>  A   Title </h1><p>Body</p></html>"
 
 
 @pytest.fixture
-def database(tmp_path: Path) -> SQLiteDB:
-    return SQLiteDB(tmp_path / "worker.db")
+def database(new_database: Callable[[], PostgresDB], tmp_path: Path) -> PostgresDB:
+    return new_database()
 
 
-def seed_extractor(database: SQLiteDB, *, domain: str = "estadao.com.br") -> int:
+def seed_extractor(database: PostgresDB, *, domain: str = "estadao.com.br") -> int:
     extractors, _ = DatabaseFactory.extractor_repositories(database)
     return extractors.add(
         ExtractorDefinition.create(
@@ -34,13 +35,13 @@ def seed_extractor(database: SQLiteDB, *, domain: str = "estadao.com.br") -> int
     )
 
 
-def seed_scrap(database: SQLiteDB, url: str = "https://estadao.com.br/x") -> int:
+def seed_scrap(database: PostgresDB, url: str = "https://estadao.com.br/x") -> int:
     scrap_id = database.store_scrap(url, HTML)
     assert scrap_id is not None
     return scrap_id
 
 
-def test_matching_extractor_persists_results(database: SQLiteDB) -> None:
+def test_matching_extractor_persists_results(database: PostgresDB) -> None:
     extractor_id = seed_extractor(database)
     scrap_id = seed_scrap(database)
 
@@ -54,7 +55,7 @@ def test_matching_extractor_persists_results(database: SQLiteDB) -> None:
     assert stored.rule_hash
 
 
-def test_no_matching_extractor_is_a_clean_noop(database: SQLiteDB) -> None:
+def test_no_matching_extractor_is_a_clean_noop(database: PostgresDB) -> None:
     seed_extractor(database, domain="elsewhere.org")
     scrap_id = seed_scrap(database)
 
@@ -65,7 +66,7 @@ def test_no_matching_extractor_is_a_clean_noop(database: SQLiteDB) -> None:
 
 
 def test_extraction_failure_never_blocks_visible_text_isolation(
-    database: SQLiteDB, monkeypatch: pytest.MonkeyPatch
+    database: PostgresDB, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed_extractor(database)
     scrap_id = seed_scrap(database)

@@ -8,7 +8,7 @@ HTML bodies, independent capture rows, and append-only run history.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,13 +22,11 @@ from src.db.schedule_repositories import (
     DuplicateSchedule,
     LostScheduleClaim,
     PostgresScheduleRepository,
-    SqliteScheduleRepository,
     attach_capture_content_postgres,
     build_schedule_repository,
     ensure_schedule_schema,
     find_content_by_hash_postgres,
 )
-from src.db.sqlite_db import SQLiteDB
 from src.domain.schedule import RefetchSchedule, ScheduleRun, ScheduleRunOutcome
 from src.services.capture import CaptureObservation, CaptureOutcome
 from src.services.scheduler import RefetchScheduler
@@ -250,28 +248,30 @@ class ScheduleRepositoryContract:
 
 
 @pytest.fixture
-def sqlite_database(tmp_path: Path) -> Iterator[SQLiteDB]:
-    database = SQLiteDB(tmp_path / "schedules.db")
+def schedule_database(
+    new_database: Callable[[], PostgresDB], tmp_path: Path
+) -> Iterator[PostgresDB]:
+    database = new_database()
     ensure_schedule_schema(database)
     yield database
     database.close()
 
 
-class TestSqliteScheduleRepository(ScheduleRepositoryContract):
-    """Runs the shared contract against SQLite."""
+class TestPostgresScheduleRepository(ScheduleRepositoryContract):
+    """Runs the shared contract against the real PostgreSQL server."""
 
     @pytest.fixture
-    def db(self, sqlite_database: SQLiteDB) -> SQLiteDB:
-        return sqlite_database
+    def db(self, schedule_database: PostgresDB) -> PostgresDB:
+        return schedule_database
 
     @pytest.fixture
-    def repo(self, sqlite_database: SQLiteDB) -> SqliteScheduleRepository:
-        return SqliteScheduleRepository(sqlite_database.connection)
+    def repo(self, schedule_database: PostgresDB) -> PostgresScheduleRepository:
+        return PostgresScheduleRepository(schedule_database.connection)
 
     def test_schema_changes_are_recorded_as_ordered_migrations(
-        self, sqlite_database: SQLiteDB
+        self, schedule_database: PostgresDB
     ) -> None:
-        rows = sqlite_database.connection.execute(
+        rows = schedule_database.connection.execute(
             "SELECT version, name FROM schema_version "
             "WHERE component = 'scheduler' ORDER BY version"
         ).fetchall()
@@ -283,15 +283,15 @@ class TestSqliteScheduleRepository(ScheduleRepositoryContract):
         ]
 
     def test_recreated_tables_match_latest_schema_when_history_remains(
-        self, sqlite_database: SQLiteDB
+        self, schedule_database: PostgresDB
     ) -> None:
         """Bootstrap DDL must stay current when migration history survives a restore."""
-        connection = sqlite_database.connection
+        connection = schedule_database.connection
         with connection:
             connection.execute("DROP TABLE schedule_runs")
             connection.execute("DROP TABLE refetch_schedules")
 
-        SqliteScheduleRepository(connection).create_schema()
+        PostgresScheduleRepository(connection).create_schema()
 
         columns = {
             str(row[1]) for row in connection.execute("PRAGMA table_info(refetch_schedules)")
@@ -302,60 +302,64 @@ class TestSqliteScheduleRepository(ScheduleRepositoryContract):
 class TestSqliteRefetchLinking:
     """Content-addressed reuse: many captures, one HTML body."""
 
-    def test_find_content_by_hash_locates_a_stored_body(self, sqlite_database: SQLiteDB) -> None:
-        content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
-        digest = sqlite_database.generate_content_hash("<html>a</html>")
+    def test_find_content_by_hash_locates_a_stored_body(
+        self, schedule_database: PostgresDB
+    ) -> None:
+        content_id = schedule_database.store_scrap(URL, "<html>a</html>")
+        digest = schedule_database.generate_content_hash("<html>a</html>")
 
-        assert sqlite_database.find_content_by_hash(URL, digest) == content_id
+        assert schedule_database.find_content_by_hash(URL, digest) == content_id
 
-    def test_find_content_by_hash_is_scoped_to_the_url(self, sqlite_database: SQLiteDB) -> None:
-        sqlite_database.store_scrap(URL, "<html>a</html>")
-        digest = sqlite_database.generate_content_hash("<html>a</html>")
+    def test_find_content_by_hash_is_scoped_to_the_url(self, schedule_database: PostgresDB) -> None:
+        schedule_database.store_scrap(URL, "<html>a</html>")
+        digest = schedule_database.generate_content_hash("<html>a</html>")
 
-        assert sqlite_database.find_content_by_hash("https://other.com", digest) is None
+        assert schedule_database.find_content_by_hash("https://other.com", digest) is None
 
-    def test_missing_hash_returns_none(self, sqlite_database: SQLiteDB) -> None:
-        assert sqlite_database.find_content_by_hash(URL, "deadbeef") is None
+    def test_missing_hash_returns_none(self, schedule_database: PostgresDB) -> None:
+        assert schedule_database.find_content_by_hash(URL, "deadbeef") is None
 
-    def test_two_captures_share_one_body(self, sqlite_database: SQLiteDB) -> None:
+    def test_two_captures_share_one_body(self, schedule_database: PostgresDB) -> None:
         # This is the constraint change that makes "one record per fetch" work:
         # capture_jobs.scrap_id must no longer be UNIQUE.
-        content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
+        content_id = schedule_database.store_scrap(URL, "<html>a</html>")
         assert content_id is not None
-        obs = observation(sqlite_database.generate_content_hash("<html>a</html>"))
+        obs = observation(schedule_database.generate_content_hash("<html>a</html>"))
 
-        first = sqlite_database.create_capture(URL)
-        sqlite_database.transition_capture(first.id, "navigating")
-        linked_first = sqlite_database.attach_capture_content(first.id, content_id, obs)
+        first = schedule_database.create_capture(URL)
+        schedule_database.transition_capture(first.id, "navigating")
+        linked_first = schedule_database.attach_capture_content(first.id, content_id, obs)
 
-        second = sqlite_database.create_capture(URL)
-        sqlite_database.transition_capture(second.id, "navigating")
-        linked_second = sqlite_database.attach_capture_content(second.id, content_id, obs)
+        second = schedule_database.create_capture(URL)
+        schedule_database.transition_capture(second.id, "navigating")
+        linked_second = schedule_database.attach_capture_content(second.id, content_id, obs)
 
         assert linked_first.id != linked_second.id
         assert linked_first.scrap_id == linked_second.scrap_id == content_id
         assert linked_first.state == "captured"
         assert linked_second.state == "captured"
 
-    def test_attach_records_a_state_transition(self, sqlite_database: SQLiteDB) -> None:
-        content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
+    def test_attach_records_a_state_transition(self, schedule_database: PostgresDB) -> None:
+        content_id = schedule_database.store_scrap(URL, "<html>a</html>")
         assert content_id is not None
-        obs = observation(sqlite_database.generate_content_hash("<html>a</html>"))
+        obs = observation(schedule_database.generate_content_hash("<html>a</html>"))
 
-        capture = sqlite_database.create_capture(URL)
-        sqlite_database.transition_capture(capture.id, "navigating")
-        sqlite_database.attach_capture_content(capture.id, content_id, obs)
+        capture = schedule_database.create_capture(URL)
+        schedule_database.transition_capture(capture.id, "navigating")
+        schedule_database.attach_capture_content(capture.id, content_id, obs)
 
-        states = [t.to_state for t in sqlite_database.get_capture_transitions(capture.id)]
+        states = [t.to_state for t in schedule_database.get_capture_transitions(capture.id)]
         assert states == ["queued", "navigating", "captured"]
 
-    def test_attach_persists_unresolved_resource_evidence(self, sqlite_database: SQLiteDB) -> None:
-        content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
+    def test_attach_persists_unresolved_resource_evidence(
+        self, schedule_database: PostgresDB
+    ) -> None:
+        content_id = schedule_database.store_scrap(URL, "<html>a</html>")
         assert content_id is not None
-        capture = sqlite_database.create_capture(URL)
-        sqlite_database.transition_capture(capture.id, "navigating")
+        capture = schedule_database.create_capture(URL)
+        schedule_database.transition_capture(capture.id, "navigating")
 
-        linked = sqlite_database.attach_capture_content(
+        linked = schedule_database.attach_capture_content(
             capture.id,
             content_id,
             observation(
@@ -366,11 +370,11 @@ class TestSqliteRefetchLinking:
 
         assert linked.unresolved_resources == ("https://dead.example/tracker.js",)
 
-    def test_attach_rejects_an_unknown_capture(self, sqlite_database: SQLiteDB) -> None:
-        content_id = sqlite_database.store_scrap(URL, "<html>a</html>")
+    def test_attach_rejects_an_unknown_capture(self, schedule_database: PostgresDB) -> None:
+        content_id = schedule_database.store_scrap(URL, "<html>a</html>")
         assert content_id is not None
         with pytest.raises(KeyError):
-            sqlite_database.attach_capture_content(4242, content_id, observation("sha-a"))
+            schedule_database.attach_capture_content(4242, content_id, observation("sha-a"))
 
 
 # ---------------------------------------------------------------------------
@@ -378,27 +382,6 @@ class TestSqliteRefetchLinking:
 # ---------------------------------------------------------------------------
 
 PG_DSN = os.environ.get("PG_CONTRACT_DSN")
-
-
-@pytest.mark.skipif(not PG_DSN, reason="PG_CONTRACT_DSN not set")
-class TestPostgresScheduleRepository(ScheduleRepositoryContract):
-    """Runs the shared contract against a real Postgres server."""
-
-    @pytest.fixture
-    def db(self) -> Iterator[object]:
-        import psycopg
-
-        connection = psycopg.connect(PG_DSN, autocommit=True)
-        with connection.cursor() as cursor:
-            cursor.execute("DROP TABLE IF EXISTS schedule_runs, refetch_schedules CASCADE")
-        yield connection
-        connection.close()
-
-    @pytest.fixture
-    def repo(self, db) -> PostgresScheduleRepository:  # type: ignore[no-untyped-def]
-        repository = PostgresScheduleRepository(db)
-        repository.create_schema()
-        return repository
 
 
 @pytest.mark.skipif(not PG_DSN, reason="PG_CONTRACT_DSN not set")

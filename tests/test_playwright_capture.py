@@ -507,3 +507,27 @@ def test_playwright_capture_applies_headless_and_user_agent_configuration() -> N
     assert playwright.chromium.launch.call_args.kwargs["headless"] is True
     assert browser.context_kwargs["user_agent"].startswith("Mozilla/5.0")
     assert page.default_timeout == 7000
+
+
+def test_playwright_context_declares_locale_and_suppresses_automation_flags() -> None:
+    """Playwright's bundled Chromium announces automation the same way Selenium
+    does, and a context with no locale is a conspicuously bare fingerprint."""
+    page = FakePage(content="<html></html>")
+    context = FakeContext(page)
+    browser = FakeBrowser(context)
+    playwright = FakePlaywright(browser)
+
+    capture_page_playwright(
+        "https://example.com/",
+        CaptureConfig(headless=True, page_load_timeout=7, navigation_retries=1, retry_delay=0),
+        playwright_factory=lambda: playwright,
+        policy=_public_policy(),
+        user_agent_factory=lambda: "Mozilla/5.0 (X11; Linux x86_64) Chrome/120.0.0.0",
+    )
+
+    launch_args = playwright.chromium.launch.call_args.kwargs.get("args") or []
+    assert "--disable-blink-features=AutomationControlled" in launch_args
+    assert browser.context_kwargs.get("locale")
+    # An Accept-Language header must accompany the locale, or the two disagree.
+    headers = browser.context_kwargs.get("extra_http_headers") or {}
+    assert headers.get("Accept-Language")
