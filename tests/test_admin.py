@@ -451,9 +451,7 @@ def extractor_scrap(
     return extractor_id, scrap_id
 
 
-def _store_result(
-    new_database: Callable[[], PostgresDB], tmp_path: Path, scrap_id: int, extractor_id: int
-) -> None:
+def _store_result(new_database: Callable[[], PostgresDB], scrap_id: int, extractor_id: int) -> None:
     from src.db.factory import DatabaseFactory
     from src.domain.extraction.model import ExtractionResult
 
@@ -473,10 +471,13 @@ def _store_result(
 
 
 def test_scrap_detail_offers_extractor_data_when_live_extractor_has_result(
-    client: FlaskClient, tmp_path: Path, extractor_scrap: tuple[int, int]
+    new_database: Callable[[], PostgresDB],
+    client: FlaskClient,
+    tmp_path: Path,
+    extractor_scrap: tuple[int, int],
 ) -> None:
     extractor_id, scrap_id = extractor_scrap
-    _store_result(tmp_path, scrap_id, extractor_id)
+    _store_result(new_database, scrap_id, extractor_id)
 
     response = client.get(f"/scraps/{scrap_id}")
 
@@ -513,10 +514,13 @@ def test_scrap_detail_states_when_no_extractor_is_scoped_to_the_url(
 
 
 def test_download_extraction_result_returns_json_attachment(
-    client: FlaskClient, tmp_path: Path, extractor_scrap: tuple[int, int]
+    new_database: Callable[[], PostgresDB],
+    client: FlaskClient,
+    tmp_path: Path,
+    extractor_scrap: tuple[int, int],
 ) -> None:
     extractor_id, scrap_id = extractor_scrap
-    _store_result(tmp_path, scrap_id, extractor_id)
+    _store_result(new_database, scrap_id, extractor_id)
 
     response = client.get(f"/scraps/{scrap_id}/extractions/{extractor_id}/download")
 
@@ -540,12 +544,15 @@ def test_download_extraction_result_missing_returns_404(
 
 
 def test_scrap_detail_places_extractor_data_above_extracted_text(
-    client: FlaskClient, tmp_path: Path, extractor_scrap: tuple[int, int]
+    new_database: Callable[[], PostgresDB],
+    client: FlaskClient,
+    tmp_path: Path,
+    extractor_scrap: tuple[int, int],
 ) -> None:
     """Structured extractor output is the high-signal payload and must not sit
     below an unbounded dump of extracted text."""
     extractor_id, scrap_id = extractor_scrap
-    _store_result(tmp_path, scrap_id, extractor_id)
+    _store_result(new_database, scrap_id, extractor_id)
 
     body = client.get(f"/scraps/{scrap_id}").data
 
@@ -559,7 +566,7 @@ def test_scrap_detail_collapses_extracted_text_into_a_disclosure(
     extractor_scrap: tuple[int, int],
 ) -> None:
     extractor_id, scrap_id = extractor_scrap
-    _store_result(tmp_path, scrap_id, extractor_id)
+    _store_result(new_database, scrap_id, extractor_id)
     database = new_database()
     database.store_extracted_text(scrap_id, "A Title")
     database.close()

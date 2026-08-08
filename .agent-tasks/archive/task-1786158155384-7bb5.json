@@ -1,0 +1,28 @@
+{
+  "task_id": "task-1786158155384-7bb5",
+  "agent_id": "agent-claude-opus5-lintfix",
+  "objective": "Unblock make check: add the missing pytest import and drop an orphaned Path import left by the in-flight Postgres migration (import-only, no behaviour change)",
+  "declared_files": [
+    "tests/test_worker_crawl_expansion.py",
+    "tests/test_telemetry.py",
+    "tests/test_capture_worker.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-08T03:02:35Z",
+  "updated_at": "2026-08-08T03:10:03Z",
+  "closed_at": "2026-08-08T03:10:03Z",
+  "result_summary": "Unblocked make check by fixing import/format breakage left by the in-flight Postgres migration: added the missing 'import pytest' to test_worker_crawl_expansion.py (F821) and ran ruff format on test_capture_worker.py. Import-and-formatting only, no behaviour changed. ruff check, ruff format --check and mypy all clean; suite went from 59 failures to 6, none from this task.",
+  "actual_files": [
+    "tests/test_worker_crawl_expansion.py",
+    "tests/test_capture_worker.py"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "tests/test_capture_worker.py",
+      "reason": "same class of formatting breakage from the in-flight migration, blocking make check",
+      "timestamp": "2026-08-08T03:03:24Z"
+    }
+  ],
+  "blocked_by": null
+}

@@ -1,7 +1,7 @@
-"""SQLite and Postgres adapters for the extraction repository ports.
+"""PostgreSQL adapters for the extraction repository ports.
 
 Implements src.domain.extraction.ports over the adapter-owned connection
-(shared with SQLiteDB/PostgresDB, which own the schema in create_table).
+(shared with PostgresDB, which owns the schema in create_table).
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def _result_from_row(row: tuple[Any, ...]) -> ExtractionResult:
 
 
 def _definition_from_pg_row(row: tuple[Any, ...]) -> ExtractorDefinition:
-    # Unlike SQLite, Postgres returns native bool and datetime values.
+    # Postgres returns native bool and datetime values.
     return ExtractorDefinition(
         id=int(row[0]),
         name=str(row[1]),

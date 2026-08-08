@@ -15,7 +15,7 @@ disclaimer:
 This work is subject to the methodological caveats and commitments described in [DISCLAIMER.md](./DISCLAIMER.md).
 > No statement or premise not backed by a real logical definition or verifiable reference should be taken for granted.
 
-Scrapper captures rendered web pages, stores accepted HTML, and extracts searchable text through a RabbitMQ worker. It includes a FastAPI service, SQLite and PostgreSQL adapters, and a small Flask admin interface for inspecting and managing captures.
+Scrapper captures rendered web pages, stores accepted HTML, and extracts searchable text through a RabbitMQ worker. It includes a FastAPI service, a PostgreSQL persistence adapter, and a small Flask admin interface for inspecting and managing captures.
 
 ## Lab posture
 
@@ -67,15 +67,14 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 | Extraction worker (`src.workers.scrape_worker`) | Converts stored HTML into normalized visible text | — |
 | Flask admin (`src.admin.app`) | Browses exact workflow state/history and durably requeues extraction | `5007` |
 | MCP server (`src.mcp_server`) | Serves capture/search/text/extractor tools to AI agents over stdio | stdio |
-| PostgreSQL / SQLite | Stores capture jobs, transitions, HTML, outbox events, and extracted text | `5432` / local file |
+| PostgreSQL | Stores capture jobs, transitions, HTML, outbox events, extracted text, and crawl-pacing state | `5432` |
 | RabbitMQ | Delivers already-committed extraction events to workers | `5672` |
 
 For each REST or MCP submission, one transaction persists `queued` plus a
 `capture_queue` outbox event and returns immediately. The outbox dispatcher
 publishes that event, and `capture_worker` advances the same record to
-`navigating` before calling the private capture service. Scheduled captures run in scheduler workers. PostgreSQL uses leased row claims
-with `FOR UPDATE SKIP LOCKED`, so multiple workers may sweep safely; SQLite
-intentionally supports exactly one scheduler worker. The capture service has no
+`navigating` before calling the private capture service. Scheduled captures run in scheduler workers. Scheduler workers use leased row claims
+with `FOR UPDATE SKIP LOCKED`, so multiple workers may sweep safely. The capture service has no
 database or RabbitMQ credentials. Browser startup rotates through a sampled
 pool of Chrome-on-Linux user-agents, rejects headless markers, and falls back to
 a fixed compatible value if necessary. This normalizes the authorized lab
@@ -85,8 +84,9 @@ in `unresolved_resources` without condemning an otherwise valid capture.
 
 Before either a queued capture or a scheduled refetch reaches Chromium, the
 worker reserves a per-domain turn and an expiring concurrency slot in a shared
-SQLite ledger. Compose mounts the same ledger into both worker processes, so
-REST, MCP, admin-triggered jobs, and schedules obey one pacing policy. The
+PostgreSQL ledger, serialized by a per-domain advisory lock. Every worker reads
+the same ledger over its database connection, so REST, MCP, admin-triggered
+jobs, and schedules obey one pacing policy regardless of which host they run on. The
 default is five seconds and one in-flight capture per registrable domain.
 
 For an accepted page, one database transaction stores the HTML, advances the job to `captured`, and inserts a versioned extraction event in `outbox_events`. The outbox worker publishes that event and marks it delivered only after broker acceptance. The extraction worker then advances `captured → extracting → ready`; a processing error ends at `failed`. Manual requeue uses the same state-plus-outbox transaction and never publishes directly from the admin request.
@@ -152,7 +152,7 @@ make worker
 make admin
 .venv/bin/python -m src.workers.outbox_worker
 .venv/bin/python -m src.workers.capture_worker
-.venv/bin/python -m src.workers.scheduler_worker  # one for SQLite; leased workers on PostgreSQL
+.venv/bin/python -m src.workers.scheduler_worker  # safe to run several; claims are leased
 ```
 
 The MCP server runs on stdio and is started by an MCP client rather than kept
@@ -162,7 +162,7 @@ running in a terminal:
 claude mcp add scrapper -- uv run scrapper-mcp
 ```
 
-SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POSTGRES_*` variables to use PostgreSQL.
+PostgreSQL is the only supported database. Set the `POSTGRES_*` variables to point at your server; `docker compose up` provisions one.
 
 ## API
 
@@ -220,7 +220,7 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `POST` | `/api/collections/{collection_id}/members` | Pin a capture into a collection (`201 Created`) |
 | `POST` | `/api/collections/{collection_id}/exclusions` | Veto a capture, overriding rule and pin (`201 Created`) |
 | `DELETE` | `/api/collections/{collection_id}/members/{scrap_id}` | Clear a hand edit, restoring rule control |
-`GET /health` performs bounded database, broker, and capture-service dependency readiness checks and returns `503` with sanitized dependency status when degraded. Runtime logs are structured JSON and propagate `capture_id` across API, outbox, worker, scheduler, and extraction boundaries. `GET /metrics` publishes aggregate `capture_render_seconds`, `crawl_delay_wait_seconds`, and `concurrency_slot_wait_seconds` measurements without capture content or secrets. In Compose, `METRICS_PATH` points every producer and the endpoint at a shared SQLite aggregate store on the crawl-policy volume, so worker observations remain visible across process boundaries.
+`GET /health` performs bounded database, broker, and capture-service dependency readiness checks and returns `503` with sanitized dependency status when degraded. Runtime logs are structured JSON and propagate `capture_id` across API, outbox, worker, scheduler, and extraction boundaries. `GET /metrics` publishes aggregate `capture_render_seconds`, `crawl_delay_wait_seconds`, and `concurrency_slot_wait_seconds` measurements without capture content or secrets. Set `METRICS_DSN` to point every producer and the endpoint at a shared PostgreSQL aggregate store, so worker observations remain visible across process boundaries; unset, each process keeps its own in-memory aggregates.
 
 Accepted submission example (`202 Accepted`):
 
@@ -441,4 +441,4 @@ tests/         Unit and in-process integration tests
 - Schedules do not fire: confirm exactly one `scheduler_worker` is running and inspect `next_run_at` plus its logs.
 - Extraction remains at `extracting` or ends at `failed`: inspect `scraper_worker`; use the admin requeue action only after resolving the failure.
 - Text lookup returns `404`: the worker may not have processed the capture yet; re-queue it from the admin interface.
-- PostgreSQL connection fails: confirm `DATABASE_TYPE=postgres` and that all `POSTGRES_*` values match the database service.
+- PostgreSQL connection fails: confirm all `POSTGRES_*` values match the database service.

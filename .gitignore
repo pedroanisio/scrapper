@@ -24,4 +24,3 @@ doc-hygiene-report.md
 doc-quarantine.sh
 quarantine-manifest.json
 _ingest/
-.agent-tasks/

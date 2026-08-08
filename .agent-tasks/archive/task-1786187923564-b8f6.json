@@ -1,0 +1,83 @@
+{
+  "task_id": "task-1786187923564-b8f6",
+  "agent_id": "agent-codex-5-sitemap",
+  "objective": "Implement native sitemap discovery with strict TDD: typed sitemapindex/urlset parsing, safe bounded fetching, recursive durable queueing, document lineage, page admission, and evidence APIs.",
+  "declared_files": [
+    "src/domain/sitemap.py",
+    "src/services/sitemap_parser.py",
+    "src/services/sitemap_fetcher.py",
+    "src/db/sitemap_repositories.py",
+    "src/application/sitemap/__init__.py",
+    "src/application/sitemap/use_cases.py",
+    "src/workers/sitemap_worker.py",
+    "src/application/crawl/use_cases.py",
+    "src/workers/scrape_worker.py",
+    "src/api/crawl_schemas.py",
+    "src/api/crawl_routes.py",
+    "docker-compose.yml",
+    "docs/crawl.md",
+    "tests/test_sitemap_parser.py",
+    "tests/test_sitemap_fetcher.py",
+    "tests/db/test_sitemap_repository.py",
+    "tests/application/test_sitemap_use_cases.py",
+    "tests/test_sitemap_worker.py",
+    "tests/test_api_crawls.py",
+    "tests/test_queue_topology.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-08T11:18:43Z",
+  "updated_at": "2026-08-08T11:47:36Z",
+  "closed_at": "2026-08-08T11:47:36Z",
+  "result_summary": "Implemented native sitemap-seeded crawls with safe typed XML parsing, bounded SSRF-guarded/gzip-aware fetching, a durable PostgreSQL document frontier and sitemap_queue outbox, recursive lineage, existing capture-queue page admission, shared politeness, aggregate evidence REST APIs, Compose deployment, docs, and strict TDD. Final sitemap regression: 101 passed. Full concurrent tree: 1369 passed, 35 skipped, 93.22% coverage; two unrelated failures remained (sandbox os.setsid denial and concurrently added collection routes missing README rows).",
+  "actual_files": [
+    "src/domain/sitemap.py",
+    "src/services/sitemap_parser.py",
+    "src/services/sitemap_fetcher.py",
+    "src/db/sitemap_repositories.py",
+    "src/application/sitemap/__init__.py",
+    "src/application/sitemap/use_cases.py",
+    "src/workers/sitemap_worker.py",
+    "src/application/crawl/use_cases.py",
+    "src/workers/scrape_worker.py",
+    "src/api/crawl_schemas.py",
+    "src/api/crawl_routes.py",
+    "docker-compose.yml",
+    "docs/crawl.md",
+    "docs/api/openapi.json",
+    "README.md",
+    "tests/test_sitemap_parser.py",
+    "tests/test_sitemap_fetcher.py",
+    "tests/db/test_sitemap_repository.py",
+    "tests/application/test_sitemap_use_cases.py",
+    "tests/test_sitemap_worker.py",
+    "tests/test_api_crawls.py",
+    "tests/test_queue_topology.py"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "docs/api/openapi.json",
+      "reason": "Regenerate the checked-in API contract for sitemap endpoints while preserving concurrent schema changes.",
+      "timestamp": "2026-08-08T11:36:06Z"
+    },
+    {
+      "action": "added",
+      "file": "README.md",
+      "reason": "Add the two sitemap REST routes required by the README-to-OpenAPI parity gate after recovering a stale legacy lock.",
+      "timestamp": "2026-08-08T11:42:27Z"
+    },
+    {
+      "action": "removed",
+      "file": "docs/api/openapi.json",
+      "reason": "Sitemap OpenAPI generation is complete; release the artifact for concurrent collection-route generation.",
+      "timestamp": "2026-08-08T11:46:30Z"
+    },
+    {
+      "action": "removed",
+      "file": "README.md",
+      "reason": "Sitemap API rows are complete; release documentation for the concurrent collection-route task.",
+      "timestamp": "2026-08-08T11:46:30Z"
+    }
+  ],
+  "blocked_by": null
+}

@@ -27,8 +27,7 @@ python -m src.mcp_server            # equivalent module form
 ```
 
 Configuration is identical to the API service: the server reads the same
-database and interaction environment variables (`DATABASE_TYPE`, `SQLITE_PATH`,
-`POSTGRES_*`, `INTERACTION_SERVICE_URL`, `INTERACTION_SERVICE_TOKEN`, and
+database and interaction environment variables (`POSTGRES_*`, `INTERACTION_SERVICE_URL`, `INTERACTION_SERVICE_TOKEN`, and
 `INTERACTION_SESSION_TTL_SECONDS`) via `src/config.py`. No MCP-specific settings exist. The `outbox_worker`,
 RabbitMQ, `capture_worker`, and isolated capture service must be running for
 accepted work to advance beyond `queued`.
@@ -48,7 +47,6 @@ or in `.mcp.json`:
       "command": ".venv/bin/scrapper-mcp",
       "args": [],
       "env": {
-        "DATABASE_TYPE": "postgres",
         "POSTGRES_HOST": "127.0.0.1",
         "POSTGRES_PORT": "${POSTGRES_PORT:-5432}"
       }
@@ -66,10 +64,10 @@ entrypoint resolves.
 The MCP server runs on the **host**, outside compose, so it does not inherit
 the service environment. Two consequences:
 
-- Without `DATABASE_TYPE=postgres` it falls back to `.env`
-  (`DATABASE_TYPE=sqlite`) and reads a host-local `scrapper.db` while every
-  service writes to PostgreSQL. Nothing errors — both databases answer
-  queries — so the symptom is an empty `list_extractors` and a
+- Without `POSTGRES_HOST` pointing at the published database port it falls back
+  to `.env`, which may name a different server than the services write to.
+  Nothing errors — both databases answer queries — so the symptom is an empty
+  `list_extractors` and a
   `dry_run_extractor` that cannot see any capture.
 - `POSTGRES_HOST` must be `127.0.0.1`, not the compose service name `db`,
   which only resolves inside the Docker network. `docker-compose.yml`

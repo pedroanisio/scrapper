@@ -1,0 +1,32 @@
+{
+  "task_id": "task-1786157078538-cf84",
+  "agent_id": "agent-claude-opus5-minio",
+  "objective": "Add a MinIO S3-compatible object storage service to docker-compose with healthcheck, bucket bootstrap, loopback-only publishing and env-driven credentials",
+  "declared_files": [
+    "docker-compose.yml",
+    ".env.example",
+    "tests/test_deployment.py",
+    "src/config.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-08T02:44:38Z",
+  "updated_at": "2026-08-08T02:57:27Z",
+  "closed_at": "2026-08-08T02:57:27Z",
+  "result_summary": "Added MinIO S3-compatible object storage to docker-compose: pinned image, 'mc ready local' healthcheck, minio_data volume, loopback-only API+console publishing, MINIO_ROOT_PASSWORD required via ${VAR:?} with no in-repo default, plus a minio_bootstrap one-shot that creates the bucket and forces private ACL. Settings declared in src/config.py so .env.example and the README table regenerate. Verified live: service healthy, bucket created private, PNG round-tripped byte-identical under captures/205/challenge.png, loopback HTTP 200 and LAN refused. 3 new deployment tests. NOTE: regenerating .env.example surfaced a pre-existing inconsistency - the pg-only agent deleted crawl_ledger_path/metrics_path from Settings without regenerating, so 3 of their deployment tests now assert removed keys. Left for them; reverting would restore a lying config file.",
+  "actual_files": [
+    "docker-compose.yml",
+    "src/config.py",
+    ".env.example",
+    "README.md",
+    "tests/test_deployment.py"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "src/config.py",
+      "reason": ".env.example is generated from Settings by scripts/gen_config_docs.py, so MinIO settings must be declared there rather than hand-edited",
+      "timestamp": "2026-08-08T02:51:38Z"
+    }
+  ],
+  "blocked_by": null
+}

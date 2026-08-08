@@ -1,0 +1,3 @@
+Lock files are ephemeral (they carry a TTL) and are gitignored; this file only
+keeps the directory present in a fresh clone so the lock protocol has somewhere
+to write.

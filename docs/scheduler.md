@@ -251,10 +251,7 @@ The repository's `docker-compose.yml` already includes this service:
       CAPTURE_SERVICE_REQUEST_TIMEOUT: ${CAPTURE_SERVICE_REQUEST_TIMEOUT:-100}
       CRAWL_DELAY_SECONDS: ${CRAWL_DELAY_SECONDS:-5.0}
       MAX_CONCURRENT_PER_DOMAIN: ${MAX_CONCURRENT_PER_DOMAIN:-1}
-      CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db
       CRAWL_SLOT_LEASE_SECONDS: ${CRAWL_SLOT_LEASE_SECONDS:-120.0}
-    volumes:
-      - crawl_policy_data:/var/lib/scrapper
     depends_on:
       capture:
         condition: service_healthy
@@ -264,9 +261,7 @@ The repository's `docker-compose.yml` already includes this service:
         condition: service_healthy
 ```
 
-> **PostgreSQL supports multiple scheduler workers.** Each sweep atomically claims due rows with `FOR UPDATE SKIP LOCKED`, and completion is accepted only from the worker that still owns the expiring claim. Set `SCHEDULER_CLAIM_LEASE_SECONDS` above the maximum crawl wait plus browser deadline so a live attempt is not reclaimed. A crashed worker's rows become claimable after the lease.
->
-> **SQLite remains a single-worker deployment.** It cannot provide an equivalent cross-process row claim, so run exactly one scheduler worker when `DATABASE_TYPE=sqlite`.
+> **Multiple scheduler workers are supported.** Each sweep atomically claims due rows with `FOR UPDATE SKIP LOCKED`, and completion is accepted only from the worker that still owns the expiring claim. Set `SCHEDULER_CLAIM_LEASE_SECONDS` above the maximum crawl wait plus browser deadline so a live attempt is not reclaimed. A crashed worker's rows become claimable after the lease.
 
 Text extraction for fresh bodies is enqueued through the existing outbox, so
 `outbox_worker` and `scraper_worker` must be running for scheduled captures to

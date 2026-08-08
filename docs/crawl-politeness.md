@@ -97,12 +97,12 @@ cron ─────► scheduler worker ─────────────
 
 ## The ledger is shared, deliberately
 
-`SqliteCrawlLedger` persists `last_fetched_at` per domain in SQLite. Capture
+`PostgresCrawlLedger` persists `last_fetched_at` per domain in PostgreSQL. Capture
 workers are separate processes; an in-memory timestamp would pace one worker
 while the fleet as a whole ignored the limit. The ledger is opened per
 operation with `IMMEDIATE` isolation so concurrent workers serialise on it.
 
-The same SQLite ledger also stores expiring per-domain slot leases. Slot
+The same PostgreSQL ledger also stores expiring per-domain slot leases. Slot
 acquisition uses an immediate transaction, so separate capture and scheduler
 processes cannot admit more than the configured domain limit. A worker crash
 cannot strand capacity forever: its lease is reclaimed after the configured
@@ -114,10 +114,12 @@ TTL. Compose mounts one `crawl_policy_data` volume into both processes.
 from src.services.crawl_policy import (
     CrawlPolicy,
     DomainConcurrencyLimiter,
-    SqliteCrawlLedger,
+    build_crawl_ledger,
 )
 
-ledger = SqliteCrawlLedger("crawl-ledger.db")
+from src.config import settings
+
+ledger = build_crawl_ledger(settings)
 policy = CrawlPolicy(
     ledger=ledger,
     default_delay=5.0,
@@ -165,7 +167,7 @@ production entrypoints and share the Compose ledger volume.
 | --- | --- | --- |
 | `CRAWL_DELAY_SECONDS` | `5.0` | Minimum spacing between reserved turns for one registrable domain; zero disables delay |
 | `MAX_CONCURRENT_PER_DOMAIN` | `1` | Cross-process live slot limit per registrable domain; zero disables the cap |
-| `CRAWL_LEDGER_PATH` | `crawl-policy.db` | SQLite file holding turns and expiring slot leases; Compose uses `/var/lib/scrapper/crawl-policy.db` |
+| — | — | Turns and expiring slot leases live in the configured PostgreSQL database; there is no separate ledger setting |
 | `CRAWL_SLOT_LEASE_SECONDS` | `120.0` | Crash-recovery lifetime for a slot lease |
 
 The named volume path is created for the non-root `app` user in the runtime

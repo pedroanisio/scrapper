@@ -1,4 +1,4 @@
-"""SQLite and Postgres persistence for depth-bounded crawls.
+"""PostgreSQL persistence for depth-bounded crawls.
 
 Kept out of the core adapters for the same reason as the scheduler: a crawl is
 a self-contained subsystem, so a deployment that never crawls carries none of
@@ -110,11 +110,6 @@ def crawl_schema_exists(database: Any) -> bool:
         cursor.execute("SELECT to_regclass('crawl_urls')")
         row = cursor.fetchone()
     return row is not None and row[0] is not None
-
-
-# ---------------------------------------------------------------------------
-# SQLite
-# ---------------------------------------------------------------------------
 
 
 class PostgresCrawlRepository:
@@ -398,7 +393,7 @@ def _capture_row(row: tuple[Any, ...]) -> CrawlCaptureRow:
 def _stringify_timestamps(row: tuple[Any, ...]) -> tuple[Any, ...]:
     """Render Postgres ``TIMESTAMPTZ`` values as ISO strings for the row mapper.
 
-    ``CrawlJob`` stores timestamps as ``datetime | str``; the SQLite adapter
+    ``CrawlJob`` stores timestamps as ``datetime | str``; the adapter
     already yields ISO strings, so normalizing here keeps both adapters'
     round-tripped values identical.
     """

@@ -220,11 +220,19 @@ def test_generated_config_examples_cover_p1_runtime_controls() -> None:
     assert "CAPTURE_SERVICE_REQUEST_TIMEOUT=100" in env_example
     assert "CRAWL_DELAY_SECONDS=5.0" in env_example
     assert "MAX_CONCURRENT_PER_DOMAIN=1" in env_example
-    assert "CRAWL_LEDGER_PATH=crawl-policy.db" in env_example
+    assert "METRICS_DSN=" in env_example
     assert "CRAWL_SLOT_LEASE_SECONDS=120.0" in env_example
 
 
 def test_every_crawl_policy_consumer_shares_persistent_state() -> None:
+    """Pacing state lives in PostgreSQL, so every consumer must reach the same database.
+
+    Crawl turns and per-domain slot leases were once a SQLite file on a shared
+    Docker volume, which silently bound all four services to one host. They now
+    live in PostgreSQL: the invariant is unchanged (one shared ledger or the
+    fleet ignores its own rate limit) but it is carried by the database
+    connection, so no service may reintroduce a private file-backed ledger.
+    """
     compose = (ROOT / "docker-compose.yml").read_text()
     capture_worker = compose.split("  capture_worker:\n", 1)[1].split("\n  scheduler_worker:\n", 1)[
         0
@@ -235,29 +243,29 @@ def test_every_crawl_policy_consumer_shares_persistent_state() -> None:
     scraper_worker = compose.split("  scraper_worker:\n", 1)[1].split("\n  outbox_worker:\n", 1)[0]
 
     for service in (capture_worker, scheduler_worker, scraper_worker):
-        assert "CRAWL_LEDGER_PATH: /var/lib/scrapper/crawl-policy.db" in service
-        assert "crawl_policy_data:/var/lib/scrapper" in service
+        assert "<<: *data-environment" in service, (
+            "a crawl-policy consumer no longer inherits the shared database settings"
+        )
+        assert "CRAWL_LEDGER_PATH" not in service, (
+            "the file-backed crawl ledger is gone; pacing state belongs in PostgreSQL"
+        )
     for service in (capture_worker, scheduler_worker):
         assert "CRAWL_DELAY_SECONDS" in service
         assert "MAX_CONCURRENT_PER_DOMAIN" in service
         assert "CRAWL_SLOT_LEASE_SECONDS" in service
-    assert "crawl_policy_data:" in compose.split("volumes:\n", 1)[1]
-    assert "install -d -o app -g app /var/lib/scrapper" in (ROOT / "Dockerfile").read_text()
+    assert "crawl_policy_data" not in compose, (
+        "the shared host volume is what bound these services to one machine"
+    )
 
 
-def test_metrics_endpoint_and_workers_share_persistent_aggregates() -> None:
+def test_metrics_aggregates_are_not_file_backed() -> None:
+    """Metrics aggregate in PostgreSQL when configured, never on a shared volume."""
     compose = (ROOT / "docker-compose.yml").read_text()
-    web = compose.split("  web:\n", 1)[1].split("\n  capture_worker:\n", 1)[0]
-    capture_worker = compose.split("  capture_worker:\n", 1)[1].split("\n  scheduler_worker:\n", 1)[
-        0
-    ]
-    scheduler_worker = compose.split("  scheduler_worker:\n", 1)[1].split(
-        "\n  scraper_worker:\n", 1
-    )[0]
 
-    for service in (web, capture_worker, scheduler_worker):
-        assert "METRICS_PATH: /var/lib/scrapper/metrics.db" in service
-        assert "crawl_policy_data:/var/lib/scrapper" in service
+    assert "METRICS_PATH" not in compose, (
+        "METRICS_PATH was the SQLite metrics file; the setting is now METRICS_DSN"
+    )
+    assert "crawl_policy_data" not in compose
 
 
 def test_saved_openapi_exposes_capture_status_and_2_2_0_contract() -> None:

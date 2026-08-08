@@ -287,19 +287,22 @@ class TestPostgresScheduleRepository(ScheduleRepositoryContract):
     ) -> None:
         """Bootstrap DDL must stay current when migration history survives a restore."""
         connection = schedule_database.connection
-        with connection:
-            connection.execute("DROP TABLE schedule_runs")
-            connection.execute("DROP TABLE refetch_schedules")
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE schedule_runs")
+            cursor.execute("DROP TABLE refetch_schedules")
 
         PostgresScheduleRepository(connection).create_schema()
 
-        columns = {
-            str(row[1]) for row in connection.execute("PRAGMA table_info(refetch_schedules)")
-        }
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'refetch_schedules' AND table_schema = current_schema()"
+            )
+            columns = {str(row[0]) for row in cursor.fetchall()}
         assert {"claim_token", "claimed_until"} <= columns
 
 
-class TestSqliteRefetchLinking:
+class TestRefetchLinking:
     """Content-addressed reuse: many captures, one HTML body."""
 
     def test_find_content_by_hash_locates_a_stored_body(

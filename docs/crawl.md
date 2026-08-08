@@ -269,7 +269,7 @@ and a cancel action.
 ## Upgrading
 
 The `respect_robots` column is added to `crawl_jobs` automatically on first use
-(SQLite `ALTER TABLE … ADD COLUMN`; PostgreSQL `ADD COLUMN IF NOT EXISTS`).
+(PostgreSQL `ADD COLUMN IF NOT EXISTS`).
 Crawls created before this change keep crawling and read back as
 `respect_robots: true`. No manual migration or downtime is required, and
 existing single captures are unaffected.

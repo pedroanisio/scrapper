@@ -23,6 +23,10 @@ All notable changes to Scrapper are recorded here. Versions follow semantic vers
 
 - **Crawl pacing state moved from a SQLite file to PostgreSQL.** `SqliteCrawlLedger` is now `PostgresCrawlLedger`. The two read-modify-write critical sections — `reserve_fetch` and `try_acquire_slot` — were serialized by SQLite's database-wide `BEGIN IMMEDIATE`; they now take a per-domain `pg_advisory_xact_lock`, so pacing one domain no longer blocks captures of every other. Workers can now run on separate hosts.
 - `MetricsRegistry` reads `METRICS_DSN` (a PostgreSQL DSN) instead of `METRICS_PATH`. Unset still means process-local in-memory aggregates.
+
+### Fixed
+
+- **Concurrent worker startup could crash on the crawl-ledger bootstrap.** `capture_worker`, `scheduler_worker`, and `scraper_worker` each build a ledger at startup and Compose starts them together, so the ledger's `CREATE TABLE IF NOT EXISTS` ran concurrently. That statement is not race-safe in PostgreSQL: two sessions both observe the table as absent and the loser fails with `UniqueViolation: duplicate key value violates unique constraint "pg_type_typname_nsp_index"` rather than a clean no-op. Bootstrap DDL now takes an advisory lock, matching how the ledger already serializes its other critical sections. Found by the new contention tests, not in production.
 - **The test suite now runs against a real PostgreSQL** via `testcontainers[postgres]`, pinned to `postgres:16` to match `docker-compose.yml`. One container starts per session; each test gets its own schema. Previously the suite ran on SQLite while production ran PostgreSQL, leaving the shipped backend's behaviour unverified — `src/db/postgres_db.py` sat at 75% coverage. Total coverage is now 95.01% across 1265 tests. CI needs no `services:` block; the runner's Docker daemon is sufficient.
 
 ### Added

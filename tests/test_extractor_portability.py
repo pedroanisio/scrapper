@@ -138,13 +138,13 @@ class TestBundleFormat:
 
 class TestImportRoundTrip:
     def test_export_all_then_import_into_empty_instance_reproduces_the_set(
-        self, new_database: Callable[[], PostgresDB], service: ExtractionService, tmp_path: Path
+        self, other_database: Callable[[], PostgresDB], service: ExtractionService
     ) -> None:
         seed(service, "a-one", value="one.com")
         seed(service, "b-two", rule=OTHER_RULE, value="two.com")
         bundle = service.export_all_extractors()
 
-        target_db = new_database()
+        target_db = other_database()
         target = make_service(target_db)
         report = target.import_extractors(bundle)
         assert report["created"] == 2
@@ -160,7 +160,7 @@ class TestImportRoundTrip:
         assert service.export_all_extractors()["extractors"] == before["extractors"]
 
     def test_disabled_state_is_not_preserved_across_a_round_trip(
-        self, new_database: Callable[[], PostgresDB], service: ExtractionService, tmp_path: Path
+        self, other_database: Callable[[], PostgresDB], service: ExtractionService
     ) -> None:
         """Documented lossy edge: imports always land enabled.
 
@@ -172,7 +172,7 @@ class TestImportRoundTrip:
         service.update_extractor(created.id, enabled=False)
         bundle = service.export_all_extractors()
 
-        target_db = new_database()
+        target_db = other_database()
         target = make_service(target_db)
         target.import_extractors(bundle)
         [restored] = target.list_extractors()

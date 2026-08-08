@@ -115,6 +115,16 @@ class PostgresCrawlLedger:
     def __init__(self, connection_factory: Callable[[], Any]) -> None:
         self._connect_to_database = connection_factory
         with self._connect() as connection, connection.cursor() as cursor:
+            # Compose starts capture, scheduler and scraper workers together and
+            # each builds a ledger, so this DDL runs concurrently. PostgreSQL's
+            # CREATE TABLE IF NOT EXISTS is not safe under that race: two
+            # sessions both find the table absent and the loser fails with a
+            # duplicate pg_type key rather than a clean no-op. Serializing
+            # bootstrap on one advisory lock makes concurrent startup ordinary.
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+                (_LEDGER_LOCK_NAMESPACE, "__bootstrap__"),
+            )
             cursor.execute(
                 "CREATE TABLE IF NOT EXISTS crawl_ledger ("
                 "domain TEXT PRIMARY KEY, last_fetched_at DOUBLE PRECISION NOT NULL)"

@@ -110,6 +110,46 @@ def postgres_db(new_database: Callable[[], PostgresDB]) -> PostgresDB:
 
 
 @pytest.fixture
+def other_database(
+    postgres_connection_kwargs: dict[str, Any], request: pytest.FixtureRequest
+) -> Iterator[Callable[[], PostgresDB]]:
+    """Return a factory for an adapter in a *second*, independent schema.
+
+    ``new_database`` always returns adapters sharing one schema, which is what
+    most tests want. Import/restore tests need a genuinely empty target to prove
+    that a bundle recreates its contents, so this hands out a separate namespace
+    that is dropped at teardown.
+    """
+    schema = f"o_{abs(hash(request.node.nodeid)):x}"[:63]
+    admin = psycopg.connect(
+        dbname=postgres_connection_kwargs["db_name"],
+        user=postgres_connection_kwargs["user"],
+        password=postgres_connection_kwargs["password"],
+        host=postgres_connection_kwargs["host"],
+        port=postgres_connection_kwargs["port"],
+        autocommit=True,
+    )
+    opened: list[PostgresDB] = []
+    try:
+        with admin.cursor() as cursor:
+            cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            cursor.execute(f'CREATE SCHEMA "{schema}"')
+
+        def build() -> PostgresDB:
+            database = PostgresDB(**postgres_connection_kwargs, schema=schema)
+            opened.append(database)
+            return database
+
+        yield build
+    finally:
+        for database in opened:
+            database.close()
+        with admin.cursor() as cursor:
+            cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        admin.close()
+
+
+@pytest.fixture
 def ledger_connection_factory(
     postgres_connection_kwargs: dict[str, Any], postgres_schema: str
 ) -> Callable[[], Any]:

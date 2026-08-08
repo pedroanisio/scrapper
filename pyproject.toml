@@ -80,3 +80,8 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 packages = ["src"]
+# Playwright is an optional extra. Its import carries `type: ignore[import-not-found]`
+# so a checkout without the extra type-checks; where the extra *is* installed that
+# comment becomes redundant and strict mode reports `unused-ignore`. The ignore is
+# correct in both cases, so this one code is not an error.
+disable_error_code = ["unused-ignore"]

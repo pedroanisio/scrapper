@@ -1,0 +1,49 @@
+[
+  {
+    "task_id": "task-1786145154192-pgonly",
+    "agent_id": "agent-claude-opus5-pg-only",
+    "objective": "Remove the pluggable-persistence abstraction: PostgreSQL becomes the only backend, and the whole suite runs against a real Postgres via testcontainers.",
+    "declared_files": [
+      "src/config.py",
+      "src/db/factory.py",
+      "src/db/database.py",
+      "src/db/postgres_db.py",
+      "src/db/migrations.py",
+      "src/db/crawl_repositories.py",
+      "src/db/schedule_repositories.py",
+      "src/db/extractor_repositories.py",
+      "src/services/crawl_policy.py",
+      "src/services/telemetry.py",
+      "src/workers/scrape_worker.py",
+      "src/workers/capture_worker.py",
+      "src/workers/scheduler_worker.py",
+      "src/admin/app.py",
+      "src/api/crawl_routes.py",
+      "src/api/schedule_routes.py",
+      "pyproject.toml",
+      "docker-compose.yml",
+      "tests/conftest.py"
+    ],
+    "status": "completed",
+    "opened_at": "2026-08-07T23:25:00Z",
+    "updated_at": "2026-08-07T23:59:00Z",
+    "progress": "DONE (src verified green): src/db/sqlite_db.py deleted; factory/config/migrations and the crawl, schedule and extractor repositories collapsed to PostgreSQL only; SqliteCrawlLedger -> PostgresCrawlLedger using a per-domain pg_advisory_xact_lock in place of BEGIN IMMEDIATE; MetricsRegistry moved from METRICS_PATH to METRICS_DSN; docker-compose shared crawl_policy_data volume removed. ruff + mypy strict clean across 76 src files. Ledger and metrics behavior verified against a real container (delay spacing, slot limit, lease expiry reclaim, crawl-delay round trip, cross-registry metric accumulation). REMAINING: 26 test files still import the deleted SQLiteDB; suite is RED until they are migrated to the new_database/postgres_db fixtures now in tests/conftest.py.",
+    "note": "NOTE: .agent-tasks/ was untracked and was destroyed by a `git checkout -- tests/` during this task; this registry was reconstructed and prior archive history is lost. Recommend tracking .agent-tasks/ in git.",
+    "completed_at": "2026-08-08T03:30:00Z",
+    "outcome": "PostgreSQL is the only backend. Deleted src/db/sqlite_db.py (1031 LOC), the SQLite repository/migration classes, and the DATABASE_TYPE/SQLITE_PATH settings. SqliteCrawlLedger -> PostgresCrawlLedger with per-domain pg_advisory_xact_lock replacing BEGIN IMMEDIATE; MetricsRegistry METRICS_PATH -> METRICS_DSN; the shared crawl_policy_data volume is gone, so the four workers are no longer host-bound. Whole suite migrated to real PostgreSQL via testcontainers (postgres:16, one container per session, schema per test). make check green: ruff, ruff format, mypy strict over 76 files, 1265 passed / 35 skipped, coverage 95.01% (was 93.77%), config and OpenAPI docs in sync. README and docs/{crawl,crawl-politeness,scheduler,mcp,architecture}.md updated; CHANGELOG records the breaking change.",
+    "residual_risk": "Closed out at session end: the advisory-lock contention path is now covered by tests/services/test_crawl_ledger_contention.py (8 racing callers on separate connections; mutation-verified \u2014 disabling the per-domain lock fails 2 of the 6). Those tests found and fixed a real startup bug: concurrent CREATE TABLE IF NOT EXISTS in the ledger bootstrap is not race-safe in PostgreSQL and crashed with a duplicate pg_type key when Compose started the three ledger-building workers together. .agent-tasks/ is now tracked in git (registry + archive; locks stay ignored), so the history loss earlier in this session cannot recur."
+  },
+  {
+    "task_id": "task-1786190000000-screenshot-evidence",
+    "agent_id": "agent-claude-opus5-screenshot-evidence",
+    "objective": "Implement screenshot evidence end-to-end: persist failed-capture screenshots to S3-compatible object storage, reference them from capture_jobs, and expose them via REST, admin, and MCP.",
+    "status": "committed",
+    "opened_at": "2026-08-08T09:00:00Z",
+    "updated_at": "2026-08-08T14:30:00Z",
+    "progress": "DONE. grab_screenshot() previously wrote CaptureObservation.screenshot and nothing read it (AST-verified: 3 writes, 0 attribute reads); MinIO was deployed with a bootstrapped bucket but no S3 client was installed or imported. Added src/services/evidence_store.py (EvidenceStore / NullEvidenceStore / build_evidence_store, minio>=7.2 dep), migration 4 'capture screenshot evidence key' (nullable screenshot_key TEXT, read positionally at row index 17), wiring in capture_and_store + capture_worker, and screenshot_url (presigned, TTL EVIDENCE_URL_TTL_SECONDS default 900) on GET /captures/{id}, MCP get_capture, and the admin capture status page. novnc snapshot now collects evidence. Fixed a latent leak in capture_app.from_observation (**__dict__ splat included the PNG bytes). Fixed a REAL deployment gap: no app service received MINIO_* in docker-compose.yml, so the feature would have silently no-opped in Compose; the vars are now on the shared x-data-environment anchor (verified via `docker compose config`). Also documented 9 pre-existing /api/collections routes in the README API table, because regenerating docs/api/openapi.json surfaced them and broke that gate.",
+    "verification": "Verified in a CLEAN detached worktree, isolated from all uncommitted work: HEAD~1 baseline had 10 failures; my commit has the SAME 10 \u2014 zero regressions. Coverage 95.22%. ruff clean; mypy clean for my files (1 pre-existing error remains in src/services/playwright_capture.py, untouched). 48 new tests incl. 7 against a real MinIO container. Committed tree is byte-identical to the verified worktree tree.",
+    "notes_for_others": "1) capture_jobs column order is a positional contract: _capture_from_row reads screenshot_key at index 17; test_screenshot_key_is_the_last_capture_column guards it. 2) TWO stashes exist and I did NOT drop either \u2014 both hold content not on disk. stash@{0} 'not-mine-during-commit-verify' (17 files) and stash@{1} 'WIP on main: 1056858' (37 files, incl. the deleted src/db/sqlite_db.py and tests/test_sqlite_db.py). Inspect with `git stash show -p stash@{N}` before dropping. 3) Whoever lands /api/collections must regenerate docs/api/openapi.json AND add the 9 routes to the README API table, or test_readme_api_table_matches_the_openapi_contract fails.",
+    "commit": "8f1a75d feat(capture): retain failed-capture screenshots as durable evidence",
+    "deliberately_excluded": "src/services/novnc.py: collecting evidence on the interactive snapshot is entangled in the SAME hunks as another agent's in-flight Cloudflare residual-marker fix (which stops discarding the challenge body). An earlier commit attempt included it and broke tests/test_novnc.py::test_novnc_snapshot_discards_challenge_body. Reverted. My TestNoVncCollectsEvidence test remains UNCOMMITTED in the worktree and should be committed together with that agent's novnc change. Also excluded: docs/api/openapi.json (294 of 316 hunks are other agents' generated routes) and the 9 README /api/collections rows (phantom without the collections code)."
+  }
+]
