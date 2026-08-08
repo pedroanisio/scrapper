@@ -316,12 +316,27 @@ def test_crawl_completes_when_the_depth_budget_is_exhausted(db: PostgresDB) -> N
     _drive_to_ready(db, seed_content)
     expand_crawl(seed_content, database=db, crawl_repo=_repo(db))
 
-    # The depth-1 child is a leaf: it has links, but the budget forbids them.
-    child_content = _capture_page(
-        db, crawl.id, "https://example.com/a", '<a href="/deeper">deeper</a>', depth=1
+    # Expansion already admitted /a and enqueued its capture, so drive that
+    # existing capture through rendering rather than re-reserving the URL.
+    child = next(
+        r for r in _repo(db).list_captures(crawl.id, 1, 50) if r.url == "https://example.com/a"
     )
-    _drive_to_ready(db, child_content)
-    expand_crawl(child_content, database=db, crawl_repo=_repo(db))
+    assert child.capture_id is not None
+    db.transition_capture(child.capture_id, CaptureState.NAVIGATING)
+    stored = db.complete_capture(
+        child.capture_id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://example.com/a",
+            final_url="https://example.com/a",
+            title="leaf",
+            # The depth-1 child is a leaf: it has links, but the budget forbids them.
+            content='<a href="/deeper">deeper</a>',
+        ),
+    )
+    assert stored is not None
+    _drive_to_ready(db, stored.content_id)
+    expand_crawl(stored.content_id, database=db, crawl_repo=_repo(db))
 
     assert _repo(db).get(crawl.id).state is CrawlState.COMPLETED
 

@@ -28,13 +28,22 @@ invariant — never enqueue a URL twice — is the one that must hold, and it do
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from src.domain.capture_job import CaptureState
 from src.domain.crawl_job import CrawlJob, CrawlState, validate_crawl_transition
 from src.domain.scoping import ScopeKind, UrlScope
+
+# A capture that has settled will never grow the frontier again. READY has
+# finished extraction (the only trigger for expansion) and FAILED never
+# rendered. Every other state — including AWAITING_HUMAN, which an operator can
+# still resolve into CAPTURED — leaves work outstanding.
+_SETTLED_CAPTURE_STATES: tuple[str, ...] = (
+    CaptureState.READY.value,
+    CaptureState.FAILED.value,
+)
 
 _CRAWL_COLUMNS = (
     "id, seed_url, max_depth, scope_kind, scope_value, max_pages, "
@@ -79,10 +88,8 @@ def _crawl_from_row(row: tuple[Any, ...]) -> CrawlJob:
     )
 
 
-def build_crawl_repository(database: Any) -> SqliteCrawlRepository | PostgresCrawlRepository:
-    """Return the crawl repository matching the adapter's connection."""
-    if isinstance(database.connection, sqlite3.Connection):
-        return SqliteCrawlRepository(database.connection)
+def build_crawl_repository(database: Any) -> PostgresCrawlRepository:
+    """Return the crawl repository for the adapter's connection."""
     return PostgresCrawlRepository(database.connection)
 
 
@@ -99,11 +106,6 @@ def crawl_schema_exists(database: Any) -> bool:
     deployments (or before the first crawl) where nothing is being crawled.
     """
     connection = database.connection
-    if isinstance(connection, sqlite3.Connection):
-        row = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='crawl_urls'"
-        ).fetchone()
-        return row is not None
     with connection.cursor() as cursor:
         cursor.execute("SELECT to_regclass('crawl_urls')")
         row = cursor.fetchone()
@@ -112,185 +114,6 @@ def crawl_schema_exists(database: Any) -> bool:
 
 # ---------------------------------------------------------------------------
 # SQLite
-# ---------------------------------------------------------------------------
-
-
-class SqliteCrawlRepository:
-    """Crawl persistence over an existing sqlite3 connection."""
-
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self.connection = connection
-
-    def create_schema(self) -> None:
-        with self.connection:
-            self.connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS crawl_jobs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    seed_url TEXT NOT NULL,
-                    max_depth INTEGER NOT NULL,
-                    scope_kind TEXT NOT NULL,
-                    scope_value TEXT NOT NULL,
-                    max_pages INTEGER NOT NULL,
-                    state TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    respect_robots INTEGER NOT NULL DEFAULT 1
-                )
-                """
-            )
-            crawl_columns = {
-                row[1] for row in self.connection.execute("PRAGMA table_info(crawl_jobs)")
-            }
-            if "respect_robots" not in crawl_columns:
-                self.connection.execute(
-                    "ALTER TABLE crawl_jobs ADD COLUMN respect_robots INTEGER NOT NULL DEFAULT 1"
-                )
-            self.connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS crawl_urls (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    crawl_id INTEGER NOT NULL
-                        REFERENCES crawl_jobs(id) ON DELETE CASCADE,
-                    url TEXT NOT NULL,
-                    depth INTEGER NOT NULL,
-                    parent_capture_id INTEGER
-                        REFERENCES capture_jobs(id) ON DELETE SET NULL,
-                    capture_id INTEGER
-                        REFERENCES capture_jobs(id) ON DELETE SET NULL,
-                    created_at TEXT NOT NULL,
-                    UNIQUE(crawl_id, url)
-                )
-                """
-            )
-            self.connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_crawl_urls_capture ON crawl_urls(capture_id)"
-            )
-
-    def add(
-        self,
-        *,
-        seed_url: str,
-        max_depth: int,
-        scope: UrlScope,
-        max_pages: int,
-        respect_robots: bool = True,
-    ) -> CrawlJob:
-        now = datetime.now(UTC).isoformat()
-        with self.connection:
-            cursor = self.connection.execute(
-                """
-                INSERT INTO crawl_jobs
-                    (seed_url, max_depth, scope_kind, scope_value, max_pages,
-                     state, created_at, updated_at, respect_robots)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    seed_url,
-                    max_depth,
-                    scope.kind.value,
-                    scope.value,
-                    max_pages,
-                    CrawlState.RUNNING.value,
-                    now,
-                    now,
-                    int(respect_robots),
-                ),
-            )
-        assert cursor.lastrowid is not None
-        stored = self.get(cursor.lastrowid)
-        assert stored is not None
-        return stored
-
-    def get(self, crawl_id: int) -> CrawlJob | None:
-        row = self.connection.execute(
-            f"SELECT {_CRAWL_COLUMNS} FROM crawl_jobs WHERE id = ?", (crawl_id,)
-        ).fetchone()
-        return None if row is None else _crawl_from_row(row)
-
-    def list_all(self) -> list[CrawlJob]:
-        rows = self.connection.execute(
-            f"SELECT {_CRAWL_COLUMNS} FROM crawl_jobs ORDER BY id DESC"
-        ).fetchall()
-        return [_crawl_from_row(row) for row in rows]
-
-    def set_state(self, crawl_id: int, state: CrawlState) -> CrawlJob | None:
-        current = self.get(crawl_id)
-        if current is None:
-            return None
-        validate_crawl_transition(current.state, state)
-        with self.connection:
-            self.connection.execute(
-                "UPDATE crawl_jobs SET state = ?, updated_at = ? WHERE id = ?",
-                (state.value, datetime.now(UTC).isoformat(), crawl_id),
-            )
-        return self.get(crawl_id)
-
-    def reserve_url(
-        self, crawl_id: int, url: str, depth: int, parent_capture_id: int | None
-    ) -> int | None:
-        """Admit a URL to the frontier; return its row id, or None if seen."""
-        try:
-            with self.connection:
-                cursor = self.connection.execute(
-                    """
-                    INSERT INTO crawl_urls (crawl_id, url, depth, parent_capture_id, created_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (crawl_id, url, depth, parent_capture_id, datetime.now(UTC).isoformat()),
-                )
-        except sqlite3.IntegrityError:
-            return None
-        return cursor.lastrowid
-
-    def attach_capture(self, frontier_id: int, capture_id: int) -> None:
-        with self.connection:
-            self.connection.execute(
-                "UPDATE crawl_urls SET capture_id = ? WHERE id = ?", (capture_id, frontier_id)
-            )
-
-    def count_urls(self, crawl_id: int) -> int:
-        row = self.connection.execute(
-            "SELECT COUNT(*) FROM crawl_urls WHERE crawl_id = ?", (crawl_id,)
-        ).fetchone()
-        return int(row[0])
-
-    def get_frontier_for_capture(self, capture_id: int) -> CrawlFrontier | None:
-        row = self.connection.execute(
-            "SELECT crawl_id, depth FROM crawl_urls WHERE capture_id = ?", (capture_id,)
-        ).fetchone()
-        return None if row is None else CrawlFrontier(crawl_id=int(row[0]), depth=int(row[1]))
-
-    def list_captures(self, crawl_id: int, page: int, per_page: int) -> list[CrawlCaptureRow]:
-        rows = self.connection.execute(
-            """
-            SELECT u.url, u.depth, u.parent_capture_id, u.capture_id, c.state
-            FROM crawl_urls AS u
-            LEFT JOIN capture_jobs AS c ON c.id = u.capture_id
-            WHERE u.crawl_id = ?
-            ORDER BY u.depth, u.id
-            LIMIT ? OFFSET ?
-            """,
-            (crawl_id, per_page, (page - 1) * per_page),
-        ).fetchall()
-        return [_capture_row(row) for row in rows]
-
-    def state_counts(self, crawl_id: int) -> dict[str, int]:
-        rows = self.connection.execute(
-            """
-            SELECT c.state, COUNT(*)
-            FROM crawl_urls AS u
-            LEFT JOIN capture_jobs AS c ON c.id = u.capture_id
-            WHERE u.crawl_id = ?
-            GROUP BY c.state
-            """,
-            (crawl_id,),
-        ).fetchall()
-        return {(str(row[0]) if row[0] is not None else "unlinked"): int(row[1]) for row in rows}
-
-
-# ---------------------------------------------------------------------------
-# Postgres
 # ---------------------------------------------------------------------------
 
 
@@ -440,6 +263,29 @@ class PostgresCrawlRepository:
             )
             row = cursor.fetchone()
         return None if row is None else CrawlFrontier(crawl_id=int(row[0]), depth=int(row[1]))
+
+    def has_unfinished_work(self, crawl_id: int) -> bool:
+        """Report whether any admitted URL in this crawl can still do something.
+
+        A frontier row is outstanding when it has no capture yet (reserved but
+        never enqueued), when its capture has not settled, or when its capture
+        is parked on a challenge — ``AWAITING_HUMAN`` transitions to
+        ``CAPTURED``, so an operator can still resume it and grow the frontier.
+        Only ``READY`` and ``FAILED`` are final for the purpose of completion.
+        """
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT 1
+                FROM crawl_urls AS u
+                LEFT JOIN capture_jobs AS c ON c.id = u.capture_id
+                WHERE u.crawl_id = %s
+                  AND (c.state IS NULL OR c.state <> ALL(%s))
+                LIMIT 1
+                """,
+                (crawl_id, list(_SETTLED_CAPTURE_STATES)),
+            )
+            return cursor.fetchone() is not None
 
     def list_captures(self, crawl_id: int, page: int, per_page: int) -> list[CrawlCaptureRow]:
         with self.connection.cursor() as cursor:

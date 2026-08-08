@@ -39,6 +39,7 @@ class PostgresDB(IDatabase, BaseDB):
         port: int = 5432,
         *,
         connection: Connection[Any] | None = None,
+        schema: str | None = None,
     ) -> None:
         # autocommit=True: without it, any read opens an implicit transaction,
         # transaction() blocks degrade to savepoints inside it, and close()
@@ -51,6 +52,13 @@ class PostgresDB(IDatabase, BaseDB):
             port=port,
             autocommit=True,
         )
+        # An explicit schema namespaces every unqualified table this adapter
+        # creates and queries. The test suite uses it to give each test its own
+        # tables inside one shared container; production leaves it unset and
+        # gets the connection's default search_path.
+        if schema is not None:
+            with self.connection.cursor() as cursor:
+                cursor.execute(f'SET search_path TO "{schema}"')
         self.create_table()
 
     def ping(self) -> None:
