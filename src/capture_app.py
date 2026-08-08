@@ -58,6 +58,12 @@ class CaptureServiceResponse(BaseModel):
     def from_observation(cls, observation: CaptureObservation) -> "CaptureServiceResponse":
         fields = dict(observation.__dict__)
         attempts = fields.pop("attempts", ())
+        # Drop the evidence bytes explicitly. Pydantic silently ignores an extra
+        # key today, so this is not a live leak — but the moment this model grows
+        # a matching field or `extra="allow"`, a raw PNG would start travelling
+        # inside every capture response. The screenshot reaches clients as a
+        # presigned URL on the capture record, never as a body payload.
+        fields.pop("screenshot", None)
         return cls(
             **fields,
             attempts=[

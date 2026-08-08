@@ -57,6 +57,7 @@ from src.domain.extraction.model import (
     InvalidUrlScope,
 )
 from src.domain.schedule import InvalidCronExpression, RefetchSchedule
+from src.services.evidence_store import EvidenceSink, build_evidence_store
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,25 @@ def get_db() -> IDatabase:
         provider = current_app.config.get("DB_PROVIDER")
         g.db = provider() if provider else DatabaseFactory.from_settings(settings)
     return g.db  # type: ignore[no-any-return]
+
+
+def get_evidence_store() -> EvidenceSink:
+    """Return the request-scoped evidence store, creating it on first use."""
+    if "evidence" not in g:
+        provider = current_app.config.get("EVIDENCE_PROVIDER")
+        g.evidence = (
+            provider()
+            if provider
+            else build_evidence_store(
+                endpoint=settings.minio_endpoint,
+                access_key=settings.minio_root_user,
+                secret_key=settings.minio_root_password.get_secret_value(),
+                bucket=settings.minio_bucket,
+                secure=settings.minio_secure,
+                url_ttl_seconds=settings.evidence_url_ttl_seconds,
+            )
+        )
+    return g.evidence  # type: ignore[no-any-return]
 
 
 def _api_detail(value: object) -> str:
@@ -663,7 +683,11 @@ def _register_capture_workflow_routes(app: Flask) -> None:
             abort(404)
         interaction = get_db().get_open_interaction_session(capture_id)
         return render_template(
-            "capture_status.html", capture=capture, interaction=interaction, viewer_url=None
+            "capture_status.html",
+            capture=capture,
+            interaction=interaction,
+            viewer_url=None,
+            screenshot_url=get_evidence_store().presigned_url(capture.screenshot_key),
         )
 
     @app.post("/captures/<int:capture_id>/interaction")

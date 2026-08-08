@@ -11,6 +11,7 @@ from typing import Protocol
 from src.db.database import IDatabase
 from src.domain.capture_job import CaptureRecord, CaptureState, terminal_state_for
 from src.services.capture import CaptureObservation, CaptureOutcome
+from src.services.evidence_store import EvidenceSink, NullEvidenceStore
 from src.services.telemetry import capture_context, metrics
 
 
@@ -36,6 +37,7 @@ def capture_and_store(
     database: IDatabase,
     gateway: CapturePort,
     capture: CaptureRecord | None = None,
+    evidence_store: EvidenceSink | None = None,
 ) -> CaptureAndStoreResult:
     """Capture ``url`` and persist it, always leaving a durable capture state.
 
@@ -47,7 +49,11 @@ def capture_and_store(
             passes the record ``POST /scrape`` already committed, so the job is
             driven to completion instead of a second record being created for
             the same request. When omitted, a new capture is created.
+        evidence_store: Where a failed capture's screenshot is filed. Only the
+            returned object key reaches the capture row. Defaults to discarding
+            evidence, so a deployment without object storage still captures.
     """
+    sink: EvidenceSink = evidence_store if evidence_store is not None else NullEvidenceStore()
     if capture is None:
         capture = database.create_capture(url)
     with capture_context(capture.id):
@@ -60,6 +66,9 @@ def capture_and_store(
         )
 
     if observation.outcome is not CaptureOutcome.CAPTURED:
+        # File the failure evidence before the row that will point at it, so a
+        # persisted key always resolves to a stored object.
+        screenshot_key = sink.put_screenshot(capture_id=capture.id, payload=observation.screenshot)
         capture = database.transition_capture(
             capture.id,
             terminal_state_for(observation.outcome),
@@ -72,6 +81,7 @@ def capture_and_store(
             http_status=observation.http_status,
             etag=observation.etag,
             last_modified=observation.last_modified,
+            screenshot_key=screenshot_key,
             error_code=observation.error_code,
             message=observation.message,
         )

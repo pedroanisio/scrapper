@@ -269,6 +269,7 @@ class PostgresDB(IDatabase, BaseDB):
             http_status=int(row[14]) if len(row) > 14 and row[14] is not None else None,
             etag=str(row[15]) if len(row) > 15 and row[15] is not None else None,
             last_modified=str(row[16]) if len(row) > 16 and row[16] is not None else None,
+            screenshot_key=str(row[17]) if len(row) > 17 and row[17] is not None else None,
         )
 
     def create_capture(self, requested_url: str) -> CaptureRecord:
@@ -672,6 +673,7 @@ class PostgresDB(IDatabase, BaseDB):
         http_status: int | None = None,
         etag: str | None = None,
         last_modified: str | None = None,
+        screenshot_key: str | None = None,
         error_code: str | None = None,
         message: str | None = None,
     ) -> CaptureRecord:
@@ -691,6 +693,7 @@ class PostgresDB(IDatabase, BaseDB):
                         unresolved_resources = COALESCE(%s::jsonb, unresolved_resources),
                         http_status = COALESCE(%s, http_status), etag = COALESCE(%s, etag),
                         last_modified = COALESCE(%s, last_modified),
+                        screenshot_key = COALESCE(%s, screenshot_key),
                         error_code = %s, message = %s, updated_at = %s
                     WHERE id = %s
                     """,
@@ -705,6 +708,7 @@ class PostgresDB(IDatabase, BaseDB):
                     http_status,
                     etag,
                     last_modified,
+                    screenshot_key,
                     error_code,
                     message,
                     now,

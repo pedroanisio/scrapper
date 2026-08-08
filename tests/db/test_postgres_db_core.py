@@ -188,6 +188,7 @@ def test_postgres_records_the_complete_core_migration_history(postgres_db: Postg
         (1, "bootstrap"),
         (2, "capture unresolved resources"),
         (3, "capture HTTP validators"),
+        (4, "capture screenshot evidence key"),
     ]
 
 

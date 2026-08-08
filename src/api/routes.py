@@ -18,6 +18,7 @@ from src.config import settings
 from src.db.database import IDatabase, ScrapRow
 from src.db.factory import DatabaseFactory
 from src.services.capture_client import CaptureGateway, build_capture_gateway
+from src.services.evidence_store import EvidenceSink, build_evidence_store
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
 from src.services.telemetry import capture_context
 
@@ -43,8 +44,21 @@ def get_capture_gateway() -> CaptureGateway:
     return build_capture_gateway(settings)
 
 
+def get_evidence_store() -> EvidenceSink:
+    """Build the configured evidence store for reading retained screenshots."""
+    return build_evidence_store(
+        endpoint=settings.minio_endpoint,
+        access_key=settings.minio_root_user,
+        secret_key=settings.minio_root_password.get_secret_value(),
+        bucket=settings.minio_bucket,
+        secure=settings.minio_secure,
+        url_ttl_seconds=settings.evidence_url_ttl_seconds,
+    )
+
+
 DatabaseDependency = Annotated[IDatabase, Depends(get_database)]
 CaptureGatewayDependency = Annotated[CaptureGateway, Depends(get_capture_gateway)]
+EvidenceStoreDependency = Annotated[EvidenceSink, Depends(get_evidence_store)]
 
 
 def validate_public_url(url: str) -> None:
@@ -90,13 +104,20 @@ async def scrape(
     tags=["captures"],
 )
 async def get_capture_status(
-    capture_id: Annotated[int, Path(gt=0)], database: DatabaseDependency
+    capture_id: Annotated[int, Path(gt=0)],
+    database: DatabaseDependency,
+    evidence: EvidenceStoreDependency,
 ) -> CaptureMetadataResponse:
-    """Return the current persisted workflow state and sanitized evidence."""
+    """Return the current persisted workflow state and sanitized evidence.
+
+    When the capture failed and a screenshot was retained, ``screenshot_url``
+    carries a short-lived link to it.
+    """
     capture = await run_in_threadpool(database.get_capture, capture_id)
     if capture is None:
         raise HTTPException(status_code=404, detail="Capture not found")
-    return CaptureMetadataResponse.from_record(capture)
+    screenshot_url = await run_in_threadpool(evidence.presigned_url, capture.screenshot_key)
+    return CaptureMetadataResponse.from_record(capture, screenshot_url=screenshot_url)
 
 
 def _response_from_row(row: ScrapRow) -> StoredScrapeResponse:

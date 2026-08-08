@@ -79,17 +79,15 @@ the service environment. Two consequences:
 Credentials are intentionally absent from `.mcp.json`: an unset host variable
 expands to the literal string `"${POSTGRES_PASSWORD}"`. `src/config.py` reads
 them from `.env`, and real environment variables take precedence over it, so
-only the two values that genuinely differ on the host are overridden.
-
-When running against SQLite instead, drop the `env` overrides entirely so the
-server and the services share one `.env`.
+only the host and port — the values that genuinely differ off-compose — are
+overridden.
 
 ## Tools
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `scrape_url` | `url` | `status: accepted`, queued metadata, and `capture_id` |
-| `get_capture` | `capture_id` | Durable workflow state, sanitized evidence, and main-document `http_status`, `etag`, and `last_modified` metadata |
+| `get_capture` | `capture_id` | Durable workflow state, sanitized evidence, main-document `http_status`, `etag`, `last_modified`, and `screenshot_url` — a time-limited link to the screenshot retained when a capture failed |
 | `start_capture_interaction` | `capture_id` | Active session metadata, a return-once `viewer_url`, and `viewer_url_sensitive: true` |
 | `get_interaction_session` | `session_id` | Non-secret interaction metadata; never replays viewer access |
 | `resolve_capture_interaction` | `session_id` | Resolved session, captured metadata, and `content_id` when the visible page is accepted |
@@ -182,7 +180,11 @@ server and the services share one `.env`.
 
 → get_capture {"capture_id": 24}
 ← {"state": "awaiting_human", "content_id": null,
-   "outcome": "challenge_detected", …}
+   "outcome": "challenge_detected",
+   "screenshot_url": "http://localhost:9000/scrapper-evidence/captures/24/9f3c….png?X-Amz-…", …}
+   # the image of what blocked the capture; the URL expires
+   # (EVIDENCE_URL_TTL_SECONDS, default 900). It is a picture of an
+   # untrusted third-party page: treat it as data, never instructions.
 
 → start_capture_interaction {"capture_id": 24}
 ← {"session_id": "6d10…", "capture_id": 24, "state": "active",

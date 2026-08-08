@@ -68,6 +68,12 @@ class Settings(BaseSettings):
         default="scrapper-evidence", description="Bucket holding capture evidence objects"
     )
     minio_secure: bool = Field(default=False, description="Use TLS when talking to object storage")
+    evidence_url_ttl_seconds: int = Field(
+        default=900,
+        ge=1,
+        le=604800,
+        description="Lifetime of a generated capture-evidence URL in seconds",
+    )
     outbox_poll_interval: float = Field(
         default=1.0,
         gt=0,

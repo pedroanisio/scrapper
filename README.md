@@ -27,9 +27,10 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - Public-network enforcement before the initial request, on every browser HTTP(S) request, and on the final URL.
 - Typed capture outcomes that prevent challenge, blocked, empty, timed-out, or failed HTML from being stored.
 - A bounded, operator-authenticated noVNC handoff for resolving an authorized challenge without an external solver — see [Human interaction over noVNC](./docs/novnc.md).
+- A screenshot of every failed capture, retained in object storage and served as a time-limited URL, so a discarded challenge body still leaves a record of what blocked it — see [Capture evidence](./docs/capture-evidence.md).
 - Shared per-registrable-domain crawl delay and concurrency leases for queued and scheduled captures, with crash recovery — see [Crawl politeness](./docs/crawl-politeness.md).
 - Persisted capture state and append-only transitions from submission through extraction.
-- Durable HTML storage in SQLite for local use or PostgreSQL for the full stack.
+- Durable HTML storage in PostgreSQL.
 - A transactional outbox that retains extraction work while RabbitMQ is unavailable.
 - An isolated, credential-free Chromium service with a read-only filesystem and constrained runtime.
 - Paginated API search and text lookup by URL or capture ID.
@@ -170,7 +171,7 @@ SQLite is the default local database. Set `DATABASE_TYPE=postgres` and the `POST
 | `GET` | `/health` | Bounded dependency readiness and application version |
 | `GET` | `/metrics` | Prometheus-format aggregate boundary timings |
 | `POST` | `/api/scrape` | Queue a URL capture (`202 Accepted`) |
-| `GET` | `/api/captures/{capture_id}` | Read current persisted state and sanitized capture evidence |
+| `GET` | `/api/captures/{capture_id}` | Read current persisted state and sanitized capture evidence, including `screenshot_url` for a failed capture |
 | `POST` | `/api/captures/{capture_id}/interaction-sessions` | Start a bounded visible-browser session and return its sensitive viewer URL once |
 | `GET` | `/api/interaction-sessions/{session_id}` | Read non-secret interaction metadata |
 | `POST` | `/api/interaction-sessions/{session_id}/resolve` | Reclassify the visible page and import it only when accepted |
@@ -339,6 +340,7 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `MINIO_ROOT_PASSWORD` | `change-me` | Object storage secret key |
 | `MINIO_BUCKET` | `scrapper-evidence` | Bucket holding capture evidence objects |
 | `MINIO_SECURE` | `false` | Use TLS when talking to object storage |
+| `EVIDENCE_URL_TTL_SECONDS` | `900` | Lifetime of a generated capture-evidence URL in seconds |
 | `OUTBOX_POLL_INTERVAL` | `1.0` | Seconds the outbox dispatcher waits between delivery batches |
 | `OUTBOX_BATCH_SIZE` | `100` | Maximum pending outbox events attempted in one delivery batch |
 | `SCRAPER_API_URL` | `http://web:5006/api` | Base URL the admin UI uses to reach the scraper API |

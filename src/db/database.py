@@ -40,6 +40,7 @@ class IDatabase(Protocol):  # pragma: no cover - structural typing contract
         http_status: int | None = None,
         etag: str | None = None,
         last_modified: str | None = None,
+        screenshot_key: str | None = None,
         error_code: str | None = None,
         message: str | None = None,
     ) -> CaptureRecord: ...

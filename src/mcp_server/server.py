@@ -43,6 +43,7 @@ from src.domain.capture_job import CaptureRecord
 from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
 from src.domain.interaction_session import InteractionSession
 from src.domain.schedule import RefetchSchedule
+from src.services.evidence_store import EvidenceSink, build_evidence_store
 from src.services.interaction_client import HttpInteractionGateway
 
 TRUST_LABEL = "untrusted-web-content"
@@ -51,6 +52,7 @@ DEFAULT_TEXT_SLICE_CHARS = 50_000
 
 type DatabaseProvider = Callable[[], IDatabase]
 type GatewayProvider = Callable[[], Any]
+type EvidenceProvider = Callable[[], EvidenceSink]
 
 _INSTRUCTIONS = (
     "Capture rendered web pages and retrieve their extracted text and "
@@ -71,7 +73,9 @@ def _provenance(
     return envelope
 
 
-def _capture_payload(capture: CaptureRecord) -> dict[str, Any]:
+def _capture_payload(
+    capture: CaptureRecord, *, screenshot_url: str | None = None
+) -> dict[str, Any]:
     return {
         "capture_id": capture.id,
         "state": capture.state.value,
@@ -87,6 +91,9 @@ def _capture_payload(capture: CaptureRecord) -> dict[str, Any]:
         "http_status": capture.http_status,
         "etag": capture.etag,
         "last_modified": capture.last_modified,
+        # Short-lived link to the screenshot retained when a capture was blocked
+        # or failed; None when no evidence exists or storage is unconfigured.
+        "screenshot_url": screenshot_url,
     }
 
 
@@ -121,10 +128,23 @@ def _default_interaction_gateway() -> HttpInteractionGateway:
     )
 
 
+def _default_evidence_store() -> EvidenceSink:
+    """Build the configured evidence store, or a null sink when unconfigured."""
+    return build_evidence_store(
+        endpoint=settings.minio_endpoint,
+        access_key=settings.minio_root_user,
+        secret_key=settings.minio_root_password.get_secret_value(),
+        bucket=settings.minio_bucket,
+        secure=settings.minio_secure,
+        url_ttl_seconds=settings.evidence_url_ttl_seconds,
+    )
+
+
 def _register_capture_tools(
     server: FastMCP,
     new_database: DatabaseProvider,
     new_interaction_gateway: GatewayProvider,
+    new_evidence_store: EvidenceProvider,
 ) -> None:
     """Register capture, interaction, search, and text-reading tools."""
 
@@ -155,7 +175,9 @@ def _register_capture_tools(
             database.close()
         if capture is None:
             raise LookupError(f"capture {capture_id} not found")
-        payload = _capture_payload(capture)
+        payload = _capture_payload(
+            capture, screenshot_url=new_evidence_store().presigned_url(capture.screenshot_key)
+        )
         if capture.final_url is not None or capture.outcome is not None:
             payload["provenance"] = _provenance(
                 source_url=capture.final_url or capture.requested_url,
@@ -673,6 +695,7 @@ def build_server(
     database_provider: DatabaseProvider | None = None,
     gateway_provider: GatewayProvider | None = None,
     interaction_gateway_provider: GatewayProvider | None = None,
+    evidence_provider: EvidenceProvider | None = None,
 ) -> FastMCP:
     """Assemble the FastMCP server while preserving tool registration order."""
     new_database = database_provider or (lambda: DatabaseFactory.from_settings(settings))
@@ -680,9 +703,10 @@ def build_server(
     # Queue-first submission deliberately never calls it.
     _ = gateway_provider
     new_interaction_gateway = interaction_gateway_provider or _default_interaction_gateway
+    new_evidence_store = evidence_provider or _default_evidence_store
     server = FastMCP("scrapper", instructions=_INSTRUCTIONS)
 
-    _register_capture_tools(server, new_database, new_interaction_gateway)
+    _register_capture_tools(server, new_database, new_interaction_gateway, new_evidence_store)
     _register_extractor_tools(server, new_database)
     _register_schedule_tools(server, new_database)
     _register_crawl_tools(server, new_database)

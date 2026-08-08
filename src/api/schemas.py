@@ -51,9 +51,15 @@ class CaptureMetadataResponse(BaseModel):
     last_modified: str | None = None
     error_code: str | None = None
     message: str | None = None
+    # A time-limited URL to the screenshot retained when this capture failed,
+    # not the internal object key: clients get something they can open, and the
+    # storage layout stays private.
+    screenshot_url: str | None = None
 
     @classmethod
-    def from_record(cls, capture: CaptureRecord) -> "CaptureMetadataResponse":
+    def from_record(
+        cls, capture: CaptureRecord, *, screenshot_url: str | None = None
+    ) -> "CaptureMetadataResponse":
         return cls(
             capture_id=capture.id,
             state=capture.state,
@@ -70,6 +76,7 @@ class CaptureMetadataResponse(BaseModel):
             last_modified=capture.last_modified,
             error_code=capture.error_code,
             message=capture.message,
+            screenshot_url=screenshot_url,
         )
 
 

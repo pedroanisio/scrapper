@@ -13,6 +13,19 @@
 
 {% if capture.message %}<p>{{ capture.message }}{% if capture.error_code %} <span class="mono">[{{ capture.error_code }}]</span>{% endif %}</p>{% endif %}
 
+{% if screenshot_url %}
+<div class="card">
+  <p class="kicker">Capture evidence</p>
+  <p class="muted">What the browser saw when this capture failed. The page body was
+  discarded because it was not the requested document, so this image is the record
+  of what blocked it.</p>
+  <a href="{{ screenshot_url }}" target="_blank" rel="noopener noreferrer">
+    <img src="{{ screenshot_url }}" alt="Screenshot of the blocked page" style="max-width:100%;height:auto;border:1px solid var(--border, #ccc);border-radius:4px">
+  </a>
+  <p class="muted">This link is time-limited and will stop working shortly.</p>
+</div>
+{% endif %}
+
 {% if viewer_url %}
 <div class="card warn">
   <p class="kicker">Return-once viewer access</p>

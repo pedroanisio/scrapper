@@ -35,6 +35,7 @@ from src.services.crawl_policy import (
     PostgresCrawlLedger,
     build_crawl_ledger,
 )
+from src.services.evidence_store import EvidenceSink, build_evidence_store
 from src.services.telemetry import capture_context, metrics
 
 logger = logging.getLogger(__name__)
@@ -177,6 +178,19 @@ def _process_capture_job(
         _render(capture_id, requested_url, database, gateway, capture)
 
 
+@lru_cache(maxsize=1)
+def _evidence_store() -> EvidenceSink:
+    """Build the evidence store once per worker process."""
+    return build_evidence_store(
+        endpoint=settings.minio_endpoint,
+        access_key=settings.minio_root_user,
+        secret_key=settings.minio_root_password.get_secret_value(),
+        bucket=settings.minio_bucket,
+        secure=settings.minio_secure,
+        url_ttl_seconds=settings.evidence_url_ttl_seconds,
+    )
+
+
 def _render(
     capture_id: int,
     requested_url: str,
@@ -185,7 +199,13 @@ def _render(
     capture: CaptureRecord,
 ) -> None:
     try:
-        capture_and_store(requested_url, database=database, gateway=gateway, capture=capture)
+        capture_and_store(
+            requested_url,
+            database=database,
+            gateway=gateway,
+            capture=capture,
+            evidence_store=_evidence_store(),
+        )
     except Exception as exc:
         # Never leave a job stranded in NAVIGATING: record the failure so the
         # capture reaches a terminal state operators can see and retry.

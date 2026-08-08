@@ -95,6 +95,10 @@ class CaptureRecord:
     http_status: int | None = None
     etag: str | None = None
     last_modified: str | None = None
+    # Object key of retained failure evidence, never the bytes: this record is
+    # read on every capture poll, so the image lives in object storage and the
+    # row only points at it.
+    screenshot_key: str | None = None
 
 
 @dataclass(frozen=True)

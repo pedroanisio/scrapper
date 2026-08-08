@@ -8,6 +8,14 @@ x-data-environment: &data-environment
   OUTBOX_POLL_INTERVAL: ${OUTBOX_POLL_INTERVAL:-1.0}
   OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-100}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  # Capture evidence. The bytes of a blocked page's screenshot live in the
+  # bucket; Postgres keeps only the object key. Every process that writes a
+  # capture or serves one needs these, or evidence is silently never retained.
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER:-scrapper}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set}
+  MINIO_BUCKET: ${MINIO_BUCKET:-scrapper-evidence}
+  EVIDENCE_URL_TTL_SECONDS: ${EVIDENCE_URL_TTL_SECONDS:-900}
 
 x-capture-environment: &capture-environment
   BROWSER_HEADLESS: ${BROWSER_HEADLESS:-true}

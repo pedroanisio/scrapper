@@ -47,10 +47,15 @@ def _postgres_add_http_validators(cursor: SqlExecutor) -> None:
     cursor.execute("ALTER TABLE capture_jobs ADD COLUMN IF NOT EXISTS last_modified TEXT")
 
 
+def _postgres_add_screenshot_key(cursor: SqlExecutor) -> None:
+    cursor.execute("ALTER TABLE capture_jobs ADD COLUMN IF NOT EXISTS screenshot_key TEXT")
+
+
 CORE_POSTGRES_MIGRATIONS: tuple[PostgresMigration, ...] = (
     PostgresMigration(1, "bootstrap", _noop_postgres),
     PostgresMigration(2, "capture unresolved resources", _postgres_add_unresolved_resources),
     PostgresMigration(3, "capture HTTP validators", _postgres_add_http_validators),
+    PostgresMigration(4, "capture screenshot evidence key", _postgres_add_screenshot_key),
 )
 
 
