@@ -154,7 +154,7 @@
     .theme-toggle .sun { opacity: 0; transform: scale(.45) rotate(-45deg); }
     [data-theme="dark"] .theme-toggle .moon { opacity: 0; transform: scale(.45) rotate(45deg); }
     [data-theme="dark"] .theme-toggle .sun { opacity: 1; transform: scale(1) rotate(0); }
-    /* Visible only once focused, so keyboard users can jump the six-item nav. */
+    /* Visible only once focused, so keyboard users can jump the primary nav. */
     .skip-link {
       position: absolute; left: -9999px; top: 0; z-index: 20;
       font-family: var(--mono); font-size: 0.78rem; text-decoration: none;
@@ -510,7 +510,7 @@
     .pagination .disabled { color: var(--line-bright); }
 
     /* ── narrow viewports ───────────────────────────────────
-       The sticky six-item nav and the fixed-width search field both overflow
+       The sticky nav and the fixed-width search field both overflow
        below ~720px; tables scroll inside their panel rather than the page. */
     @media (max-width: 720px) {
       nav { flex-wrap: wrap; gap: 0.65rem; padding: 0.65rem 1rem 0.75rem; }
@@ -573,6 +573,7 @@
         <a class="navlink {{ 'active' if request.endpoint in ('schedules_list', 'schedule_new', 'schedule_edit', 'schedule_toggle', 'schedule_delete') }}" aria-current="{{ 'page' if request.endpoint in ('schedules_list', 'schedule_new', 'schedule_edit', 'schedule_toggle', 'schedule_delete') else 'false' }}" href="{{ url_for('schedules_list') }}">Schedules</a>
         <a class="navlink {{ 'active' if request.endpoint in ('crawls_list', 'crawl_new', 'crawl_detail', 'crawl_cancel') }}" aria-current="{{ 'page' if request.endpoint in ('crawls_list', 'crawl_new', 'crawl_detail', 'crawl_cancel') else 'false' }}" href="{{ url_for('crawls_list') }}">Crawls</a>
         <a class="navlink {{ 'active' if request.endpoint in ('collections_list', 'collection_new', 'collection_detail', 'collection_pin', 'collection_exclude', 'collection_clear', 'collection_delete') }}" aria-current="{{ 'page' if request.endpoint in ('collections_list', 'collection_new', 'collection_detail', 'collection_pin', 'collection_exclude', 'collection_clear', 'collection_delete') else 'false' }}" href="{{ url_for('collections_list') }}">Collections</a>
+        <a class="navlink {{ 'active' if request.endpoint in ('maintenance', 'maintenance_reap_sessions', 'maintenance_cancel_session', 'maintenance_recover_capture', 'maintenance_prune_outbox') }}" aria-current="{{ 'page' if request.endpoint in ('maintenance', 'maintenance_reap_sessions', 'maintenance_cancel_session', 'maintenance_recover_capture', 'maintenance_prune_outbox') else 'false' }}" href="{{ url_for('maintenance') }}">Maintenance</a>
         <a class="navlink {{ 'active' if request.endpoint == 'scrape_new' }}" aria-current="{{ 'page' if request.endpoint == 'scrape_new' else 'false' }}" href="{{ url_for('scrape_new') }}">New capture</a>
       </div>
       <div class="nav-tools">

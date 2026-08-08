@@ -29,6 +29,7 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - A bounded, operator-authenticated noVNC handoff for resolving an authorized challenge without an external solver — see [Human interaction over noVNC](./docs/novnc.md).
 - A screenshot of every failed capture, retained in object storage and served as a time-limited URL, so a discarded challenge body still leaves a record of what blocked it — see [Capture evidence](./docs/capture-evidence.md).
 - Shared per-registrable-domain crawl delay and concurrency leases for queued and scheduled captures, with crash recovery — see [Crawl politeness](./docs/crawl-politeness.md).
+- An operator maintenance desk that lists open interaction sessions, reaps the ones past their deadline, requeues captures abandoned by a dead worker, and prunes published outbox rows — see [Maintenance desk](./docs/maintenance.md).
 - Persisted capture state and append-only transitions from submission through extraction.
 - Durable HTML storage in PostgreSQL.
 - A transactional outbox that retains extraction work while RabbitMQ is unavailable.

@@ -1,0 +1,58 @@
+{
+  "task_id": "task-1786230231269-07b0",
+  "agent_id": "agent-claude-opus5-maintenance",
+  "objective": "Implement admin maintenance section: list interaction sessions, reap stranded/expired sessions, requeue stuck captures (incl. EXTRACTING), prune published outbox events, surface queue health",
+  "declared_files": [
+    "src/admin/app.py",
+    "src/admin/maintenance.py",
+    "src/admin/templates/maintenance.html",
+    "src/admin/templates/base.html",
+    "src/db/database.py",
+    "src/db/postgres_db.py",
+    "src/domain/interaction_session.py",
+    "tests/test_admin_maintenance.py",
+    "docs/maintenance.md",
+    "tests/test_admin_templates.py",
+    "tests/test_registry_decomposition.py",
+    "README.md"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-08T23:03:51Z",
+  "updated_at": "2026-08-08T23:41:10Z",
+  "closed_at": "2026-08-08T23:41:10Z",
+  "result_summary": "Added the admin maintenance desk at /maintenance: lists open interaction sessions (the surface that did not exist), reaps sessions past deadline, cancels one by id, requeues captures stranded in extracting/queued/navigating, prunes published outbox rows. Added 4 adapter methods + protocol entries. 29 new tests; module coverage 97.45%; suite 1489 passed at 95.10%. src/domain/interaction_session.py declared but not modified - no state-machine change was needed.",
+  "actual_files": [
+    "src/admin/maintenance.py",
+    "src/admin/templates/maintenance.html",
+    "src/admin/app.py",
+    "src/admin/templates/base.html",
+    "src/db/database.py",
+    "src/db/postgres_db.py",
+    "tests/test_admin_maintenance.py",
+    "tests/test_admin_templates.py",
+    "tests/test_registry_decomposition.py",
+    "docs/maintenance.md",
+    "README.md"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "tests/test_admin_templates.py",
+      "reason": "characterization gate pins the nav label set; new Maintenance entry must be recorded",
+      "timestamp": "2026-08-08T23:20:17Z"
+    },
+    {
+      "action": "added",
+      "file": "tests/test_registry_decomposition.py",
+      "reason": "characterization gate pins the admin route surface; five maintenance routes must be recorded",
+      "timestamp": "2026-08-08T23:20:17Z"
+    },
+    {
+      "action": "added",
+      "file": "README.md",
+      "reason": "test_readme_links_every_document_under_docs requires every docs/ file to be linked from README",
+      "timestamp": "2026-08-08T23:30:01Z"
+    }
+  ],
+  "blocked_by": null
+}

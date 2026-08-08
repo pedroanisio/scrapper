@@ -24,6 +24,7 @@ from flask import (
 )
 from werkzeug.wrappers import Response
 
+from src.admin.maintenance import register_maintenance_routes
 from src.application.collection import (
     CollectionNotFound,
     add_capture_to_collection,
@@ -1095,6 +1096,7 @@ def create_app() -> Flask:
     _register_schedule_routes(app)
     _register_crawl_routes(app)
     _register_collection_routes(app)
+    register_maintenance_routes(app, get_db)
     return app
 
 

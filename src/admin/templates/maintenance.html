@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}Maintenance · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Operations desk</p>
+<h1>Maintenance</h1>
+
+<section class="cards" aria-label="Maintenance summary">
+  <article class="card {{ 'warn' if report.expired_sessions > 0 else 'ok-zero' }}">
+    <span class="metric-index">01 / Sessions</span>
+    <div class="num">{{ report.sessions | length }}</div>
+    <div class="label">Open interaction sessions</div>
+    <div class="note">
+      {{ '%d past deadline' % report.expired_sessions if report.expired_sessions > 0 else 'none past deadline' }}
+    </div>
+  </article>
+  <article class="card {{ 'warn' if report.stuck_capture_count > 0 else 'ok-zero' }}">
+    <span class="metric-index">02 / Captures</span>
+    <div class="num">{{ report.stuck_capture_count }}</div>
+    <div class="label">Captures awaiting a worker</div>
+    <div class="note">
+      {{ 'no worker has picked these up' if report.stuck_capture_count > 0 else 'pipeline is flowing' }}
+    </div>
+  </article>
+  <article class="card">
+    <span class="metric-index">03 / Outbox</span>
+    <div class="num">{{ report.pending_outbox }}</div>
+    <div class="label">Pending outbox events</div>
+    <div class="note">{{ 'dispatcher has a backlog' if report.pending_outbox > 0 else 'dispatcher is caught up' }}</div>
+  </article>
+</section>
+
+<div class="section-heading">
+  <div>
+    <p class="kicker">Human interaction</p>
+    <h2>Open sessions</h2>
+  </div>
+  <span class="spacer"></span>
+  <span class="section-note">One open session blocks its capture</span>
+  <form class="inline" method="post" action="{{ url_for('maintenance_reap_sessions') }}"
+        onsubmit="return confirm('Close every interaction session past its deadline? Their captures are marked failed and can be retried.');">
+    <button type="submit">Reap expired</button>
+  </form>
+</div>
+
+{% if report.sessions %}
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        <th>Session</th>
+        <th>Capture</th>
+        <th>State</th>
+        <th>Expires</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in report.sessions %}
+      <tr>
+        <td class="url">{{ entry.session.id }}</td>
+        <td class="id"><a href="{{ url_for('capture_status', capture_id=entry.session.capture_id) }}">#{{ entry.session.capture_id }}</a></td>
+        <td><span class="badge {{ 'no' if entry.is_expired else 'yes' }}">{{ entry.session.state }}</span></td>
+        <td>
+          <time datetime="{{ entry.session.expires_at }}" title="{{ entry.session.expires_at }}">{{ entry.session.expires_at | timeago }}</time>
+          {% if entry.is_expired %}<span class="muted">· stranded</span>{% endif %}
+        </td>
+        <td class="col-actions">
+          <form class="inline" method="post"
+                action="{{ url_for('maintenance_cancel_session', session_id=entry.session.id) }}"
+                onsubmit="return confirm('Cancel session {{ entry.session.id }}? Its capture is marked failed and the visible browser is released.');">
+            <button type="submit" class="danger">Cancel</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="empty">
+  <span class="glyph">⌁</span>
+  <p>No interaction session is holding a capture.</p>
+</div>
+{% endif %}
+
+<div class="section-heading">
+  <div>
+    <p class="kicker">Pipeline</p>
+    <h2>Captures awaiting a worker</h2>
+  </div>
+  <span class="spacer"></span>
+  <span class="section-note">Oldest first · up to {{ stuck_capture_limit }} per state</span>
+</div>
+
+{% if report.stuck_captures %}
+{% for state, captures in report.stuck_captures %}
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>URL</th>
+        <th>State</th>
+        <th>Last change</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for capture in captures %}
+      <tr>
+        <td class="id"><a href="{{ url_for('capture_status', capture_id=capture.id) }}">#{{ capture.id }}</a></td>
+        <td class="url">{{ capture.requested_url }}</td>
+        <td><span class="badge">{{ capture.state }}</span></td>
+        <td><time datetime="{{ capture.updated_at }}" title="{{ capture.updated_at }}">{{ capture.updated_at | timeago }}</time></td>
+        <td class="col-actions">
+          {% if capture.scrap_id is not none %}
+          <form class="inline" method="post"
+                action="{{ url_for('maintenance_recover_capture', capture_id=capture.id) }}"
+                onsubmit="return confirm('Requeue capture #{{ capture.id }} for extraction? The stored page is kept.');">
+            <button type="submit">Requeue</button>
+          </form>
+          {% else %}
+          <span class="muted">no stored page</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% else %}
+<div class="empty">
+  <span class="glyph">∅</span>
+  <p>No capture is waiting on a worker.</p>
+</div>
+{% endif %}
+
+<div class="section-heading">
+  <div>
+    <p class="kicker">Durability</p>
+    <h2>Outbox</h2>
+  </div>
+  <span class="spacer"></span>
+  <span class="section-note">{{ report.pending_outbox }} pending</span>
+  <form class="inline" method="post" action="{{ url_for('maintenance_prune_outbox') }}"
+        onsubmit="return confirm('Delete every already-published outbox event? Pending events are kept.');">
+    <button type="submit" class="danger">Prune published</button>
+  </form>
+</div>
+
+{% if report.is_clear %}
+<p class="note-foot">Nothing is stranded — every session and capture is moving under its own power.</p>
+{% else %}
+<p class="note-foot">
+  Reaping a session and requeueing a capture both go through the normal state machine, so
+  neither can write a state the pipeline could not reach on its own.
+</p>
+{% endif %}
+{% endblock %}

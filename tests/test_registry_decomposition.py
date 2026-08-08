@@ -57,6 +57,15 @@ EXPECTED_ADMIN_ROUTES = (
     (("POST",), "/collections/<int:collection_id>/exclude", "collection_exclude"),
     (("POST",), "/collections/<int:collection_id>/clear", "collection_clear"),
     (("POST",), "/collections/<int:collection_id>/delete", "collection_delete"),
+    (("GET",), "/maintenance", "maintenance"),
+    (("POST",), "/maintenance/interaction-sessions/reap", "maintenance_reap_sessions"),
+    (
+        ("POST",),
+        "/maintenance/interaction-sessions/<session_id>/cancel",
+        "maintenance_cancel_session",
+    ),
+    (("POST",), "/maintenance/captures/<int:capture_id>/recover", "maintenance_recover_capture"),
+    (("POST",), "/maintenance/outbox/prune", "maintenance_prune_outbox"),
 )
 
 EXPECTED_MCP_TOOLS = (

@@ -355,6 +355,18 @@ class PostgresDB(IDatabase, BaseDB):
         row = self._fetchone("SELECT * FROM capture_jobs WHERE id = %s", (capture_id,))
         return self._capture_from_row(row) if row else None
 
+    def list_captures_in_state(self, state: CaptureState, limit: int) -> list[CaptureRecord]:
+        """Return the oldest captures sitting in one state.
+
+        Oldest-first because the maintenance question is always "what has been
+        stuck longest", not "what happened most recently".
+        """
+        rows = self._fetchall(
+            "SELECT * FROM capture_jobs WHERE state = %s ORDER BY updated_at ASC LIMIT %s",
+            (state, limit),
+        )
+        return [self._capture_from_row(row) for row in rows]
+
     def get_capture_for_scrap(self, content_id: int) -> CaptureRecord | None:
         row = self._fetchone("SELECT * FROM capture_jobs WHERE scrap_id = %s", (content_id,))
         return self._capture_from_row(row) if row else None
@@ -450,6 +462,25 @@ class PostgresDB(IDatabase, BaseDB):
             (session_id,),
         )
         return self._interaction_from_row(row) if row else None
+
+    def list_open_interaction_sessions(self) -> list[InteractionSession]:
+        """Return every session still holding a capture, newest first.
+
+        The partial unique index means one open row blocks all further
+        interaction on its capture, so the operator desk needs to see these
+        without already knowing a session id.
+        """
+        rows = self._fetchall(
+            """
+                SELECT id, capture_id, state, created_at, updated_at, expires_at,
+                       closed_at, error_code, message
+                FROM interaction_sessions
+                WHERE state IN (%s, %s)
+                ORDER BY created_at DESC
+                """,
+            (InteractionState.REQUESTED, InteractionState.ACTIVE),
+        )
+        return [self._interaction_from_row(row) for row in rows]
 
     def get_open_interaction_session(self, capture_id: int) -> InteractionSession | None:
         row = self._fetchone(
@@ -832,6 +863,22 @@ class PostgresDB(IDatabase, BaseDB):
             (limit,),
         )
         return [OutboxEvent(*row) for row in rows]
+
+    def count_pending_outbox_events(self) -> int:
+        """Count unpublished events so the desk can show dispatcher backlog."""
+        row = self._fetchone("SELECT COUNT(*) FROM outbox_events WHERE published_at IS NULL", ())
+        return int(row[0]) if row else 0
+
+    def delete_published_outbox_events(self) -> int:
+        """Drop already-published events and report how many were removed.
+
+        Published rows are pure history: the dispatcher only ever selects
+        ``published_at IS NULL``, so nothing reads them again and the table
+        would otherwise grow without bound.
+        """
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            cursor.execute("DELETE FROM outbox_events WHERE published_at IS NOT NULL")
+            return int(cursor.rowcount)
 
     def mark_outbox_published(self, event_id: int) -> None:
         with self.connection.transaction(), self.connection.cursor() as cursor:
