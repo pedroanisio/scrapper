@@ -1,7 +1,11 @@
 *.db
 *.py[cod]
 *.sqlite3
-.agent-tasks/
+# .agent-tasks/ holds the multi-agent coordination record. The registry and the
+# archive are durable history and are tracked: this directory was untracked once
+# and a `git checkout` destroyed it irrecoverably. Only the locks are ephemeral —
+# they carry a TTL and are meaningless outside a live session.
+.agent-tasks/locks/*.lock
 .coverage
 .env
 .mypy_cache/
@@ -20,3 +24,4 @@ doc-hygiene-report.md
 doc-quarantine.sh
 quarantine-manifest.json
 _ingest/
+.agent-tasks/
