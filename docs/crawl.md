@@ -234,7 +234,7 @@ capturing only authorized targets.
 | --- | --- | --- |
 | `CRAWL_MAX_DEPTH_LIMIT` | `5` | Hard ceiling on a crawl's requested depth |
 | `CRAWL_DEFAULT_MAX_PAGES` | `100` | Page cap applied when a request omits `max_pages` |
-| `CRAWL_MAX_PAGES_LIMIT` | `1000` | Hard ceiling on a single crawl's page count |
+| `CRAWL_MAX_PAGES_LIMIT` | `10000` | Hard ceiling on a single crawl's page count |
 | `CRAWL_RESPECT_ROBOTS` | `true` | Default for whether a new crawl honors robots.txt and Crawl-delay |
 | `CRAWL_ROBOTS_USER_AGENT` | `*` | User-agent token matched against robots.txt groups |
 | `CRAWL_ROBOTS_TIMEOUT` | `10.0` | HTTP timeout in seconds for fetching a site's robots.txt |

@@ -184,7 +184,7 @@ class Settings(BaseSettings):
         description="Default page cap for a crawl when the request omits one",
     )
     crawl_max_pages_limit: int = Field(
-        default=1000,
+        default=10000,
         ge=1,
         description="Hard ceiling on the number of pages a single crawl may capture",
     )

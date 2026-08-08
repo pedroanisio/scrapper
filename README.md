@@ -379,7 +379,7 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `SCHEDULER_CLAIM_LEASE_SECONDS` | `7200.0` | Crash-recovery lifetime for a claimed scheduled refetch; keep above the maximum crawl wait plus capture deadline |
 | `CRAWL_MAX_DEPTH_LIMIT` | `5` | Hard ceiling on a crawl's requested link-following depth |
 | `CRAWL_DEFAULT_MAX_PAGES` | `100` | Default page cap for a crawl when the request omits one |
-| `CRAWL_MAX_PAGES_LIMIT` | `1000` | Hard ceiling on the number of pages a single crawl may capture |
+| `CRAWL_MAX_PAGES_LIMIT` | `10000` | Hard ceiling on the number of pages a single crawl may capture |
 | `CRAWL_RESPECT_ROBOTS` | `true` | Default for whether a crawl honors robots.txt and Crawl-delay |
 | `CRAWL_ROBOTS_USER_AGENT` | `*` | User-agent token matched against robots.txt groups |
 | `CRAWL_ROBOTS_TIMEOUT` | `10.0` | HTTP timeout in seconds for fetching a site's robots.txt |
