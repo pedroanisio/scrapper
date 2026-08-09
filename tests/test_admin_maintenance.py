@@ -513,6 +513,87 @@ class TestFailurePathsAreReported:
         assert b"Could not prune the outbox" in response.data
 
 
+def _park(database: PostgresDB, url: str) -> int:
+    """Drive a fresh capture to AWAITING_HUMAN and return its id."""
+    capture, _ = database.enqueue_capture(url)
+    database.transition_capture(capture.id, CaptureState.NAVIGATING)
+    database.transition_capture(capture.id, CaptureState.AWAITING_HUMAN)
+    return capture.id
+
+
+class TestBulkFailAwaitingHuman:
+    """Abandoning every capture parked on a challenge, in one action.
+
+    A crawl can park dozens of captures behind anti-bot challenges, and each
+    one keeps its crawl from settling. Clearing them individually is not a
+    workflow, so the desk offers a single escape hatch — scoped strictly to
+    ``AWAITING_HUMAN``, because a queued or navigating capture may simply be
+    mid-flight in a healthy worker.
+    """
+
+    def test_the_desk_reports_how_many_captures_are_parked(
+        self, client: FlaskClient, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        database = new_database()
+        _park(database, "https://parked.test/a")
+        _park(database, "https://parked.test/b")
+        database.close()
+
+        response = client.get("/maintenance")
+
+        assert response.status_code == 200
+        assert b"awaiting a human" in response.data.lower()
+
+    def test_fails_every_parked_capture(
+        self, client: FlaskClient, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        database = new_database()
+        first = _park(database, "https://parked.test/a")
+        second = _park(database, "https://parked.test/b")
+        database.close()
+
+        response = client.post("/maintenance/captures/fail-awaiting-human", follow_redirects=True)
+
+        assert b"2 capture" in response.data
+        database = new_database()
+        assert database.get_capture(first).state is CaptureState.FAILED
+        assert database.get_capture(second).state is CaptureState.FAILED
+        database.close()
+
+    def test_reports_when_nothing_is_parked(self, client: FlaskClient) -> None:
+        response = client.post("/maintenance/captures/fail-awaiting-human", follow_redirects=True)
+
+        assert b"No captures are awaiting a human" in response.data
+
+    def test_leaves_healthy_in_flight_captures_alone(
+        self, client: FlaskClient, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        """The scope guarantee, asserted through the route the operator clicks."""
+        database = new_database()
+        parked = _park(database, "https://parked.test/a")
+        queued, _ = database.enqueue_capture("https://queued.test/b")
+        database.close()
+
+        client.post("/maintenance/captures/fail-awaiting-human", follow_redirects=True)
+
+        database = new_database()
+        assert database.get_capture(parked).state is CaptureState.FAILED
+        assert database.get_capture(queued.id).state is CaptureState.QUEUED
+        database.close()
+
+    def test_reports_an_adapter_failure(
+        self, client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def explode(_self: PostgresDB, **_kwargs: object) -> int:
+            raise RuntimeError("connection lost")
+
+        monkeypatch.setattr(PostgresDB, "fail_captures_awaiting_human", explode)
+
+        response = client.post("/maintenance/captures/fail-awaiting-human", follow_redirects=True)
+
+        assert b"Could not fail" in response.data
+
+
 class TestMaintenanceNavigation:
     """The desk has to be reachable without typing the URL."""
 

@@ -376,6 +376,16 @@ class PostgresDB(IDatabase, BaseDB):
         )
         return [self._capture_from_row(row) for row in rows]
 
+    def count_captures_in_state(self, state: CaptureState) -> int:
+        """Count every capture in one state.
+
+        Distinct from ``len(list_captures_in_state(...))``: that is bounded by a
+        display limit, so it would under-report a backlog larger than the page
+        an operator is looking at.
+        """
+        row = self._fetchone("SELECT COUNT(*) FROM capture_jobs WHERE state = %s", (state,))
+        return int(row[0]) if row else 0
+
     def fail_captures_awaiting_human(self, *, error_code: str, message: str) -> int:
         """Fail every capture parked on a human challenge; return how many.
 

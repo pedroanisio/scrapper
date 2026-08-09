@@ -65,6 +65,11 @@ EXPECTED_ADMIN_ROUTES = (
         "maintenance_cancel_session",
     ),
     (("POST",), "/maintenance/captures/<int:capture_id>/recover", "maintenance_recover_capture"),
+    (
+        ("POST",),
+        "/maintenance/captures/fail-awaiting-human",
+        "maintenance_fail_awaiting_human",
+    ),
     (("POST",), "/maintenance/outbox/prune", "maintenance_prune_outbox"),
     (("GET",), "/maintenance/export", "maintenance_export"),
     (("POST",), "/maintenance/import", "maintenance_import"),

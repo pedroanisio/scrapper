@@ -21,13 +21,39 @@
       {{ 'no worker has picked these up' if report.stuck_capture_count > 0 else 'pipeline is flowing' }}
     </div>
   </article>
+  <article class="card {{ 'warn' if report.awaiting_human > 0 else 'ok-zero' }}">
+    <span class="metric-index">03 / Challenges</span>
+    <div class="num">{{ report.awaiting_human }}</div>
+    <div class="label">Captures awaiting a human</div>
+    <div class="note">
+      {{ 'blocking their crawls until resolved or abandoned' if report.awaiting_human > 0 else 'nothing parked on a challenge' }}
+    </div>
+  </article>
   <article class="card">
-    <span class="metric-index">03 / Outbox</span>
+    <span class="metric-index">04 / Outbox</span>
     <div class="num">{{ report.pending_outbox }}</div>
     <div class="label">Pending outbox events</div>
     <div class="note">{{ 'dispatcher has a backlog' if report.pending_outbox > 0 else 'dispatcher is caught up' }}</div>
   </article>
 </section>
+
+{# Parked captures get a count and a bulk action but no per-row listing: they
+   are not stranded — a person can still clear each challenge — so the desk
+   offers the escape hatch without implying the pipeline is broken. #}
+<div class="section-heading">
+  <div>
+    <p class="kicker">Anti-bot challenges</p>
+    <h2>Awaiting a human</h2>
+  </div>
+  <span class="spacer"></span>
+  <span class="section-note">
+    {{ report.awaiting_human }} parked · resolve individually from each capture, or abandon all
+  </span>
+  <form class="inline" method="post" action="{{ url_for('maintenance_fail_awaiting_human') }}"
+        onsubmit="return confirm('Fail all {{ report.awaiting_human }} capture(s) awaiting a human? Their pages are given up on and their crawls can then settle. Each capture can still be requeued afterwards.');">
+    <button type="submit" class="danger" {{ 'disabled' if report.awaiting_human == 0 }}>Fail all pending</button>
+  </form>
+</div>
 
 <div class="section-heading">
   <div>

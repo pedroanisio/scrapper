@@ -77,6 +77,7 @@ class MaintenanceReport:
     sessions: tuple[StrandedSession, ...]
     stuck_captures: tuple[tuple[CaptureState, tuple[CaptureRecord, ...]], ...]
     pending_outbox: int
+    awaiting_human: int = 0
 
     @property
     def expired_sessions(self) -> int:
@@ -109,6 +110,10 @@ def build_report(database: IDatabase, *, now: datetime | None = None) -> Mainten
         sessions=sessions,
         stuck_captures=tuple((state, captures) for state, captures in stuck if captures),
         pending_outbox=database.count_pending_outbox_events(),
+        # Counted rather than listed: AWAITING_HUMAN is not a stranded state and
+        # gets no per-row listing, but the operator still needs its magnitude to
+        # decide whether the bulk action is worth taking.
+        awaiting_human=database.count_captures_in_state(CaptureState.AWAITING_HUMAN),
     )
 
 
@@ -259,6 +264,37 @@ def register_maintenance_routes(app: Flask, get_db: object) -> None:
             f"Capture #{capture_id} requeued for extraction (outbox #{event_id}).",
             "success",
         )
+        return redirect(url_for("maintenance"))
+
+    @app.post("/maintenance/captures/fail-awaiting-human")
+    def maintenance_fail_awaiting_human() -> Response:
+        """Abandon every capture parked on a human challenge.
+
+        Scoped strictly to ``AWAITING_HUMAN``. A queued or navigating capture
+        may simply be mid-flight in a healthy worker, so failing those would
+        race the pipeline rather than rescue anything; the per-row recovery
+        above already covers captures a dead worker really did strand.
+
+        The result is reversible — ``FAILED -> CAPTURED`` stays legal — so a
+        page abandoned by mistake can be requeued rather than re-crawled.
+        """
+        try:
+            failed = database().fail_captures_awaiting_human(
+                error_code="abandoned_by_operator",
+                message="Abandoned in bulk from the maintenance desk.",
+            )
+        except Exception:
+            logger.exception("Bulk fail of awaiting-human captures failed")
+            flash("Could not fail the parked captures — nothing was changed.", "error")
+            return redirect(url_for("maintenance"))
+        if failed:
+            flash(
+                f"Failed {failed} capture{'' if failed == 1 else 's'} awaiting a human. "
+                "Each can still be requeued from its capture page.",
+                "success",
+            )
+        else:
+            flash("No captures are awaiting a human.", "success")
         return redirect(url_for("maintenance"))
 
     @app.post("/maintenance/outbox/prune")
