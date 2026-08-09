@@ -243,6 +243,14 @@ Requests exceeding a ceiling are rejected with `422`. The per-domain
 `CRAWL_DELAY_SECONDS` and `MAX_CONCURRENT_PER_DOMAIN` from
 [Crawl politeness](crawl-politeness.md) pace the outbound captures.
 
+Those gates are per-domain, but they do not by themselves let two crawls run in
+parallel: a paced job blocks inside its `capture_worker` replica while it waits.
+Concurrency across distinct domains comes from `CAPTURE_WORKER_REPLICAS`
+(default `4`), bounded by `CAPTURE_MAX_CONCURRENCY` in the capture container —
+see [Capture throughput and horizontal scale](architecture.md#capture-throughput-and-horizontal-scale).
+A crawl at the `10000` page ceiling occupies one replica for a long time, so
+size the fleet for the number of crawls expected to overlap.
+
 ---
 
 ## API

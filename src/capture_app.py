@@ -1,7 +1,8 @@
 """Credential-free internal ASGI service for bounded browser capture."""
 
 import asyncio
-from collections.abc import Awaitable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
 from typing import Protocol
 
@@ -107,6 +108,36 @@ async def _capture_off_thread(
     )
 
 
+@asynccontextmanager
+async def _null_gate() -> AsyncIterator[None]:
+    """Admit a render immediately; used when the concurrency cap is disabled."""
+    yield
+
+
+def _render_gate(limit: int) -> Callable[[], AbstractAsyncContextManager[None]]:
+    """Build the admission gate bounding simultaneous renders in this container.
+
+    The semaphore is created lazily, on first use, rather than at app-build
+    time: ``asyncio.Semaphore`` binds to the running loop, and the app object is
+    constructed at import (module-level ``app``) before uvicorn starts its loop.
+    Building it eagerly would bind it to the wrong loop and deadlock.
+    """
+    if limit <= 0:
+        return _null_gate
+
+    semaphore: asyncio.Semaphore | None = None
+
+    @asynccontextmanager
+    async def gate() -> AsyncIterator[None]:
+        nonlocal semaphore
+        if semaphore is None:
+            semaphore = asyncio.Semaphore(limit)
+        async with semaphore:
+            yield
+
+    return gate
+
+
 def create_capture_app(
     settings: Settings = default_settings,
     *,
@@ -119,6 +150,12 @@ def create_capture_app(
         version=settings.app_version,
         description="Internal credential-free browser capture boundary.",
     )
+    # Chromium, not the event loop, is the scarce resource here: each render
+    # forks a browser against a fixed pids_limit and shm_size. Callers scale
+    # horizontally (N capture_worker replicas), so without this gate their
+    # queue backpressure would arrive as fork pressure and fail every capture
+    # with BlockingIOError rather than simply queueing.
+    gate = _render_gate(settings.capture_max_concurrency)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:
@@ -136,12 +173,13 @@ def create_capture_app(
             conditional_headers=tuple(conditional_headers),
         )
         with capture_context(request.capture_id):
-            observation = await capture_runner(
-                str(request.url),
-                config,
-                deadline_seconds=settings.browser_capture_timeout,
-                engines=resolve_engine_order(settings.capture_engine_track),
-            )
+            async with gate():
+                observation = await capture_runner(
+                    str(request.url),
+                    config,
+                    deadline_seconds=settings.browser_capture_timeout,
+                    engines=resolve_engine_order(settings.capture_engine_track),
+                )
         return CaptureServiceResponse.from_observation(observation)
 
     return application

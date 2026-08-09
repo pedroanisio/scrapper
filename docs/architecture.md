@@ -114,6 +114,50 @@ If any write fails, all four effects roll back. The API never deletes an accepte
 
 The outbox worker reads unpublished events in ID order. It marks an event published only after broker acceptance; a failed publish increments `attempts`, stores only the exception class in `last_error`, and leaves the event pending. Delivery is therefore at least once. Extraction writes are idempotent upserts, and the worker accepts both the version 1 JSON envelope and legacy positive-integer messages during migration.
 
+## Capture throughput and horizontal scale
+
+Capture concurrency is set by two numbers that must be raised together:
+
+| Knob | Bounds | Default |
+| --- | --- | --- |
+| `CAPTURE_WORKER_REPLICAS` | How many captures the fleet pulls from the queue at once | `4` |
+| `CAPTURE_MAX_CONCURRENCY` | How many renders one capture container runs at once | `4` |
+
+Each `capture_worker` replica holds exactly one AMQP delivery
+(`prefetch_count=1`) and renders it to completion, so **replica count is the
+fleet's capture concurrency**. A single replica serializes everything: a large
+crawl of one domain blocks unrelated domains for its entire run, even though
+`CRAWL_DELAY_SECONDS` and `MAX_CONCURRENT_PER_DOMAIN` are per-domain and would
+have let them through. The politeness gates are enforced by blocking sleeps
+inside the worker thread, so a paced job occupies its replica while it waits —
+the reason the gates alone do not produce parallelism.
+
+Replicas are only safe because the capture service caps its own renders. Every
+caller shares one `capture` container, so N replicas would otherwise mean N
+simultaneous Chromium launches inside it. Keep replicas at or below
+`CAPTURE_MAX_CONCURRENCY`; extra replicas gain nothing and merely queue inside
+the capture service while holding an AMQP delivery.
+
+### Why the container limits scale with the cap
+
+`pids_limit` counts **threads, not processes**, and one headless Chromium render
+costs roughly 100 of them. Measured on this image:
+
+| Simultaneous renders | Peak threads |
+| --- | --- |
+| idle | ~20 |
+| 1 | ~122 |
+| 2 | 255 — hits a 256 limit and fails |
+| 4 (limit 640) | ~500 |
+
+At the old constant `pids_limit: 256`, two concurrent renders exhausted the
+ceiling and Chromium died with `pthread_create: Resource temporarily
+unavailable (11)`, surfacing as `Target crashed` / `TargetClosedError` and
+`deadline_exceeded` — not as an obvious resource error. `CAPTURE_PIDS_LIMIT`
+(default `640`) is therefore sized from `CAPTURE_MAX_CONCURRENCY` and must be
+raised with it, along with the `/tmp` tmpfs that holds each launch's Chromium
+profile.
+
 Manual admin requeue uses a second atomic state-plus-outbox transaction. The HTTP request does not contact RabbitMQ directly.
 
 Challenge classification instead advances the workflow to `awaiting_human` and persists no HTML. Starting a manual attempt creates one open `interaction_sessions` row, asks the isolated interaction controller to launch a visible browser, and then marks the session active. Only one requested/active session may exist for a capture. The viewer URL and its websockify token are returned once to the caller and never stored in PostgreSQL or SQLite.

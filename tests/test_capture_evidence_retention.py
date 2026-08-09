@@ -397,11 +397,14 @@ def test_browser_service_reaps_orphaned_children(service: str) -> None:
 def test_browser_service_keeps_a_pid_ceiling(service: str) -> None:
     """``init: true`` fixes the leak; ``pids_limit`` remains the safety ceiling."""
     block = _compose_service_block(service)
-    match = re.search(r"^\s+pids_limit:\s*(\d+)\s*$", block, re.MULTILINE)
+    # Accept either a literal or a ${VAR:-default} substitution: the capture
+    # service sizes its ceiling from CAPTURE_MAX_CONCURRENCY (pids_limit counts
+    # threads, ~100 per concurrent render), so the effective value is the
+    # default in the substitution. What must not regress is the ceiling itself.
+    match = re.search(r"^\s+pids_limit:\s*(?:\$\{[A-Z_]+:-(\d+)\}|(\d+))\s*$", block, re.MULTILINE)
     assert match, f"service {service!r} must keep an explicit pids_limit"
-    assert int(match.group(1)) >= 64, (
-        f"service {service!r} pids_limit={match.group(1)} is too low for a browser"
-    )
+    effective = int(match.group(1) or match.group(2))
+    assert effective >= 64, f"service {service!r} pids_limit={effective} is too low for a browser"
 
 
 # ---------------------------------------------------------------------------

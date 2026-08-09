@@ -150,6 +150,16 @@ class Settings(BaseSettings):
         le=100,
         description="Maximum simultaneous captures per registrable domain; zero disables the cap",
     )
+    capture_max_concurrency: int = Field(
+        default=4,
+        ge=0,
+        le=64,
+        description=(
+            "Maximum simultaneous browser renders inside one capture service container; "
+            "zero disables the cap. Bounds Chromium against the container's pids_limit "
+            "and shm_size, so it must be raised only alongside those"
+        ),
+    )
     metrics_dsn: str | None = Field(
         default=None,
         description=(

@@ -3,6 +3,8 @@ import re
 import tomllib
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_VERSION = "2.2.0"
 
@@ -80,7 +82,12 @@ def test_capture_service_is_isolated_from_credentials_and_hardened() -> None:
     assert "read_only: true" in capture
     assert "cap_drop:\n      - ALL" in capture
     assert "no-new-privileges:true" in capture
-    assert "pids_limit: 256" in capture
+    # A PID ceiling must exist — it is what turns a runaway browser into a
+    # bounded failure. The value is deliberately not pinned: it scales with
+    # CAPTURE_MAX_CONCURRENCY (pids_limit counts threads, ~100 per render), so
+    # pinning a constant here would forbid raising render concurrency at all.
+    assert "pids_limit:" in capture
+    assert "pids_limit: 0" not in capture, "a zero pids_limit is unlimited, not hardened"
     assert "shm_size: 2gb" in capture
     assert "tmpfs:" in capture
     assert "seccomp=./docker/chromium-seccomp.json" in capture
@@ -255,6 +262,35 @@ def test_every_crawl_policy_consumer_shares_persistent_state() -> None:
         assert "CRAWL_SLOT_LEASE_SECONDS" in service
     assert "crawl_policy_data" not in compose, (
         "the shared host volume is what bound these services to one machine"
+    )
+
+
+def test_capture_workers_scale_horizontally_behind_a_bounded_renderer() -> None:
+    """Worker replicas are the throughput lever; the render cap is what makes it safe.
+
+    One capture_worker with prefetch_count=1 serialized every crawl, so a large
+    single-domain crawl blocked unrelated domains for its whole duration. The
+    fix is replicas — but replicas multiply concurrent renders inside the one
+    capture container, whose pids_limit and shm_size are fixed. Both halves must
+    therefore stay together: scaling without the cap trades a slow queue for
+    BlockingIOError under fork pressure.
+    """
+    compose = (ROOT / "docker-compose.yml").read_text()
+    capture_worker = compose.split("  capture_worker:\n", 1)[1].split("\n  scheduler_worker:\n", 1)[
+        0
+    ]
+
+    assert "replicas: ${CAPTURE_WORKER_REPLICAS:-4}" in capture_worker, (
+        "capture_worker must be replicable, or distinct domains cannot crawl in parallel"
+    )
+
+    # Resolved rather than text-matched: the cap is supplied through the
+    # x-capture-environment anchor, so reading the service block as raw text
+    # would miss it and assert on the wrong thing.
+    document = yaml.safe_load(compose)
+    capture_environment = document["services"]["capture"]["environment"]
+    assert "CAPTURE_MAX_CONCURRENCY" in capture_environment, (
+        "the capture service must bound simultaneous renders once workers are replicated"
     )
 
 

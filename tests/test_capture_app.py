@@ -185,3 +185,74 @@ def test_capture_service_scopes_the_runner_to_the_supplied_capture_id() -> None:
 
     assert response.status_code == 200
     assert observed == [37]
+
+
+def _concurrency_probe(settings: Settings, *, requests: int) -> tuple[int, list[int]]:
+    """Drive `requests` simultaneous captures; return the peak overlap and statuses.
+
+    The runner records how many renders are inside the boundary at once, so the
+    assertion is about real observed overlap rather than the semaphore's own
+    bookkeeping.
+    """
+    in_flight = 0
+    peak = 0
+
+    async def run_capture(*_args: object, **_kwargs: object) -> CaptureObservation:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        try:
+            # Yield to the loop so every admitted request overlaps the others;
+            # without this the coroutines would serialize by accident and the
+            # test would pass even with no limiter.
+            await asyncio.sleep(0.02)
+        finally:
+            in_flight -= 1
+        return CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://example.com/",
+            content="<main>ok</main>",
+        )
+
+    app = create_capture_app(settings, capture_runner=run_capture)
+
+    async def drive() -> list[int]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            responses = await asyncio.gather(
+                *(
+                    client.post("/capture", json={"url": f"https://example.com/{index}"})
+                    for index in range(requests)
+                )
+            )
+        return [response.status_code for response in responses]
+
+    # Bind the statuses first: `peak` must be read *after* the loop has run,
+    # and a `return peak, asyncio.run(...)` tuple would evaluate it beforehand.
+    statuses = asyncio.run(drive())
+    return peak, statuses
+
+
+def test_capture_service_bounds_simultaneous_renders_to_the_configured_limit() -> None:
+    """Chromium is the scarce resource; the service must not launch one per request.
+
+    Without this cap, scaling capture_worker replicas turns queue backpressure
+    into fork pressure inside this container (pids_limit/shm), so the limit is
+    what makes horizontal scaling of the workers safe.
+    """
+    peak, statuses = _concurrency_probe(
+        Settings(capture_max_concurrency=2, _env_file=None), requests=8
+    )
+
+    assert statuses == [200] * 8, "every request must still be served, just not at once"
+    assert peak == 2, f"expected at most 2 simultaneous renders, saw {peak}"
+
+
+def test_capture_service_treats_zero_concurrency_as_unbounded() -> None:
+    """Zero disables the cap, matching MAX_CONCURRENT_PER_DOMAIN's convention."""
+    peak, statuses = _concurrency_probe(
+        Settings(capture_max_concurrency=0, _env_file=None), requests=5
+    )
+
+    assert statuses == [200] * 5
+    assert peak == 5

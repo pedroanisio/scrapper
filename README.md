@@ -375,6 +375,7 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `NOVNC_TOKEN_FILE` | `/run/scrapper/novnc.tokens` | Ephemeral websockify token-map file inside the interaction container |
 | `CRAWL_DELAY_SECONDS` | `5.0` | Minimum seconds between outbound captures of one registrable domain |
 | `MAX_CONCURRENT_PER_DOMAIN` | `1` | Maximum simultaneous captures per registrable domain; zero disables the cap |
+| `CAPTURE_MAX_CONCURRENCY` | `4` | Maximum simultaneous browser renders inside one capture service container; zero disables the cap. Bounds Chromium against the container's pids_limit and shm_size, so it must be raised only alongside those |
 | `METRICS_DSN` | `unset` | Optional PostgreSQL DSN for cross-process Prometheus metric aggregates; unset keeps aggregates in process memory |
 | `CRAWL_SLOT_LEASE_SECONDS` | `120.0` | Crash-recovery lifetime for a shared per-domain capture slot |
 | `SCHEDULER_CLAIM_LEASE_SECONDS` | `7200.0` | Crash-recovery lifetime for a claimed scheduled refetch; keep above the maximum crawl wait plus capture deadline |

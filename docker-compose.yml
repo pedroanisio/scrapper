@@ -27,6 +27,10 @@ x-capture-environment: &capture-environment
   # container's own environment, so the switch must live here and not only on
   # the services that read captures back.
   SCREENSHOT_ON_SUCCESS: ${SCREENSHOT_ON_SUCCESS:-false}
+  # Simultaneous renders allowed inside this container. The capture_worker
+  # fleet is replicated, so this — not the number of callers — is what bounds
+  # Chromium against pids_limit and shm_size below. Raise the three together.
+  CAPTURE_MAX_CONCURRENCY: ${CAPTURE_MAX_CONCURRENCY:-4}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-app-service: &app-service
@@ -60,10 +64,19 @@ services:
     security_opt:
       - no-new-privileges:true
       - seccomp=./docker/chromium-seccomp.json
-    pids_limit: 256
+    # pids_limit counts THREADS, not processes, and one headless Chromium render
+    # costs ~100 of them. Measured on this image: idle ~20 threads, one render
+    # peaks ~122, two renders pin at 255 against the old 256 ceiling and fail
+    # with `pthread_create: Resource temporarily unavailable (11)` surfacing as
+    # `Target crashed` / TargetClosedError. The ceiling must therefore be sized
+    # from CAPTURE_MAX_CONCURRENCY (~100 threads each, plus headroom), not left
+    # at a constant — a cap of 4 needs ~450, not 256.
+    pids_limit: ${CAPTURE_PIDS_LIMIT:-640}
     shm_size: 2gb
     tmpfs:
-      - /tmp:size=512m,mode=1777
+      # Chromium writes a per-launch profile under /tmp; concurrent renders each
+      # get their own, so this scales with CAPTURE_MAX_CONCURRENCY too.
+      - /tmp:size=1g,mode=1777
       - /home/app/.cache:size=256m,uid=10001,gid=10001
       - /home/app/.config:size=64m,uid=10001,gid=10001
       - /home/app/.local:size=64m,uid=10001,gid=10001
@@ -139,6 +152,16 @@ services:
   capture_worker:
     <<: *app-service
     command: ["python", "-m", "src.workers.capture_worker"]
+    # Each replica holds one AMQP delivery (prefetch_count=1) and renders it to
+    # completion, so replica count *is* the capture concurrency of the fleet.
+    # One replica serialized every crawl: a 10k-page crawl of one domain kept
+    # unrelated domains waiting behind it for the whole run, even though the
+    # politeness gates are per-domain and would have allowed them through.
+    #
+    # Keep at or below CAPTURE_MAX_CONCURRENCY: extra replicas beyond it gain
+    # nothing but queue inside the capture service holding an AMQP delivery.
+    deploy:
+      replicas: ${CAPTURE_WORKER_REPLICAS:-4}
     environment:
       <<: *data-environment
       CAPTURE_SERVICE_URL: http://capture:5010
