@@ -30,6 +30,23 @@ from .migrations import CORE_POSTGRES_MIGRATIONS, apply_postgres_migrations
 
 logger = logging.getLogger(__name__)
 
+#: Column order for ``_capture_from_row``, which decodes positionally.
+#:
+#: Spelled out instead of ``SELECT *`` so the projection is nominal rather than
+#: physical. Under ``SELECT *`` the decoder's integer indexes track the table's
+#: *physical* column order, which is bootstrap DDL order followed by migration
+#: registration order -- so inserting a migration ahead of another silently
+#: shifted every later field to the wrong slot, decoding a timestamp as a URL
+#: with nothing to catch it. Naming the columns makes order irrelevant.
+_CAPTURE_COLUMNS = (
+    "id, requested_url, final_url, state, outcome, title, elapsed_seconds, "
+    "content_sha256, error_code, message, scrap_id, created_at, updated_at, "
+    "unresolved_resources, http_status, etag, last_modified, screenshot_key"
+)
+
+#: Column order for the ``ScrapRow`` tuple, pinned for the same reason.
+_SCRAP_COLUMNS = "id, url, content, timestamp, size, md5_hash"
+
 #: Upper bound on one bulk maintenance sweep. High enough to clear any realistic
 #: backlog in a single action, low enough that a runaway cannot hold a
 #: transaction open across the whole table.
@@ -361,7 +378,9 @@ class PostgresDB(IDatabase, BaseDB):
         return capture, outbox_event_id
 
     def get_capture(self, capture_id: int) -> CaptureRecord | None:
-        row = self._fetchone("SELECT * FROM capture_jobs WHERE id = %s", (capture_id,))
+        row = self._fetchone(
+            f"SELECT {_CAPTURE_COLUMNS} FROM capture_jobs WHERE id = %s", (capture_id,)
+        )
         return self._capture_from_row(row) if row else None
 
     def list_captures_in_state(self, state: CaptureState, limit: int) -> list[CaptureRecord]:
@@ -371,7 +390,8 @@ class PostgresDB(IDatabase, BaseDB):
         stuck longest", not "what happened most recently".
         """
         rows = self._fetchall(
-            "SELECT * FROM capture_jobs WHERE state = %s ORDER BY updated_at ASC LIMIT %s",
+            f"SELECT {_CAPTURE_COLUMNS} FROM capture_jobs "
+            "WHERE state = %s ORDER BY updated_at ASC LIMIT %s",
             (state, limit),
         )
         return [self._capture_from_row(row) for row in rows]
@@ -441,14 +461,16 @@ class PostgresDB(IDatabase, BaseDB):
         return failed
 
     def get_capture_for_scrap(self, content_id: int) -> CaptureRecord | None:
-        row = self._fetchone("SELECT * FROM capture_jobs WHERE scrap_id = %s", (content_id,))
+        row = self._fetchone(
+            f"SELECT {_CAPTURE_COLUMNS} FROM capture_jobs WHERE scrap_id = %s", (content_id,)
+        )
         return self._capture_from_row(row) if row else None
 
     def get_latest_capture_for_url(self, requested_url: str) -> CaptureRecord | None:
         """Return the latest reusable capture evidence for conditional refetching."""
         row = self._fetchone(
-            """
-                SELECT * FROM capture_jobs
+            f"""
+                SELECT {_CAPTURE_COLUMNS} FROM capture_jobs
                 WHERE requested_url = %s AND scrap_id IS NOT NULL
                 ORDER BY id DESC LIMIT 1
             """,
@@ -1113,19 +1135,19 @@ class PostgresDB(IDatabase, BaseDB):
 
     def get_all_scraps(self, page: int, per_page: int) -> list[ScrapRow]:
         return self._fetchall(
-            "SELECT * FROM scraps ORDER BY id LIMIT %s OFFSET %s",
+            f"SELECT {_SCRAP_COLUMNS} FROM scraps ORDER BY id LIMIT %s OFFSET %s",
             (per_page, (page - 1) * per_page),
         )
 
     def get_scrap_by_url(self, url: str, page: int, per_page: int) -> list[ScrapRow]:
         return self._fetchall(
-            "SELECT * FROM scraps WHERE url = %s ORDER BY id LIMIT %s OFFSET %s",
+            f"SELECT {_SCRAP_COLUMNS} FROM scraps WHERE url = %s ORDER BY id LIMIT %s OFFSET %s",
             (url, per_page, (page - 1) * per_page),
         )
 
     def search_scrap_by_url(self, url: str, page: int, per_page: int) -> list[ScrapRow]:
         return self._fetchall(
-            "SELECT * FROM scraps WHERE url LIKE %s ORDER BY id LIMIT %s OFFSET %s",
+            f"SELECT {_SCRAP_COLUMNS} FROM scraps WHERE url LIKE %s ORDER BY id LIMIT %s OFFSET %s",
             (f"%{url}%", per_page, (page - 1) * per_page),
         )
 

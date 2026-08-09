@@ -6,7 +6,12 @@ from pathlib import Path
 from bs4 import BeautifulSoup, Tag
 
 TEMPLATES = Path("src/admin/templates")
+ADMIN_SOURCES = (Path("src/admin/app.py"), Path("src/admin/maintenance.py"))
 NON_CONTENT_INPUT_TYPES = {"button", "hidden", "image", "reset", "submit"}
+
+#: ``url_for`` targets are endpoint names resolved by string at render time.
+#: Templates quote them with `'`, Python `redirect(url_for(...))` calls with `"`.
+_URL_FOR_TARGET = re.compile(r"""url_for\(\s*['"]([a-z_][a-z0-9_]*)['"]""")
 
 # Jinja expressions and statements carry identifiers (scrap_id, url_for('scraps'))
 # that are deliberately not renamed, so they are removed before reading prose.
@@ -293,3 +298,74 @@ def test_every_file_input_is_stacked_over_its_label() -> None:
         "file inputs must sit in a .form-field so the label stacks above them: "
         + ", ".join(offenders)
     )
+
+
+class TestEveryUrlForTargetResolves:
+    """Endpoint names are strings, so a rename is invisible to mypy and ruff.
+
+    Jinja resolves ``url_for('x')`` against the app's endpoint registry at render
+    time. Renaming a view function while missing one reference raises
+    ``BuildError`` -- an HTTP 500 on that page -- and nothing before deployment
+    says so: the coupling is a string lookup, so neither the type checker nor the
+    linter can see it, and a reference inside a conditional branch or an unfilled
+    table row is never evaluated by a render test.
+
+    These tests enumerate both sides instead of sampling pages, which is what
+    makes them proof rather than coverage.
+    """
+
+    @staticmethod
+    def _registered_endpoints() -> set[str]:
+        """Return the endpoint names the admin app actually registers."""
+        from src.admin import app as admin_module
+
+        return {rule.endpoint for rule in admin_module.create_app().url_map.iter_rules()}
+
+    @staticmethod
+    def _targets(paths: tuple[Path, ...] | list[Path]) -> dict[str, set[str]]:
+        """Map each file to the ``url_for`` endpoint names it references."""
+        found: dict[str, set[str]] = {}
+        for path in paths:
+            names = set(_URL_FOR_TARGET.findall(path.read_text(encoding="utf-8")))
+            if names:
+                found[path.name] = names
+        return found
+
+    def test_the_scanner_finds_targets_and_endpoints(self) -> None:
+        """Guard the guard: two empty sets satisfy any subset assertion."""
+        endpoints = self._registered_endpoints()
+        template_targets = self._targets(sorted(TEMPLATES.glob("*.html")))
+
+        assert len(endpoints) > 20, f"only {len(endpoints)} endpoints registered; app build broke"
+        assert len(template_targets) > 5, "url_for scanner matched almost no templates"
+        assert "dashboard" in {name for names in template_targets.values() for name in names}
+
+    def test_every_template_url_for_target_is_a_registered_endpoint(self) -> None:
+        """A target with no endpoint is a guaranteed 500 when that page renders."""
+        endpoints = self._registered_endpoints()
+        dangling = {
+            template: sorted(names - endpoints)
+            for template, names in self._targets(sorted(TEMPLATES.glob("*.html"))).items()
+            if names - endpoints
+        }
+
+        assert not dangling, (
+            "templates reference url_for endpoints that are not registered; each is "
+            f"a BuildError (HTTP 500) when the page renders: {dangling}"
+        )
+
+    def test_every_redirect_url_for_target_is_a_registered_endpoint(self) -> None:
+        """``redirect(url_for(...))`` fails the same way, on the POST path.
+
+        Form handlers redirect after acting. A stale endpoint name there breaks
+        the action's *response* rather than a page load, so the write succeeds and
+        the operator sees a 500 -- the most confusing possible outcome.
+        """
+        endpoints = self._registered_endpoints()
+        dangling = {
+            source: sorted(names - endpoints)
+            for source, names in self._targets(ADMIN_SOURCES).items()
+            if names - endpoints
+        }
+
+        assert not dangling, f"admin Python code redirects to unregistered endpoints: {dangling}"

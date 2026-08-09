@@ -384,27 +384,43 @@ def test_every_non_success_outcome_can_carry_evidence(
     assert result.capture.screenshot_key is not None
 
 
-def test_screenshot_key_is_the_last_capture_column(postgres_db: Any) -> None:
-    """``_capture_from_row`` indexes positionally, so column order is a contract.
+def test_screenshot_key_is_read_by_name_not_by_physical_position(postgres_db: Any) -> None:
+    """Capture reads project columns by name, so physical order cannot break them.
 
-    The base DDL ends at ``updated_at`` (index 12); indexes 13-17 are appended
-    by migrations in registration order. If a later migration inserts a column
-    before this one, every field after it silently decodes from the wrong slot.
+    This test used to assert ``screenshot_key`` sat at physical index 17, because
+    ``_capture_from_row`` decoded the result of ``SELECT *`` positionally. That
+    made the *table's* column order -- bootstrap DDL order followed by migration
+    registration order -- a load-bearing contract: interposing a migration ahead
+    of this column shifted every later field into the wrong slot, decoding a
+    timestamp as a URL with nothing to catch it.
+
+    The adapter now names its columns (``_CAPTURE_COLUMNS``), so the invariant
+    worth pinning is the *decoupling*: the column must be reachable by name and
+    absent from any positional projection. Verified by interposing a migration
+    ahead of ``screenshot_key`` -- every capture-decode test still passed while
+    the old index assertion failed, which is exactly the coupling being removed.
     """
+    from src.db.postgres_db import _CAPTURE_COLUMNS
+
     with postgres_db.connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT ordinal_position - 1, column_name
+            SELECT column_name
             FROM information_schema.columns
-            WHERE table_name = 'capture_jobs'
-            ORDER BY ordinal_position
+            WHERE table_name = 'capture_jobs' AND column_name = 'screenshot_key'
             """
         )
-        columns = {name: index for index, name in cursor.fetchall()}
+        assert cursor.fetchone() is not None, "capture_jobs has no screenshot_key column"
 
-    assert columns["screenshot_key"] == 17, (
-        f"screenshot_key moved to index {columns['screenshot_key']}; "
-        "_capture_from_row reads row[17]"
+    projection = [column.strip() for column in _CAPTURE_COLUMNS.split(",")]
+
+    assert "screenshot_key" in projection, (
+        "screenshot_key dropped out of the named capture projection; "
+        "every read would return it as absent"
+    )
+    assert "*" not in _CAPTURE_COLUMNS, (
+        "capture reads reverted to a star projection, which reinstates the "
+        "positional column-order contract this column previously depended on"
     )
 
 
