@@ -7,6 +7,8 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.support.ui import WebDriverWait
 
+from src.services.error_detail import describe_exception
+
 logger = logging.getLogger(__name__)
 
 
@@ -35,6 +37,9 @@ class Navigator:
         self.js_check_xpath = js_check_xpath
         self.sleeper = sleeper
         self.abort_reason = abort_reason or (lambda: None)
+        # Retained from the most recent failed attempt so ``navigate`` can log
+        # one stack trace when every retry is used up.
+        self._last_error: WebDriverException | None = None
 
     def navigate(self) -> bool:
         """Return true when navigation and the JavaScript readiness check succeed."""
@@ -46,6 +51,16 @@ class Navigator:
                 return True
             if attempt + 1 < self.max_retries:
                 self.sleeper(self.retry_delay)
+        if self._last_error is not None:
+            # Retries are exhausted, so this navigation really did fail. Keeping
+            # the stack here is what stops the quieter per-attempt lines from
+            # leaving a failed capture with no recorded cause.
+            logger.warning(
+                "Navigation failed for %s after %d attempt(s)",
+                self.url,
+                self.max_retries,
+                exc_info=self._last_error,
+            )
         return False
 
     def attempt_navigation(self) -> bool:
@@ -56,14 +71,21 @@ class Navigator:
                 lambda driver: driver.execute_script("return document.readyState") == "complete"
             )
             return True
-        except WebDriverException:
-            logger.warning("Navigation attempt failed for %s", self.url, exc_info=True)
+        except WebDriverException as exc:
+            # Recoverable by design — ``navigate`` retries this. A stack trace
+            # per attempt buries the failures that actually end a capture, so
+            # only the type and message are kept here; ``navigate`` logs the
+            # retained exception once if every attempt is used up.
+            self._last_error = exc
+            logger.info("Navigation attempt failed for %s: %s", self.url, describe_exception(exc))
             return False
 
     def check_js_loaded(self) -> bool:
         """Reject pages that still show the common JavaScript-disabled placeholder."""
         try:
             return not self.driver.find_elements(By.XPATH, self.js_check_xpath)
-        except WebDriverException:
-            logger.warning("JavaScript readiness check failed for %s", self.url, exc_info=True)
+        except WebDriverException as exc:
+            logger.info(
+                "JavaScript readiness check failed for %s: %s", self.url, describe_exception(exc)
+            )
             return False

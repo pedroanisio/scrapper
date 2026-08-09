@@ -26,9 +26,9 @@ from src.services.capture import (
     CaptureOutcome,
     _failure,
     classify_rendered_page,
-    describe_exception,
     grab_screenshot,
 )
+from src.services.error_detail import describe_exception
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
 from src.services.user_agent import UserAgentProvider
 
@@ -312,15 +312,38 @@ def _navigate(
     blocked: Callable[[], str | None],
 ) -> tuple[bool, Any | None]:
     """Load the page with bounded retries, stopping early on a policy block."""
+    last_error: Exception | None = None
     for attempt in range(config.navigation_retries):
         try:
             response = page.goto(url, wait_until="domcontentloaded")
-        except Exception:
-            logger.warning("Playwright navigation attempt failed for %s", url, exc_info=True)
+        except Exception as exc:
+            # No stack trace per attempt: a retried navigation is an expected,
+            # recoverable event, and fifteen frames of driver internals each
+            # time is how the traceback that does matter gets scrolled past.
+            # The type and message stay, because they are the whole diagnosis
+            # for a retry.
+            last_error = exc
+            logger.info(
+                "Playwright navigation attempt %d/%d failed for %s: %s",
+                attempt + 1,
+                config.navigation_retries,
+                url,
+                describe_exception(exc),
+            )
         else:
             return blocked() is None, response
         if blocked() is not None:
             return False, None
         if attempt + 1 < config.navigation_retries:
             sleeper(config.retry_delay)
+    if last_error is not None:
+        # Retries are exhausted, so this navigation really did fail. This is the
+        # one place the stack is worth keeping: without it, dropping the
+        # per-attempt traces would leave a failed capture with no recorded cause.
+        logger.warning(
+            "Playwright navigation failed for %s after %d attempt(s)",
+            url,
+            config.navigation_retries,
+            exc_info=last_error,
+        )
     return False, None

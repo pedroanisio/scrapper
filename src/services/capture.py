@@ -6,7 +6,6 @@ import hashlib
 import logging
 import multiprocessing
 import os
-import re
 import shutil
 import signal
 import time
@@ -19,6 +18,12 @@ from typing import Any, Protocol, cast
 
 from src.services.browser import Browser
 from src.services.content_extractor import ContentExtractor
+
+# Redundant alias = an explicit re-export under strict mypy. This module was
+# ``describe_exception``'s home until the Selenium navigator needed it too, and
+# ``capture`` imports ``navigation`` — so the helper had to move somewhere
+# neither imports. Existing callers keep importing it from here.
+from src.services.error_detail import describe_exception as describe_exception
 from src.services.navigation import Navigator
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
 
@@ -188,62 +193,6 @@ logger = logging.getLogger(__name__)
 #: something unexpected and the evidence is dropped rather than allowed to
 #: dominate a failure row.
 _MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
-
-#: Upper bound on a rendered exception description. The value is persisted on
-#: every failed capture row, so an unbounded driver traceback must not become
-#: the dominant cost of storing a failure.
-_MAX_EXCEPTION_DETAIL = 512
-
-#: ``scheme://user:password@host`` — userinfo in any URL the exception echoed.
-_URL_CREDENTIALS = re.compile(r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+(?::[^/\s@]*)?@")
-
-#: ``key=value`` / ``key: value`` for keys that name a secret. Bounded to the
-#: rest of the token so redaction removes the value without eating the sentence.
-_CREDENTIAL_ASSIGNMENT = re.compile(
-    r"(?P<key>\b(?:credential|credentials|password|passwd|pwd|secret|token|api[_-]?key"
-    r"|access[_-]?key|authorization|auth|bearer|cookie|session)\b)"
-    r"(?P<sep>\s*[:=]\s*|\s+)"
-    r"(?P<value>(?:Bearer\s+)?\S+)",
-    re.IGNORECASE,
-)
-
-_REDACTED = "[redacted]"
-
-
-def _redact_secrets(text: str) -> str:
-    """Strip credentials from free-form text before it is stored or displayed.
-
-    Exception strings from browser drivers routinely echo the URL that failed,
-    which may carry userinfo, and driver errors can quote request headers. This
-    keeps the diagnostic shape of the message while removing the secret itself.
-    """
-    redacted = _URL_CREDENTIALS.sub(lambda match: f"{match.group('scheme')}{_REDACTED}@", text)
-    return _CREDENTIAL_ASSIGNMENT.sub(
-        lambda match: f"{match.group('key')}{match.group('sep')}{_REDACTED}", redacted
-    )
-
-
-def describe_exception(error: BaseException) -> str:
-    """Render an exception as ``Type: message``, retaining diagnosable detail.
-
-    The type name alone is not diagnosable. In production, 51 captures failed
-    with the identical string ``"Capture process failed: Exception."`` while the
-    actual cause — ``BlockingIOError: [Errno 11] Resource temporarily
-    unavailable``, container PID exhaustion — was visible nowhere. Keeping
-    ``str(error)`` is what makes a stored failure actionable.
-
-    Detail is retained **only** in redacted form. Browser exceptions echo the
-    failing URL and can quote headers, so userinfo and secret-bearing
-    ``key=value`` pairs are masked by :func:`_redact_secrets` before the message
-    reaches the database or the admin UI. The result is truncated to
-    :data:`_MAX_EXCEPTION_DETAIL` because it is stored once per failed capture.
-    """
-    name = type(error).__name__
-    detail = _redact_secrets(str(error).strip())
-    rendered = f"{name}: {detail}" if detail else name
-    if len(rendered) <= _MAX_EXCEPTION_DETAIL:
-        return rendered
-    return rendered[: _MAX_EXCEPTION_DETAIL - 1].rstrip() + "…"
 
 
 def grab_screenshot(source: Any) -> bytes | None:

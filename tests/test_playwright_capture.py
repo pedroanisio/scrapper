@@ -39,6 +39,7 @@ class FakePage:
         title: str = "Example",
         content: str = "<main>Rendered article</main>",
         goto_error: Exception | None = None,
+        fail_times: int | None = None,
         status: int = 200,
         response_headers: dict[str, str] | None = None,
     ) -> None:
@@ -46,6 +47,10 @@ class FakePage:
         self._title = title
         self._content = content
         self._goto_error = goto_error
+        # ``None`` fails every attempt; an integer fails only the first N, which
+        # models the common production case of a navigation that recovers on a
+        # later retry.
+        self._fail_times = fail_times
         self._status = status
         self._response_headers = response_headers or {}
         self.content_calls = 0
@@ -65,7 +70,9 @@ class FakePage:
 
     def goto(self, url: str, **_kwargs: object) -> Any:
         self.goto_calls.append(url)
-        if self._goto_error is not None:
+        if self._goto_error is not None and (
+            self._fail_times is None or len(self.goto_calls) <= self._fail_times
+        ):
             raise self._goto_error
         return MagicMock(status=self._status, headers=self._response_headers)
 

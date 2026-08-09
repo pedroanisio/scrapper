@@ -25,8 +25,8 @@ from src.services.capture import (
     CaptureOutcome,
     capture_page,
     capture_with_deadline,
-    describe_exception,
 )
+from src.services.error_detail import describe_exception
 from src.services.playwright_capture import capture_page_playwright
 
 logger = logging.getLogger(__name__)
