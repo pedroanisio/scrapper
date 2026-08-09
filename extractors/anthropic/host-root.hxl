@@ -1,0 +1,18 @@
+# Anthropic host roots and locale roots, including redirected support home pages.
+extract "anthropic.host-root" {
+  base "https://support.claude.com/"
+
+  field url         = $("link[rel='canonical']") | attr("href")
+  field title       = $("main h1, h1") | text | collapse | required
+  field summary     = $("meta[name='description']") | attr("content") | collapse
+
+  block collections = $("main section a[href], main a[href]:has(h2), main a[href]:has(h3)") {
+    field title = @self | text | collapse
+    field url   = @self | attr("href") | absolute
+    field summary = @self | $("p") | text | collapse
+    keep title exists
+    keep url exists
+  }
+
+  keep title matches "^(?!Page Not Found$)(?!Uh oh\\.).+"
+}

@@ -1,0 +1,8 @@
+# Stored PDF captures are Chromium viewer shells, not PDF bytes or rendered text.
+# This rule identifies that shell honestly; a PDF parser is required for content.
+extract "anthropic.pdf-shell" {
+  field capture_kind = $("link[href*='pdf_embedder.css']")
+                       | attr("href") | match("(pdf_embedder)") | required
+  field viewer_asset = $("link[href*='pdf_embedder.css']") | attr("href")
+  field content      = $("body") | nonempty | text | collapse
+}

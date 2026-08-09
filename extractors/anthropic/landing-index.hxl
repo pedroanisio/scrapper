@@ -1,0 +1,20 @@
+# Anthropic main-site section landing and index pages.
+extract "anthropic.landing-index" {
+  base "https://www.anthropic.com/"
+
+  field url         = $("link[rel='canonical']") | attr("href") | required
+  field title       = $("main h1, h1") | text | collapse | required
+  field summary     = $("meta[name='description']") | attr("content") | collapse
+  field introduction = $("main > p, main > article > p, main > section > p")
+                     | text | collapse | nonempty | all | unique | join("\n\n")
+
+  block links = $("main a[href]") {
+    field title = @self | text | collapse
+    field url   = @self | attr("href") | absolute
+    field date  = @self | $("time") | text | collapse
+    keep title exists
+    keep url exists
+  }
+
+  keep title matches "^(?!Page Not Found$)(?!404$).+"
+}

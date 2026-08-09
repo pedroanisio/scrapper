@@ -1,0 +1,54 @@
+{
+  "format": "scrapper.extractors/v1",
+  "exported_at": "2026-08-09T00:00:00Z",
+  "extractors": [
+    {
+      "name": "anthropic.editorial-detail",
+      "scope_kind": "pattern",
+      "scope_value": "^https?://(?:www\\.)?anthropic\\.com/(?!legal/archive(?:/|[?#]|$))(?![^?#]*\\.pdf(?:[?#]|$))[^/?#]+/[^?#]+(?:[?#].*)?$",
+      "rule_source": "# Anthropic main-site pages with two or more path segments.\nextract \"anthropic.editorial-detail\" {\n  base \"https://www.anthropic.com/\"\n\n  field url         = $(\"link[rel='canonical']\") | attr(\"href\") | required\n  field title       = $(\"main h1, h1\") | text | collapse | required\n  field summary     = $(\"meta[name='description']\") | attr(\"content\") | collapse\n  field section     = $(\"main [class*='subjects'], main [class*='eyebrow']\") | text | collapse\n  field published   = $(\"main time, main [class*='date'], main .body-3.agate\") | text | collapse\n  field lead_image  = $(\"meta[property='og:image']\") | attr(\"content\")\n  field headings    = $(\"main div[class*='Body-module'] h2, main div[class*='Body-module'] h3, main article h2, main article h3\")\n                    | text | collapse | nonempty | all | unique\n  field body        = $(\"main div[class*='Body-module'] p, main article p\")\n                    | text | collapse | nonempty | all | unique | join(\"\\n\\n\") | required\n\n  keep title matches \"^(?!Page Not Found$)(?!404$).+\"\n}\n"
+    },
+    {
+      "name": "anthropic.landing-index",
+      "scope_kind": "pattern",
+      "scope_value": "^https?://(?:www\\.)?anthropic\\.com/(?![^/?#]+\\.pdf(?:[?#]|$))[^/?#]+/?(?:[?#].*)?$",
+      "rule_source": "# Anthropic main-site section landing and index pages.\nextract \"anthropic.landing-index\" {\n  base \"https://www.anthropic.com/\"\n\n  field url         = $(\"link[rel='canonical']\") | attr(\"href\") | required\n  field title       = $(\"main h1, h1\") | text | collapse | required\n  field summary     = $(\"meta[name='description']\") | attr(\"content\") | collapse\n  field introduction = $(\"main > p, main > article > p, main > section > p\")\n                     | text | collapse | nonempty | all | unique | join(\"\\n\\n\")\n\n  block links = $(\"main a[href]\") {\n    field title = @self | text | collapse\n    field url   = @self | attr(\"href\") | absolute\n    field date  = @self | $(\"time\") | text | collapse\n    keep title exists\n    keep url exists\n  }\n\n  keep title matches \"^(?!Page Not Found$)(?!404$).+\"\n}\n"
+    },
+    {
+      "name": "anthropic.pdf-shell",
+      "scope_kind": "pattern",
+      "scope_value": "^https?://(?:[a-z0-9-]+\\.)*anthropic\\.com/[^?#]*\\.pdf(?:[?#].*)?$",
+      "rule_source": "# Stored PDF captures are Chromium viewer shells, not PDF bytes or rendered text.\n# This rule identifies that shell honestly; a PDF parser is required for content.\nextract \"anthropic.pdf-shell\" {\n  field capture_kind = $(\"link[href*='pdf_embedder.css']\")\n                       | attr(\"href\") | match(\"(pdf_embedder)\") | required\n  field viewer_asset = $(\"link[href*='pdf_embedder.css']\") | attr(\"href\")\n  field content      = $(\"body\") | nonempty | text | collapse\n}\n"
+    },
+    {
+      "name": "anthropic.documentation",
+      "scope_kind": "pattern",
+      "scope_value": "^https?://docs\\.anthropic\\.com/en/[^?#]+(?:[?#].*)?$",
+      "rule_source": "# Requested docs.anthropic.com URLs currently render platform.claude.com docs.\nextract \"anthropic.documentation\" {\n  base \"https://platform.claude.com/\"\n\n  field url         = $(\"link[rel='canonical']\") | attr(\"href\")\n  field title       = $(\"article#content-container h1, main article h1, main h1, h1\")\n                    | text | collapse | required\n  field summary     = $(\"meta[name='description']\") | attr(\"content\") | collapse\n  field headings    = $(\"article#content-container h2, article#content-container h3, main article h2, main article h3\")\n                    | text | collapse | nonempty | all | unique\n  field body        = $(\"article#content-container p, main article p, main p\")\n                    | text | collapse | nonempty | all | unique | join(\"\\n\\n\") | required\n\n  block links = $(\"article#content-container a[href], main article a[href]\") {\n    field title = @self | text | collapse\n    field url   = @self | attr(\"href\") | absolute\n    keep title exists\n    keep url exists\n  }\n\n  keep title matches \"^(?!Page Not Found$)(?!Uh oh\\\\.).+\"\n}\n"
+    },
+    {
+      "name": "anthropic.help-article",
+      "scope_kind": "pattern",
+      "scope_value": "^https?://(?:support|privacy)\\.anthropic\\.com/en/articles/[0-9]+-[^/?#]+/?(?:[?#].*)?$",
+      "rule_source": "# Requested support/privacy Anthropic URLs currently render Claude help properties.\nextract \"anthropic.help-article\" {\n  base \"https://support.claude.com/\"\n\n  field url         = $(\"link[rel='canonical']\") | attr(\"href\")\n  field title       = $(\"main article h1, main header h1, main h1, h1\")\n                    | text | collapse | required\n  field summary     = $(\"meta[name='description']\") | attr(\"content\") | collapse\n  field updated     = $(\"main header time, main article time, main time\") | text | collapse\n  field headings    = $(\"main article h2, main article h3, main [class*='ArticleBody'] h2, main [class*='ArticleBody'] h3\")\n                    | text | collapse | nonempty | all | unique\n  field body        = $(\"main article p, main [class*='ArticleBody'] p, main p\")\n                    | text | collapse | nonempty | all | unique | join(\"\\n\\n\") | required\n\n  block links = $(\"main article a[href], main [class*='ArticleBody'] a[href]\") {\n    field title = @self | text | collapse\n    field url   = @self | attr(\"href\") | absolute\n    keep title exists\n    keep url exists\n  }\n\n  keep title matches \"^(?!Page Not Found$)(?!Uh oh\\\\.).+\"\n}\n"
+    },
+    {
+      "name": "anthropic.host-root",
+      "scope_kind": "pattern",
+      "scope_value": "^https?://(?:[a-z0-9-]+\\.)*anthropic\\.com/?(?:[?#].*)?$",
+      "rule_source": "# Anthropic host roots and locale roots, including redirected support home pages.\nextract \"anthropic.host-root\" {\n  base \"https://support.claude.com/\"\n\n  field url         = $(\"link[rel='canonical']\") | attr(\"href\")\n  field title       = $(\"main h1, h1\") | text | collapse | required\n  field summary     = $(\"meta[name='description']\") | attr(\"content\") | collapse\n\n  block collections = $(\"main section a[href], main a[href]:has(h2), main a[href]:has(h3)\") {\n    field title = @self | text | collapse\n    field url   = @self | attr(\"href\") | absolute\n    field summary = @self | $(\"p\") | text | collapse\n    keep title exists\n    keep url exists\n  }\n\n  keep title matches \"^(?!Page Not Found$)(?!Uh oh\\\\.).+\"\n}\n"
+    },
+    {
+      "name": "anthropic.legal-archive",
+      "scope_kind": "pattern",
+      "scope_value": "^https?://(?:www\\.)?anthropic\\.com/legal/archive/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/?(?:[?#].*)?$",
+      "rule_source": "# UUID-addressed archived Anthropic legal policies.\nextract \"anthropic.legal-archive\" {\n  base \"https://www.anthropic.com/\"\n\n  field url            = $(\"link[rel='canonical']\") | attr(\"href\") | required\n  field title          = $(\"main h1, h1\") | text | collapse | required\n  field summary        = $(\"meta[name='description']\") | attr(\"content\") | collapse\n  field effective      = $(\"main [class*='effective-date']\") | text | collapse\n  field archive_status = $(\"main [class*='archive']\") | text | collapse\n  field headings       = $(\"main div[class*='Body-module'] h2, main div[class*='Body-module'] h3, main article h2, main article h3\")\n                       | text | collapse | nonempty | all | unique\n  field body           = $(\"main div[class*='Body-module'] p, main article p\")\n                       | text | collapse | nonempty | all | unique | join(\"\\n\\n\") | required\n\n  keep title matches \"^(?!Page Not Found$)(?!404$).+\"\n}\n"
+    },
+    {
+      "name": "anthropic.dated-blog",
+      "scope_kind": "pattern",
+      "scope_value": "^https?://(?:alignment|red)\\.anthropic\\.com/[0-9]{4}/[^/?#]+/?(?:[?#].*)?$",
+      "rule_source": "# Distill-style year/slug posts on alignment.anthropic.com and red.anthropic.com.\nextract \"anthropic.dated-blog\" {\n  field title        = $(\"d-title h1, main h1, article h1, h1\") | text | collapse | required\n  field byline       = $(\"d-article .section-authors, d-byline, [class*='byline']\")\n                       | text | collapse\n  field authors      = $(\"d-article .section-authors > p, d-byline .authors, d-byline [class*='author'], [class*='byline'] [class*='author']\")\n                       | text | collapse | nonempty | all | unique | join(\", \")\n  field published    = $(\"d-article .section-authors [style*='float'], d-byline time, [class*='byline'] time\")\n                       | text | collapse\n  field front_matter = $(\"d-front-matter script[type='text/json']\") | text | trim\n  field headings     = $(\"d-article h2, d-article h3, main article h2, main article h3\")\n                       | text | collapse | nonempty | all | unique\n  field body         = $(\"d-article p, main article p, article p\")\n                       | reject(\"d-article .section-authors p\")\n                       | text | collapse | nonempty | all | unique | join(\"\\n\\n\") | required\n\n  keep title matches \"^(?!Page Not Found$)(?!404$).+\"\n}\n"
+    }
+  ]
+}

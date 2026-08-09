@@ -1,0 +1,17 @@
+# Anthropic main-site pages with two or more path segments.
+extract "anthropic.editorial-detail" {
+  base "https://www.anthropic.com/"
+
+  field url         = $("link[rel='canonical']") | attr("href") | required
+  field title       = $("main h1, h1") | text | collapse | required
+  field summary     = $("meta[name='description']") | attr("content") | collapse
+  field section     = $("main [class*='subjects'], main [class*='eyebrow']") | text | collapse
+  field published   = $("main time, main [class*='date'], main .body-3.agate") | text | collapse
+  field lead_image  = $("meta[property='og:image']") | attr("content")
+  field headings    = $("main div[class*='Body-module'] h2, main div[class*='Body-module'] h3, main article h2, main article h3")
+                    | text | collapse | nonempty | all | unique
+  field body        = $("main div[class*='Body-module'] p, main article p")
+                    | text | collapse | nonempty | all | unique | join("\n\n") | required
+
+  keep title matches "^(?!Page Not Found$)(?!404$).+"
+}

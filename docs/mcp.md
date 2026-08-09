@@ -170,6 +170,33 @@ overridden.
   same cross-process crawl gates as queued MCP captures. PostgreSQL supports multiple scheduler workers through leased `FOR UPDATE SKIP LOCKED` claims; SQLite requires exactly one `scheduler_worker`. See [Scheduler](scheduler.md) and [Crawl politeness](crawl-politeness.md).
 - **Security scope.** The survey citation about a bare-minimum MCP client is contextual guidance, not authoritative server-side hardening. This MCP server is deployed locally over stdio; its browser, database, import, and interaction tools remain powerful capabilities. Operators must enforce trusted client access, process isolation, credential hygiene, and transport controls outside this server.
 
+## Resources
+
+Tools are the write surface; resources are the read surface that makes it
+usable. `rule_source` is an unconstrained string in a language that shares no
+syntax with CSS, JSON, jq or XPath, and `list_extractors` withholds
+`rule_source` — so without these an agent has no path to a rule that compiles.
+
+| Resource | Returns |
+| --- | --- |
+| `hxl://grammar` | The full HXL reference: declarations, sources, and the operator table with arities, rendered from the compiler's own `OP_ARITY` |
+| `hxl://examples` | Index of the production rules available as worked examples |
+| `hxl://examples/<name>` | Source of one production rule from `extractors/anthropic/`, registered under a concrete URI so it is enumerable |
+
+Read `hxl://grammar` before authoring `rule_source`. The grammar is derived
+from the compiler rather than transcribed, so it cannot drift from what the
+evaluator dispatches, and its worked example is compiled at import time — an
+example that stopped compiling fails the build instead of misleading an agent.
+
+Each example is registered individually rather than only as a
+`hxl://examples/{name}` template: templated resources are served from
+`list_resource_templates()`, so an agent enumerating `list_resources()` would
+never learn the examples exist. Undiscoverable context is absent context.
+
+When a rule does fail to compile, the static checker names the offending
+operator, suggests the nearest valid one, and lists the whole vocabulary —
+so a wrong guess narrows the search instead of restarting it.
+
 ## Example session
 
 ```text

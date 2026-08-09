@@ -8,8 +8,11 @@ text it hands to agents.
 
 import asyncio
 import hashlib
+import re
+import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -19,10 +22,19 @@ from src.application.capture_use_cases import capture_and_store
 from src.db.factory import DatabaseFactory
 from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
+from src.domain.extraction.hxl import OP_ARITY, compile_rule
 from src.domain.extraction.model import ExtractorDefinition, HxlRule, ScopeKind, UrlScope
-from src.mcp_server.server import TRUST_LABEL, build_server
+from src.mcp_server.server import (
+    HXL_EXAMPLE_DIR,
+    HXL_EXAMPLES_URI,
+    HXL_GRAMMAR_URI,
+    TRUST_LABEL,
+    build_server,
+)
 from src.services.capture import CaptureObservation, CaptureOutcome
 from src.services.interaction_client import ProvisionedInteraction
+
+ROOT = Path(__file__).resolve().parents[1]
 
 URL = "https://estadao.com.br/x"
 HTML = "<html><h1>  A   Title </h1><p>Body</p></html>"
@@ -93,6 +105,23 @@ def server(
         gateway_provider=lambda: gateway,
         interaction_gateway_provider=lambda: interaction_gateway,
     )
+
+
+EXAMPLE_NAMES = {path.stem for path in HXL_EXAMPLE_DIR.glob("*.hxl")}
+HXL_EXAMPLE_URIS = {f"hxl://examples/{name}" for name in EXAMPLE_NAMES}
+
+
+def read_resource(server: Any, uri: str) -> str:
+    """Read one MCP resource and return its text body."""
+    contents = list(asyncio.run(server.read_resource(uri)))
+    assert contents, f"resource {uri} returned no content"
+    return "\n".join(str(item.content) for item in contents)
+
+
+def extract_fenced_rules(markdown: str) -> list[str]:
+    """Return each fenced block in ``markdown`` that is a complete HXL rule."""
+    blocks = re.findall(r"```(?:hxl|text)?\n(.*?)```", markdown, re.DOTALL)
+    return [block for block in blocks if block.lstrip().startswith("extract ")]
 
 
 def call(server: Any, tool: str, args: dict[str, Any]) -> Any:
@@ -552,3 +581,159 @@ def test_start_crawl_rejects_depth_over_limit(server: Any) -> None:
 def test_get_crawl_missing_raises(server: Any) -> None:
     with pytest.raises(Exception, match="not found"):
         call(server, "get_crawl", {"crawl_id": 999})
+
+
+class TestHxlAuthoringResources:
+    """``rule_source`` is an unconstrained string in a language nothing can guess.
+
+    HXL shares no syntax with CSS, JSON, jq or XPath, and ``list_extractors``
+    withholds ``rule_source``, so an agent holding only the tool surface has no
+    path to a compiling rule. These resources are that path: the grammar to
+    read and worked examples to imitate. Registering the write tool without
+    them is the architectural omission this suite pins shut.
+    """
+
+    def test_the_server_registers_authoring_resources(self, server: Any) -> None:
+        resources = asyncio.run(server.list_resources())
+
+        assert resources, "the server must expose resources, not tools alone"
+        for resource in resources:
+            assert resource.description, f"resource {resource.uri} must carry a description"
+
+    def test_the_grammar_resource_is_advertised(self, server: Any) -> None:
+        uris = {str(resource.uri) for resource in asyncio.run(server.list_resources())}
+
+        assert HXL_GRAMMAR_URI in uris
+
+    def test_the_grammar_teaches_the_shape_a_rule_must_take(self, server: Any) -> None:
+        grammar = read_resource(server, HXL_GRAMMAR_URI)
+
+        # The four things every guess got wrong: the extract wrapper, the
+        # selector form, the pipe, and the field keyword.
+        assert 'extract "' in grammar
+        assert '$("' in grammar
+        assert "|" in grammar
+        assert "field " in grammar
+
+    def test_the_grammar_lists_every_operator_the_compiler_accepts(self, server: Any) -> None:
+        """Derived from OP_ARITY: a grammar that drifts from the compiler misleads."""
+        grammar = read_resource(server, HXL_GRAMMAR_URI)
+
+        for operator in OP_ARITY:
+            assert operator in grammar, f"operator {operator!r} undocumented in the grammar"
+
+    def test_the_grammar_states_each_operator_arity(self, server: Any) -> None:
+        grammar = read_resource(server, HXL_GRAMMAR_URI)
+
+        assert 'attr("name")' in grammar
+        assert 'replace("from", "to")' in grammar
+
+    def test_the_grammar_body_compiles(self, server: Any) -> None:
+        """Every rule shown to an agent must survive the real compiler.
+
+        A grammar carrying a stale or hand-typed example teaches a rule that
+        create_extractor then rejects, which is worse than teaching nothing.
+        """
+        grammar = read_resource(server, HXL_GRAMMAR_URI)
+        examples = extract_fenced_rules(grammar)
+
+        assert examples, "the grammar must show at least one complete rule"
+        for example in examples:
+            compile_rule(example)
+
+    def test_example_extractors_are_advertised_individually(self, server: Any) -> None:
+        uris = {str(resource.uri) for resource in asyncio.run(server.list_resources())}
+
+        assert uris >= HXL_EXAMPLE_URIS
+
+    def test_the_example_corpus_is_version_controlled(self) -> None:
+        """An untracked corpus is empty on a fresh clone, silently unregistering
+        every example resource while the suite still passes locally."""
+        tracked = subprocess.run(
+            ["git", "ls-files", "--", str(HXL_EXAMPLE_DIR.relative_to(ROOT))],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            check=True,
+        ).stdout.split()
+
+        untracked = sorted(
+            path.name
+            for path in HXL_EXAMPLE_DIR.glob("*.hxl")
+            if str(path.relative_to(ROOT)) not in tracked
+        )
+        assert not untracked, f"HXL example resources not committed: {untracked}"
+
+    def test_at_least_one_example_is_registered(self, server: Any) -> None:
+        """Guards the failure the untracked corpus produced: resources that
+        register nothing, with no test noticing."""
+        uris = {str(resource.uri) for resource in asyncio.run(server.list_resources())}
+
+        assert len([uri for uri in uris if uri.startswith("hxl://examples/")]) >= 1
+
+    @pytest.mark.parametrize("name", sorted(EXAMPLE_NAMES))
+    def test_each_example_is_readable_and_compiles(self, server: Any, name: str) -> None:
+        source = read_resource(server, f"hxl://examples/{name}")
+
+        assert source.strip(), f"example {name} must not be empty"
+        compile_rule(source)
+
+    def test_examples_cover_the_constructs_the_grammar_describes(self, server: Any) -> None:
+        """Few-shot value comes from breadth: blocks and guards must appear."""
+        corpus = "\n".join(
+            read_resource(server, f"hxl://examples/{name}") for name in sorted(EXAMPLE_NAMES)
+        )
+
+        assert "block " in corpus
+        assert "keep " in corpus
+
+    def test_an_unknown_example_is_rejected_rather_than_invented(self, server: Any) -> None:
+        with pytest.raises(Exception, match="nope"):
+            read_resource(server, "hxl://examples/nope")
+
+    def test_the_example_index_names_every_available_example(self, server: Any) -> None:
+        """A templated URI is undiscoverable without a listing of its keys."""
+        index = read_resource(server, HXL_EXAMPLES_URI)
+
+        for name in EXAMPLE_NAMES:
+            assert name in index
+
+    def test_create_extractor_points_at_the_grammar_resource(self, server: Any) -> None:
+        """The tool that needs HXL must name where HXL is defined."""
+        tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
+
+        assert HXL_GRAMMAR_URI in tools["create_extractor"].description
+
+    def test_server_instructions_point_at_the_grammar_resource(self, server: Any) -> None:
+        assert HXL_GRAMMAR_URI in build_server.__globals__["_INSTRUCTIONS"]
+
+    def test_every_registered_resource_is_documented(self, server: Any) -> None:
+        """R1 for resources: docs/mcp.md gates tools only, so resources drift silently.
+
+        A resource nobody documents is one an agent never thinks to read,
+        which reproduces the exact gap these resources exist to close.
+        """
+        registered = {str(resource.uri) for resource in asyncio.run(server.list_resources())}
+        documented = (ROOT / "docs/mcp.md").read_text()
+
+        missing = sorted(uri for uri in registered if f"`{uri}`" not in documented)
+        # Per-example URIs are covered by the documented template form.
+        missing = [uri for uri in missing if not uri.startswith("hxl://examples/")]
+        assert not missing, f"MCP resources missing from docs/mcp.md: {missing}"
+
+    def test_the_documented_example_template_covers_the_concrete_uris(self, server: Any) -> None:
+        documented = (ROOT / "docs/mcp.md").read_text()
+
+        assert "`hxl://examples/<name>`" in documented
+
+    def test_the_grammar_uri_in_the_create_extractor_docstring_matches_the_constant(self) -> None:
+        """The docstring names the URI literally; drift would send agents nowhere."""
+        assert HXL_GRAMMAR_URI == "hxl://grammar"
+        assert HXL_EXAMPLES_URI == "hxl://examples"
+
+    def test_authoring_resources_carry_no_untrusted_web_content(self, server: Any) -> None:
+        """These are first-party docs; mislabelling them as web content would
+        train agents to distrust their own instructions."""
+        grammar = read_resource(server, HXL_GRAMMAR_URI)
+
+        assert TRUST_LABEL not in grammar

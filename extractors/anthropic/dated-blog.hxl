@@ -1,0 +1,18 @@
+# Distill-style year/slug posts on alignment.anthropic.com and red.anthropic.com.
+extract "anthropic.dated-blog" {
+  field title        = $("d-title h1, main h1, article h1, h1") | text | collapse | required
+  field byline       = $("d-article .section-authors, d-byline, [class*='byline']")
+                       | text | collapse
+  field authors      = $("d-article .section-authors > p, d-byline .authors, d-byline [class*='author'], [class*='byline'] [class*='author']")
+                       | text | collapse | nonempty | all | unique | join(", ")
+  field published    = $("d-article .section-authors [style*='float'], d-byline time, [class*='byline'] time")
+                       | text | collapse
+  field front_matter = $("d-front-matter script[type='text/json']") | text | trim
+  field headings     = $("d-article h2, d-article h3, main article h2, main article h3")
+                       | text | collapse | nonempty | all | unique
+  field body         = $("d-article p, main article p, article p")
+                       | reject("d-article .section-authors p")
+                       | text | collapse | nonempty | all | unique | join("\n\n") | required
+
+  keep title matches "^(?!Page Not Found$)(?!404$).+"
+}

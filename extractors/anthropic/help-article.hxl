@@ -1,0 +1,23 @@
+# Requested support/privacy Anthropic URLs currently render Claude help properties.
+extract "anthropic.help-article" {
+  base "https://support.claude.com/"
+
+  field url         = $("link[rel='canonical']") | attr("href")
+  field title       = $("main article h1, main header h1, main h1, h1")
+                    | text | collapse | required
+  field summary     = $("meta[name='description']") | attr("content") | collapse
+  field updated     = $("main header time, main article time, main time") | text | collapse
+  field headings    = $("main article h2, main article h3, main [class*='ArticleBody'] h2, main [class*='ArticleBody'] h3")
+                    | text | collapse | nonempty | all | unique
+  field body        = $("main article p, main [class*='ArticleBody'] p, main p")
+                    | text | collapse | nonempty | all | unique | join("\n\n") | required
+
+  block links = $("main article a[href], main [class*='ArticleBody'] a[href]") {
+    field title = @self | text | collapse
+    field url   = @self | attr("href") | absolute
+    keep title exists
+    keep url exists
+  }
+
+  keep title matches "^(?!Page Not Found$)(?!Uh oh\\.).+"
+}

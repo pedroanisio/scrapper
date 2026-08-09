@@ -9,6 +9,7 @@ Architecture (5 stages, each independently testable):
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 from dataclasses import field as dc_field
@@ -276,6 +277,7 @@ class Parser:
 
 OP_ARITY = {
     "text": 0,
+    "raw": 0,
     "html": 0,
     "attr": 1,
     "trim": 0,
@@ -301,6 +303,30 @@ OP_ARITY = {
     "has": 1,
     "nonempty": 0,
 }
+
+
+def _unknown_operator_error(name: str, line: int) -> str:
+    """Report an unknown operator alongside the vocabulary that would have worked.
+
+    Rejecting the token alone makes authoring an unbounded search: the author
+    learns that ``strip`` is wrong but never that ``trim`` exists. The known
+    set is derived from :data:`OP_ARITY` so it cannot drift from what the
+    evaluator actually dispatches.
+    """
+    message = f"line {line}: unknown operator {name!r}"
+    lowered = name.lower()
+    # A camelCase borrowing from another API ("textContent") shares a prefix
+    # with the operator meant but scores too low on edit distance to survive
+    # difflib's cutoff, so try prefixes before falling back to similarity.
+    prefixed = sorted(
+        (candidate for candidate in OP_ARITY if lowered.startswith(candidate)),
+        key=len,
+        reverse=True,
+    )
+    close = prefixed[:1] or difflib.get_close_matches(lowered, OP_ARITY, n=1, cutoff=0.6)
+    if close:
+        message += f"; did you mean {close[0]!r}?"
+    return f"{message}; known operators: {', '.join(sorted(OP_ARITY))}"
 
 
 def check(prog: Program) -> list[str]:
@@ -348,7 +374,7 @@ def check(prog: Program) -> list[str]:
     def check_pipe(p: Pipeline) -> None:
         for op in p.ops:
             if op.name not in OP_ARITY:
-                errs.append(f"line {op.line}: unknown operator {op.name!r}")
+                errs.append(_unknown_operator_error(op.name, op.line))
             elif len(op.args) != OP_ARITY[op.name]:
                 errs.append(
                     f"line {op.line}: {op.name} takes {OP_ARITY[op.name]} arg(s), "
@@ -558,6 +584,13 @@ class Evaluator:
     def scalar_op(self, name: str, args: list[str], v: Any) -> Any:
         if name == "text":
             return v.get_text(" ", strip=True) if isinstance(v, Tag) else str(v)
+        if name == "raw":
+            # Verbatim counterpart to `text`. `text`'s separator and strip are
+            # right for prose and destructive for source code: syntax
+            # highlighters emit one element per token, so a separator invents
+            # spaces inside identifiers and strip erases indentation. `raw`
+            # concatenates descendant text exactly as authored.
+            return v.get_text() if isinstance(v, Tag) else str(v)
         if name == "html":
             return v.decode_contents() if isinstance(v, Tag) else str(v)
         if name == "attr":

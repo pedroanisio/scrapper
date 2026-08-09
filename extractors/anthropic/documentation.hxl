@@ -1,0 +1,22 @@
+# Requested docs.anthropic.com URLs currently render platform.claude.com docs.
+extract "anthropic.documentation" {
+  base "https://platform.claude.com/"
+
+  field url         = $("link[rel='canonical']") | attr("href")
+  field title       = $("article#content-container h1, main article h1, main h1, h1")
+                    | text | collapse | required
+  field summary     = $("meta[name='description']") | attr("content") | collapse
+  field headings    = $("article#content-container h2, article#content-container h3, main article h2, main article h3")
+                    | text | collapse | nonempty | all | unique
+  field body        = $("article#content-container p, main article p, main p")
+                    | text | collapse | nonempty | all | unique | join("\n\n") | required
+
+  block links = $("article#content-container a[href], main article a[href]") {
+    field title = @self | text | collapse
+    field url   = @self | attr("href") | absolute
+    keep title exists
+    keep url exists
+  }
+
+  keep title matches "^(?!Page Not Found$)(?!Uh oh\\.).+"
+}

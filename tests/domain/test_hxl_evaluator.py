@@ -5,7 +5,14 @@ from typing import Any
 import pytest
 from bs4 import BeautifulSoup
 
-from src.domain.extraction.hxl import Evaluator, HxlError, compile_rule, extract, report
+from src.domain.extraction.hxl import (
+    OP_ARITY,
+    Evaluator,
+    HxlError,
+    compile_rule,
+    extract,
+    report,
+)
 
 HTML = """
 <html><body>
@@ -176,6 +183,60 @@ class TestMultiValuedAttributes:
         got = value('field v = $("li.ad") | attr("class") | join(",")')
         assert got == "item ad"
         assert "[" not in got and "'" not in got
+
+
+class TestRawOperator:
+    """`raw` is the verbatim counterpart to `text`.
+
+    `text` calls ``get_text(" ", strip=True)``: it injects a separator between
+    descendant nodes and strips leading whitespace. Both are correct for prose
+    and destructive for source code, where a token boundary carries no space
+    and leading whitespace is indentation. `raw` concatenates descendant text
+    with no separator and no strip.
+    """
+
+    # Built by concatenation, not a triple-quoted block: `raw` is
+    # whitespace-sensitive, so the markup inside <code> must contain no
+    # newline or indentation that the fixture did not intend to assert.
+    CODE = (
+        "<html><body>"
+        '<pre id="block"><code>'
+        '<span class="line"><span>const</span><span> </span><span>x</span></span>'
+        '<span class="line"><span>  </span><span>return</span><span> x</span></span>'
+        "</code></pre>"
+        '<p id="prose">  Main   Title </p>'
+        "</body></html>"
+    )
+
+    def test_raw_does_not_inject_separator_between_tokens(self) -> None:
+        # `text` glues descendants with a space: "const   x" — wrong for code.
+        assert value('field v = $("#block span.line") | raw | first', html=self.CODE) == "const x"
+
+    def test_raw_preserves_leading_indentation(self) -> None:
+        got = value('field v = $("#block span.line") | raw | all', html=self.CODE)
+        assert got == ["const x", "  return x"]
+
+    def test_raw_reconstructs_code_lines_with_join(self) -> None:
+        got = value(
+            'field v = $("#block span.line") | raw | all | join("\\n")',
+            html=self.CODE,
+        )
+        assert got == "const x\n  return x"
+
+    def test_text_still_strips_and_separates(self) -> None:
+        # Guard against `raw` changing `text` semantics: strip=True trims the
+        # ends only; interior runs survive until `collapse`.
+        assert value('field v = $("#prose") | text', html=self.CODE) == "Main   Title"
+
+    def test_raw_preserves_prose_whitespace_verbatim(self) -> None:
+        assert value('field v = $("#prose") | raw', html=self.CODE) == "  Main   Title "
+
+    def test_raw_on_non_tag_stringifies(self) -> None:
+        got = value('field v = $("#meta") | attr("data-url") | raw')
+        assert got == "/relative/path"
+
+    def test_raw_composes_with_collapse(self) -> None:
+        assert value('field v = $("#prose") | raw | collapse', html=self.CODE) == "Main Title"
 
 
 class TestUnimplementedOps:
@@ -374,3 +435,51 @@ class TestExpectCardinality:
             compile_rule(
                 'extract "t" { block b = $("li") { field a = @self | text } expect b min 5 max 2 }'
             )
+
+
+class TestUnknownOperatorIsSelfTeaching:
+    """An agent's only feedback channel is the error, so it must carry the vocabulary.
+
+    Rejecting a token without naming the alternatives makes authoring an
+    unbounded search: an agent that guesses ``strip`` learns only that
+    ``strip`` is wrong, never that ``trim`` exists. These tests pin the
+    error as the teaching surface.
+    """
+
+    def errors_for(self, op: str) -> str:
+        with pytest.raises(HxlError) as excinfo:
+            compile_rule(f'extract "t" {{ field a = @self | {op} }}')
+        return str(excinfo.value)
+
+    def test_names_the_offending_operator(self) -> None:
+        assert "unknown operator 'frobnicate'" in self.errors_for("frobnicate")
+
+    def test_enumerates_every_valid_operator(self) -> None:
+        """The full vocabulary, derived from OP_ARITY rather than transcribed."""
+        message = self.errors_for("frobnicate")
+
+        assert "known operators:" in message
+        for operator in OP_ARITY:
+            assert operator in message, f"{operator!r} missing from the error vocabulary"
+
+    def test_lists_operators_in_a_stable_sorted_order(self) -> None:
+        listed = self.errors_for("frobnicate").split("known operators:")[1]
+        names = [name.strip() for name in listed.strip().rstrip(".").split(",")]
+
+        assert names == sorted(OP_ARITY)
+
+    @pytest.mark.parametrize(
+        ("typo", "intended"),
+        [("strip", "trim"), ("textContent", "text"), ("require", "required")],
+    )
+    def test_a_near_miss_suggests_the_operator_that_was_meant(
+        self, typo: str, intended: str
+    ) -> None:
+        """The three guesses a model actually makes must each point somewhere."""
+        message = self.errors_for(typo)
+
+        assert f"did you mean {intended!r}?" in message
+
+    def test_an_unrecognisable_name_suggests_nothing(self) -> None:
+        """A suggestion is only useful when it is plausible; silence beats noise."""
+        assert "did you mean" not in self.errors_for("zzzzzzzz")
