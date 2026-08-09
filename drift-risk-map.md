@@ -46,7 +46,27 @@ regressions, verified in a clean worktree isolated from concurrent agents.
 replaced rather than kept — its premise (a positional contract) is what #3
 removed, so continuing to assert it would have re-pinned the coupling.
 
-Not addressed here: the four MODERATE findings (#5–#8) remain open.
+## P2 remediation status — all four MODERATE findings closed (2026-08-09)
+
+| Baseline finding | Implemented guard | Verification |
+| --- | --- | --- |
+| #5 `CaptureState` in an unconstrained `TEXT` column | `PostgresDB._enforce_state_constraints` adds a `CHECK` per state column, generated from the enum and re-applied idempotently on every boot; covers `capture_jobs.state`, `capture_transitions.from_state`/`to_state`, `interaction_sessions.state` | `TestStateColumnsAreConstrainedByTheDatabase` — a direct SQL write of `'not_a_real_state'` now raises `CheckViolation`; adding a member to `CaptureState` widens the constraint with no DDL edit (both mutation-verified) |
+| #6 ports asserted as hardcoded literals | `TestServicePortsAgreeAcrossEveryDeclaration` derives the listen side (Compose `--port`, interaction entrypoint) and the dial side (`*_SERVICE_URL`) and compares them, plus `expose` and the Dockerfile `CMD` | Three mutations each caught with precise diagnostics: listen-only change, dial-only change, entrypoint-only change |
+| #7 `scraps` positional decoding | Structurally closed by the P1 named-projection work (`_SCRAP_COLUMNS`); the remaining gap — nothing tied the projection's *length* to the `ScrapRow` tuple — is now pinned | `test_scrap_projection_matches_the_scraprow_arity` — adding a 7th column to a 6-tuple projection fails |
+| #8 `from_record` field mappings | `tests/test_response_field_parity.py` requires every domain-record field to be exposed, declared a documented rename, or declared withheld *with a reason*; renames and withholdings are themselves validated against reality | Adding `content_language` to `CaptureRecord` without a response mapping now fails naming the field |
+
+Net effect: **1687 → 1720 tests** (+33), coverage 94.97% → 94.98%, zero
+regressions, verified in a clean worktree isolated from concurrent agents.
+`test_enum_surface_parity.py::test_state_column_has_no_database_level_constraint`
+was replaced rather than kept — it existed to assert the gap was still real and
+instructed its own replacement once a constraint landed.
+
+Finding #5 is enforced at bootstrap rather than as a versioned migration on
+purpose: the allowed set is derived from the Python enum, so it must be
+re-evaluated whenever the enum changes rather than frozen at the ladder version
+that introduced it.
+
+**All 14 inventoried couplings are now at LOW, or closed.**
 
 ## Executive Summary
 
@@ -101,10 +121,10 @@ per-class guards before the next table or template is added.
 | 2 | Flask endpoint names (`src/admin/app.py`, `src/admin/maintenance.py`) | 46 `url_for()` targets in 18 templates under `src/admin/templates/` | manual-mirror (string lookup) | **CLOSED 2026-08-09**: `TestEveryUrlForTargetResolves` enumerates both directions (was: NONE) | runtime-error | **HIGH** (baseline) |
 | 3 | `capture_jobs` column *order* (DDL + migration registration order) | `PostgresDB._capture_from_row` (`src/db/postgres_db.py:262`), 4 `SELECT *` sites | manual-mirror (positional index) | **CLOSED 2026-08-09**: named projections + AST guard forbidding `SELECT *` (was: one hardcoded index assert) | silent | **HIGH** (baseline) |
 | 4 | The convention "a late column ships an `ADD COLUMN IF NOT EXISTS`" | Hand-authored per-column tests, e.g. `tests/db/test_crawl_repository.py:71` | contract-test (one instance per column) | **CLOSED 2026-08-09**: subsumed by #1's source-text invariant (was: NONE for new columns) | silent | **HIGH** (baseline) |
-| 5 | `src/domain/capture_job.py` `CaptureState` | `capture_jobs.state` plain `TEXT` column (no DB enum or CHECK) | runtime-validation (`validate_transition`) | `tests/test_enum_surface_parity.py` pins the transition graph to the enum | runtime-error | MODERATE |
-| 6 | `src/config.py` service ports | `docker-compose.yml` port maps, `Dockerfile` CMDs | manual-mirror | partial: `test_deployment.py` asserts specific literals | runtime-error | MODERATE |
-| 7 | `scraps` column order | `ScrapRow` decoding via 3 `SELECT *` sites (`postgres_db.py:1104`+) | manual-mirror (positional) | partial: idempotence test only (`test_schema_upgrade_parity.py:63`) | silent | MODERATE |
-| 8 | Domain records (`CaptureRecord`, `CrawlJob`, ...) | API response models' `from_record` (`src/api/*_schemas.py`) | manual-mirror (field-by-field) | partial: per-feature tests, no field-count parity | silent | MODERATE |
+| 5 | `src/domain/capture_job.py` `CaptureState` | `capture_jobs.state` plain `TEXT` column (no DB enum or CHECK) | runtime-validation + **DB CHECK constraint** | **CLOSED 2026-08-09**: generated `CHECK` per state column (was: no DB-level constraint) | runtime-error | MODERATE (baseline) |
+| 6 | `src/config.py` service ports | `docker-compose.yml` port maps, `Dockerfile` CMDs | manual-mirror | **CLOSED 2026-08-09**: listen/dial/expose/CMD derived and compared (was: hardcoded literals) | runtime-error | MODERATE (baseline) |
+| 7 | `scraps` column order | `ScrapRow` decoding via 3 `SELECT *` sites (`postgres_db.py:1104`+) | **named projection** (was positional) | **CLOSED 2026-08-09**: `_SCRAP_COLUMNS` + arity pinned to `ScrapRow` | silent | MODERATE (baseline) |
+| 8 | Domain records (`CaptureRecord`, `CrawlJob`, ...) | API response models' `from_record` (`src/api/*_schemas.py`) | manual-mirror (field-by-field) | **CLOSED 2026-08-09**: every record field must be exposed, renamed, or withheld-with-reason | silent | MODERATE (baseline) |
 | 9 | `src/config.py` `Settings` (48 fields) | `.env.example` (46 keys), README config table | codegen | `make docs-check` in CI (`scripts/gen_config_docs.py --check`) | build-error | LOW |
 | 10 | FastAPI app schema (`src/app.py` + 6 routers) | `docs/api/openapi.json` | codegen | `make docs-check` in CI (`scripts/gen_openapi.py --check`) | build-error | LOW |
 | 11 | Live MCP tool registry (34 tools, `src/mcp_server/server.py`) | `docs/mcp.md` tool table | contract-test | `test_docs_surface_parity.py:79`, `test_deployment.py:469` (enumerated, both directions) | test-failure | LOW |

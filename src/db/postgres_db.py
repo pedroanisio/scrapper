@@ -47,6 +47,42 @@ _CAPTURE_COLUMNS = (
 #: Column order for the ``ScrapRow`` tuple, pinned for the same reason.
 _SCRAP_COLUMNS = "id, url, content, timestamp, size, md5_hash"
 
+#: State columns whose values must belong to a domain enum, and whether the
+#: column is nullable. ``capture_transitions.from_state`` is null for a
+#: capture's opening transition, which has no origin state.
+_STATE_CONSTRAINTS: tuple[
+    tuple[str, str, type[CaptureState] | type[InteractionState], bool], ...
+] = (
+    ("capture_jobs", "state", CaptureState, False),
+    ("capture_transitions", "from_state", CaptureState, True),
+    ("capture_transitions", "to_state", CaptureState, False),
+    ("interaction_sessions", "state", InteractionState, False),
+)
+
+
+def _state_check_sql(table: str, column: str, values: list[str], nullable: bool) -> str:
+    """Build the idempotent DDL that pins one state column to its enum.
+
+    A ``CHECK`` is used rather than a native ``CREATE TYPE`` enum on purpose:
+    adding a member to a Postgres enum is a migration that cannot run in every
+    transaction context, while dropping and re-adding a ``CHECK`` is a single
+    idempotent statement. Re-created on every boot from the current enum, so a
+    new member widens the constraint automatically instead of silently rejecting
+    a state the domain now considers legal.
+
+    The values are enum members, not caller input, and are quoted here because
+    ``ALTER TABLE`` cannot take a bound parameter in a constraint expression.
+    """
+    allowed = ", ".join(f"'{value}'" for value in values)
+    null_branch = f"{column} IS NULL OR " if nullable else ""
+    name = f"{table}_{column}_is_a_known_state"
+    return (
+        f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}; "
+        f"ALTER TABLE {table} ADD CONSTRAINT {name} "
+        f"CHECK ({null_branch}{column} IN ({allowed}))"
+    )
+
+
 #: Upper bound on one bulk maintenance sweep. High enough to clear any realistic
 #: backlog in a single action, low enough that a runaway cannot hold a
 #: transaction open across the whole table.
@@ -254,6 +290,27 @@ class PostgresDB(IDatabase, BaseDB):
                     """
             )
         apply_postgres_migrations(self.connection, "core", CORE_POSTGRES_MIGRATIONS)
+        self._enforce_state_constraints()
+
+    def _enforce_state_constraints(self) -> None:
+        """Pin every state column to its domain enum at the database level.
+
+        Runs after the migration ladder so the columns exist, and after the
+        backfill inserts above so no pre-existing row can violate the constraint
+        being added. Each statement is idempotent (drop-then-add), which is what
+        makes this safe to run on every boot and safe for the several Compose
+        services that construct an adapter concurrently.
+
+        Deliberately not a versioned migration: the allowed set is derived from
+        the Python enum, so it must be re-evaluated whenever the enum changes
+        rather than frozen at the version that introduced it. A ladder entry
+        would pin the member list as it stood that day.
+        """
+        with self.connection.transaction(), self.connection.cursor() as cursor:
+            for table, column, enum, nullable in _STATE_CONSTRAINTS:
+                cursor.execute(
+                    _state_check_sql(table, column, [member.value for member in enum], nullable)
+                )
 
     def store_scrap(self, url: str, content: str) -> int | None:
         with self.connection.transaction(), self.connection.cursor() as cursor:

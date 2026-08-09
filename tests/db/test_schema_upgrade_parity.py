@@ -22,10 +22,13 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+import psycopg
 import pytest
 
 from src.db.migrations import CORE_POSTGRES_MIGRATIONS
 from src.db.postgres_db import PostgresDB
+from src.domain.capture_job import CaptureState
+from src.domain.interaction_session import InteractionState
 
 POSTGRES_SOURCES = (Path("src/db/postgres_db.py"), Path("src/db/migrations.py"))
 
@@ -516,3 +519,157 @@ def test_named_projections_only_reference_real_columns() -> None:
         projected = {column.strip() for column in projection.split(",")}
         unknown = sorted(projected - declared)
         assert not unknown, f"{table} projection names unknown columns: {unknown}"
+
+
+class TestStateColumnsAreConstrainedByTheDatabase:
+    """The database must reject a state string the domain does not define.
+
+    ``CaptureState`` and ``InteractionState`` were persisted into plain ``TEXT``
+    columns with no enum type and no ``CHECK``, so the *only* thing standing
+    between a typo and a permanently unreadable row was ``validate_transition``
+    -- which guards the paths that call it and nothing else. A direct SQL write,
+    a maintenance script, an import, or a new adapter method that skips the
+    domain layer could store ``'redy'`` forever, and every later read would
+    raise ``ValueError`` when the enum tried to parse it back.
+
+    A ``CHECK`` constraint moves that guarantee below every code path at once.
+    Chosen over a native ``CREATE TYPE`` enum deliberately: adding a member to a
+    Postgres enum is a schema migration that cannot run inside some transaction
+    contexts, whereas a ``CHECK`` is a single idempotent ``ALTER TABLE`` and the
+    member list stays generated from the Python enum.
+    """
+
+    @staticmethod
+    def _insert_state(database: PostgresDB, table: str, column: str, value: str) -> None:
+        """Write ``value`` straight into a state column, bypassing the domain."""
+        with database.connection.cursor() as cursor:
+            if table == "capture_jobs":
+                cursor.execute(
+                    "INSERT INTO capture_jobs (requested_url, state, created_at, updated_at) "
+                    "VALUES (%s, %s, now(), now())",
+                    ("https://constraint.test/a", value),
+                )
+            elif table == "capture_transitions":
+                cursor.execute(
+                    "INSERT INTO capture_jobs (requested_url, state, created_at, updated_at) "
+                    "VALUES (%s, %s, now(), now()) RETURNING id",
+                    ("https://constraint.test/b", CaptureState.QUEUED.value),
+                )
+                row = cursor.fetchone()
+                assert row is not None
+                cursor.execute(
+                    f"INSERT INTO capture_transitions (capture_id, {column}, occurred_at) "
+                    "VALUES (%s, %s, now())",
+                    (int(row[0]), value),
+                )
+            else:  # interaction_sessions
+                cursor.execute(
+                    "INSERT INTO capture_jobs (requested_url, state, created_at, updated_at) "
+                    "VALUES (%s, %s, now(), now()) RETURNING id",
+                    ("https://constraint.test/c", CaptureState.AWAITING_HUMAN.value),
+                )
+                row = cursor.fetchone()
+                assert row is not None
+                cursor.execute(
+                    "INSERT INTO interaction_sessions "
+                    "(id, capture_id, state, created_at, updated_at, expires_at) "
+                    "VALUES (%s, %s, %s, now(), now(), now() + interval '10 minutes')",
+                    ("session-constraint", int(row[0]), value),
+                )
+
+    @pytest.mark.parametrize(
+        ("table", "column"),
+        [
+            ("capture_jobs", "state"),
+            ("capture_transitions", "to_state"),
+            ("interaction_sessions", "state"),
+        ],
+    )
+    def test_an_undefined_state_is_refused(
+        self, new_database: Callable[[], PostgresDB], table: str, column: str
+    ) -> None:
+        """A string outside the enum must not be storable by any path."""
+        database = new_database()
+
+        with pytest.raises(psycopg.errors.CheckViolation):
+            self._insert_state(database, table, column, "not_a_real_state")
+
+    @pytest.mark.parametrize("state", list(CaptureState))
+    def test_every_capture_state_remains_storable(
+        self, new_database: Callable[[], PostgresDB], state: CaptureState
+    ) -> None:
+        """The constraint must admit every member the domain defines.
+
+        A constraint listing a stale subset would reject a legitimate state, so
+        the allowed set is generated from the enum rather than written by hand;
+        this asserts the generation actually covers it.
+        """
+        database = new_database()
+
+        self._insert_state(database, "capture_jobs", "state", state.value)
+
+        with database.connection.cursor() as cursor:
+            cursor.execute("SELECT state FROM capture_jobs WHERE state = %s", (state.value,))
+            assert cursor.fetchone() is not None
+
+    @pytest.mark.parametrize("state", list(InteractionState))
+    def test_every_interaction_state_remains_storable(
+        self, new_database: Callable[[], PostgresDB], state: InteractionState
+    ) -> None:
+        """Same completeness requirement for the interaction lifecycle."""
+        database = new_database()
+
+        self._insert_state(database, "interaction_sessions", "state", state.value)
+
+        with database.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT state FROM interaction_sessions WHERE state = %s", (state.value,)
+            )
+            assert cursor.fetchone() is not None
+
+    def test_a_null_from_state_is_still_allowed(
+        self, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        """The first transition has no origin, so ``from_state`` must stay nullable.
+
+        A constraint written as ``from_state IN (...)`` without a NULL branch
+        would reject every capture's opening ``queued`` transition -- the most
+        common write in the system.
+        """
+        database = new_database()
+
+        self._insert_state(database, "capture_transitions", "to_state", CaptureState.QUEUED.value)
+
+        with database.connection.cursor() as cursor:
+            cursor.execute("SELECT from_state FROM capture_transitions WHERE from_state IS NULL")
+            assert cursor.fetchone() is not None
+
+
+def test_scrap_projection_matches_the_scraprow_arity() -> None:
+    """``ScrapRow`` is a fixed-arity tuple, so its projection must match it.
+
+    Closes the last part of the positional-decoding finding. The ``SELECT *``
+    that fed ``ScrapRow`` was replaced with ``_SCRAP_COLUMNS``, which removes the
+    dependence on physical column order -- but nothing yet tied the projection's
+    *length* to the tuple type that consumes it. Adding a column to the
+    projection without widening ``ScrapRow`` (or the reverse) is invisible to
+    ``mypy``, because the rows come back as plain tuples from psycopg.
+
+    Read from the type alias rather than hardcoded, so widening ``ScrapRow``
+    deliberately updates the expectation instead of failing this test.
+    """
+    import typing
+
+    from src.db.database import ScrapRow
+    from src.db.postgres_db import _SCRAP_COLUMNS
+
+    projected = [column.strip() for column in _SCRAP_COLUMNS.split(",")]
+    expected_arity = len(typing.get_args(ScrapRow.__value__))
+
+    assert expected_arity > 0, "could not read ScrapRow's tuple arity"
+    assert len(projected) == expected_arity, (
+        f"_SCRAP_COLUMNS projects {len(projected)} columns but ScrapRow is a "
+        f"{expected_arity}-tuple; every consumer indexes past the end or drops a field"
+    )
+    assert projected[0] == "id", "ScrapRow consumers read row[0] as the content id"
+    assert len(set(projected)) == len(projected), "projection repeats a column"

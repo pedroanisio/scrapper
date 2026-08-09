@@ -138,22 +138,37 @@ def test_every_capture_state_progresses_or_is_terminal(state: CaptureState) -> N
     )
 
 
-def test_state_column_has_no_database_level_constraint() -> None:
-    """Document the residual risk that finding #14 identifies and these tests do not close.
+def test_every_state_column_is_constrained_at_the_database_level() -> None:
+    """The residual risk this file used to merely document is now closed.
 
-    Both adapters persist ``CaptureState`` into a plain ``TEXT`` column with no
-    enum type or ``CHECK`` constraint, so any string is storable by a path that
-    bypasses ``validate_transition``. Closing that properly is a schema change
-    (a ``CHECK`` constraint or a native enum type) plus a migration for deployed
-    databases — an architectural decision, not a test-only fix.
+    The previous version of this test asserted that ``state TEXT NOT NULL`` was
+    still unconstrained, deliberately failing once someone fixed it. That day
+    arrived: ``PostgresDB._enforce_state_constraints`` now adds a ``CHECK`` per
+    state column, generated from the enum, so a string the domain does not define
+    is unstorable by *any* path -- including a direct SQL write, an import, or a
+    new adapter method that never calls ``validate_transition``.
 
-    This test asserts the gap is still real, so it fails once a constraint is
-    added and this file must be updated to cover it.
+    Asserted here against the declaration table rather than a live database so
+    the coupling is checked even without a container; the behavioural proof (an
+    undefined state actually raising ``CheckViolation``, and every enum member
+    remaining storable) lives in
+    ``tests/db/test_schema_upgrade_parity.py::TestStateColumnsAreConstrainedByTheDatabase``.
     """
-    postgres_ddl = Path("src/db/postgres_db.py").read_text(encoding="utf-8")
-    for name, source in (("postgres", postgres_ddl),):
-        assert "state TEXT NOT NULL" in source, (
-            f"the {name} adapter no longer declares `state TEXT NOT NULL`; if a "
-            "CHECK constraint or enum type was introduced, replace this "
-            "placeholder with a real constraint test and update finding #14."
-        )
+    from src.db.postgres_db import _STATE_CONSTRAINTS
+
+    constrained = {(table, column) for table, column, _enum, _nullable in _STATE_CONSTRAINTS}
+
+    assert ("capture_jobs", "state") in constrained, "the capture state column lost its constraint"
+    assert ("capture_transitions", "to_state") in constrained
+    assert ("interaction_sessions", "state") in constrained
+
+    enums = {enum for _table, _column, enum, _nullable in _STATE_CONSTRAINTS}
+    assert CaptureState in enums, "capture states are no longer pinned to the enum"
+
+    # The allowed set must be derived, not transcribed: a hardcoded member list
+    # would silently reject a state added to the enum later.
+    source = Path("src/db/postgres_db.py").read_text(encoding="utf-8")
+    assert "member.value for member in enum" in source, (
+        "the CHECK constraint no longer generates its allowed values from the "
+        "enum; a transcribed list would reject a newly added state"
+    )

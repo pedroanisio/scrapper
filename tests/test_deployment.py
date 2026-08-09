@@ -568,3 +568,116 @@ def test_object_storage_credentials_are_documented_in_the_env_example() -> None:
 
     for key in ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD", "MINIO_BUCKET"):
         assert key in example, f"{key} is undocumented"
+
+
+class TestServicePortsAgreeAcrossEveryDeclaration:
+    """A service's listening port and the port its consumers dial must match.
+
+    Each internal port is written in three independent places: the process's
+    ``--port`` argument (a Compose ``command`` or an entrypoint script), the
+    service's ``expose`` block, and the ``*_SERVICE_URL`` its consumers dial. A
+    change to one is silent -- the container starts, the port opens, and the
+    caller connects to nothing. Captures then fail with a connection error whose
+    cause is two files away.
+
+    Previously each port was asserted as a hardcoded literal
+    (``"CAPTURE_SERVICE_URL: http://capture:5010"``). That catches a change, but
+    only by failing in the test file too, so the "fix" is to edit the literal and
+    the two sides can still be edited apart. These tests derive both sides from
+    the deployment files and compare them, so agreement is what is asserted
+    rather than a particular number.
+    """
+
+    @staticmethod
+    def _compose() -> str:
+        return (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+
+    @classmethod
+    def _listen_ports(cls) -> dict[str, str]:
+        """Map each service to the port its process actually binds.
+
+        ``web`` and ``capture`` pass ``--port`` in their Compose ``command``;
+        ``interaction`` runs an entrypoint script, so its port is read from there.
+        """
+        ports: dict[str, str] = {}
+        for block in re.split(r"\n(?=  [a-z_]+:\n)", cls._compose()):
+            name = re.match(r"\s*([a-z_]+):", block)
+            port = re.search(r'"--port",\s*"(\d+)"', block)
+            if name and port:
+                ports[name.group(1)] = port.group(1)
+        entrypoint = (ROOT / "docker" / "interaction-entrypoint.sh").read_text(encoding="utf-8")
+        interaction = re.search(r"--port\s+(\d+)", entrypoint)
+        assert interaction, "interaction entrypoint no longer names a --port"
+        ports["interaction"] = interaction.group(1)
+        return ports
+
+    @classmethod
+    def _dialled(cls) -> set[tuple[str, str]]:
+        """Return every ``(host, port)`` a ``*_SERVICE_URL`` points at."""
+        return {
+            (host, port)
+            for _var, host, port in re.findall(
+                r"([A-Z_]+_SERVICE_URL):\s*http://([a-z_]+):(\d+)", cls._compose()
+            )
+        }
+
+    def test_the_extractors_find_both_sides(self) -> None:
+        """Guard the guard: empty sets would make the comparisons vacuous."""
+        listens = self._listen_ports()
+        dialled = self._dialled()
+
+        assert {"web", "capture", "interaction"} <= set(listens), (
+            f"listen-port extractor found only {sorted(listens)}"
+        )
+        assert len(dialled) >= 2, f"service-URL extractor found only {dialled}"
+
+    def test_every_dialled_port_is_one_a_service_listens_on(self) -> None:
+        """The core invariant: nobody dials a port no process binds."""
+        listens = self._listen_ports()
+        mismatched = [
+            (host, port) for host, port in sorted(self._dialled()) if listens.get(host) != port
+        ]
+
+        assert not mismatched, (
+            "these *_SERVICE_URL entries dial a port the named service does not "
+            f"bind: {mismatched}; listening ports are {listens}"
+        )
+
+    def test_every_internal_service_exposes_the_port_it_binds(self) -> None:
+        """``expose`` documents the container's reachable surface.
+
+        A service that binds 5020 but exposes 5010 is reachable only by accident
+        of Compose's default network; the mismatch is a deployment landmine.
+        """
+        listens = self._listen_ports()
+        offenders: list[str] = []
+        for block in re.split(r"\n(?=  [a-z_]+:\n)", self._compose()):
+            name = re.match(r"\s*([a-z_]+):", block)
+            if not name or name.group(1) not in {"capture", "interaction"}:
+                continue
+            exposed = set(re.findall(r'- "(\d+)"', block))
+            bound = listens[name.group(1)]
+            if bound not in exposed:
+                offenders.append(f"{name.group(1)} binds {bound} but exposes {sorted(exposed)}")
+
+        assert not offenders, "; ".join(offenders)
+
+    def test_the_published_api_port_matches_the_image_default(self) -> None:
+        """Compose overrides the Dockerfile ``CMD``; a divergence hides an outage.
+
+        Running the image without Compose (a bare ``docker run``, a Kubernetes
+        manifest) uses the Dockerfile's port. If that drifts from the one Compose
+        publishes, the same image serves a different port depending on how it was
+        started.
+        """
+        dockerfile_ports = re.findall(r'"--port",\s*"(\d+)"', (ROOT / "Dockerfile").read_text())
+        listens = self._listen_ports()
+
+        assert listens["web"] in dockerfile_ports, (
+            f"compose runs the API on {listens['web']} but the Dockerfile CMD "
+            f"declares {dockerfile_ports}"
+        )
+        assert listens["capture"] in dockerfile_ports, (
+            f"compose runs the capture service on {listens['capture']} but the "
+            f"Dockerfile CMD declares {dockerfile_ports}"
+        )
