@@ -140,6 +140,18 @@ class StoredCapture:
 # extraction queue would hand a not-yet-rendered job to the text extractor.
 CAPTURE_QUEUE_TOPIC = "capture_queue"
 
+# The extraction stage every capture path converges on, whether the page was
+# rendered automatically, refetched by the scheduler, requeued by an operator,
+# or rescued through a human interaction session.
+#
+# Producer and consumer share this symbol on purpose. A queue name is the one
+# string where a typo is both silent and total: the outbox row commits, the
+# dispatcher publishes to a queue nobody declared, and the affected captures
+# simply never gain text -- no exception, no failing test. Binding all four
+# call sites to one constant turns that class of typo into an ImportError at
+# startup instead.
+SCRAPE_QUEUE_TOPIC = "scrape_queue"
+
 
 @dataclass(frozen=True)
 class CaptureJob:

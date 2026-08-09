@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from functools import lru_cache
-from typing import Protocol
+from typing import Any, Protocol
 
+from src.application.crawl import settle_stalled_crawls
 from src.config import configure_logging, settings
+from src.db.crawl_repositories import build_crawl_repository, crawl_schema_exists
 from src.db.factory import DatabaseFactory
 from src.db.schedule_repositories import build_schedule_repository, ensure_schedule_schema
 from src.services.capture_client import build_capture_gateway
@@ -86,8 +88,14 @@ async def run_scheduler_worker(
     stop: Awaitable[None] | None = None,
     poll_interval: float = DEFAULT_POLL_INTERVAL,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    settle_crawls: Callable[[], int] | None = None,
 ) -> None:
-    """Sweep due schedules until stopped, then close the database."""
+    """Sweep due schedules and settle stalled crawls until stopped.
+
+    The crawl settle sweep rides this loop rather than owning a process: both
+    are periodic, idempotent, database-only sweeps, and a crawl that can no
+    longer progress is not urgent enough to justify a second worker.
+    """
     if poll_interval <= 0:
         raise ValueError("poll_interval must be greater than zero")
 
@@ -102,6 +110,15 @@ async def run_scheduler_worker(
                 if fired:
                     logger.info("Scheduler fired %s due schedule(s)", fired)
 
+            if settle_crawls is not None:
+                try:
+                    closed = settle_crawls()
+                except Exception:  # noqa: BLE001 - isolated from the schedule sweep
+                    logger.exception("Crawl settle sweep failed; retrying next tick")
+                else:
+                    if closed:
+                        logger.info("Settled %s stalled crawl(s)", closed)
+
             if stop_task is None:
                 await asyncio.sleep(poll_interval)
                 continue
@@ -112,6 +129,18 @@ async def run_scheduler_worker(
         if stop_task is not None and not stop_task.done():
             stop_task.cancel()
         database.close()
+
+
+def settle_crawls_for(database: Any) -> int:
+    """Settle every crawl whose frontier can no longer progress.
+
+    Guards on the crawl schema: a deployment that never started a crawl has no
+    crawl tables, and the sweep must stay a no-op there rather than raising on
+    every scheduler tick.
+    """
+    if not crawl_schema_exists(database):
+        return 0
+    return settle_stalled_crawls(build_crawl_repository(database))
 
 
 async def main() -> None:  # pragma: no cover - process entrypoint
@@ -129,7 +158,12 @@ async def main() -> None:  # pragma: no cover - process entrypoint
         crawl_policy=get_crawl_policy(),
         limiter=get_domain_limiter(),
     )
-    await run_scheduler_worker(scheduler, database=database)
+
+    await run_scheduler_worker(
+        scheduler,
+        database=database,
+        settle_crawls=lambda: settle_crawls_for(database),
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover - process entrypoint

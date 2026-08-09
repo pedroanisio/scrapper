@@ -52,7 +52,11 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
   a bounded depth and page count, enqueuing every discovered page as an ordinary
   capture paced by the same per-domain politeness gate. Discovered links are
   canonicalized (tracking parameters dropped) and, by default, checked against
-  each site's robots.txt with `Crawl-delay` honored — see
+  each site's robots.txt with `Crawl-delay` honored. A crawl settles itself when
+  its frontier stops moving — `completed` when pages were captured, `failed`
+  when none were — while crawls parked on an anti-bot challenge stay `running`
+  and report an `awaiting_human` count so a blocked crawl is visibly waiting on
+  an operator rather than silently stalled — see
   [Crawling](./docs/crawl.md).
 - Typed Python 3.12 code with Ruff, strict mypy, and a branch-aware 90% coverage gate.
 
@@ -208,7 +212,7 @@ PostgreSQL is the only supported database. Set the `POSTGRES_*` variables to poi
 | `GET` | `/api/schedules/{schedule_id}/runs` | Read append-only schedule run history |
 | `POST` | `/api/crawls` | Start a depth-bounded crawl from a seed URL (`202 Accepted`) |
 | `POST` | `/api/crawls/sitemap` | Start a sitemap-seeded crawl through the durable document queue (`202 Accepted`) |
-| `GET` | `/api/crawls` | List crawls |
+| `GET` | `/api/crawls` | List crawls, each with an `awaiting_human` parked-capture count |
 | `GET` | `/api/crawls/{crawl_id}` | Read crawl config plus derived progress counts |
 | `GET` | `/api/crawls/{crawl_id}/captures` | Read a crawl's admitted URLs, ordered by depth |
 | `GET` | `/api/crawls/{crawl_id}/sitemaps` | Read sitemap lineage and aggregate discovery evidence |

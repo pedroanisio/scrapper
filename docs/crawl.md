@@ -113,6 +113,8 @@ pipeline; it is not a second pipeline.
    child capture at the next depth. Link discovery is additive and failure-
    isolated exactly like HXL extraction: a crawl error never blocks text
    extraction or message acknowledgement.
+4. **Settle.** When a crawl has nothing outstanding it leaves `running` for a
+   terminal state — see [Completion](#completion) for who decides that and when.
 
 For sitemap-seeded crawls, a separate durable frontier precedes step 2:
 
@@ -155,6 +157,65 @@ and `max_document_bytes` (default 10 MiB, hard maximum 50 MiB). Document URLs
 are unique per crawl, so cycles terminate; the byte and entry caps bound each
 parse; and the existing `max_pages` cap bounds page captures. A crawl cannot be
 marked completed while sitemap documents remain queued or processing.
+
+### Completion
+
+Termination bounds how much a crawl *does*; completion is the separate question
+of when the `crawl_jobs.state` row stops saying `running`. Two independent paths
+settle a crawl, and both apply the same test: a crawl is finished when no
+admitted URL can still do anything.
+
+| Path | Runs when | Why it exists |
+| --- | --- | --- |
+| **Expansion-time settle** | A capture finishes text extraction | The fast path. A crawl whose last page succeeds settles immediately, with no polling delay. |
+| **Periodic settle sweep** | Every `scheduler_worker` tick | The completeness path. Expansion only runs after a *successful* extraction, so a crawl whose last outstanding capture failed is never evaluated by it. |
+
+The sweep is what closes the gap the fast path structurally cannot. A crawl
+whose seed capture fails admits no further URLs and never reaches extraction,
+so before the sweep existed such a crawl displayed a green `running` badge
+indefinitely — one production crawl sat that way for four hours behind a single
+failed seed.
+
+The terminal state the sweep picks depends on whether the crawl produced
+anything:
+
+| Frontier | Terminal state |
+| --- | --- |
+| At least one capture reached `ready` | `completed` — partial failure is still success |
+| Every admitted URL failed | `failed` — no page was captured, so `completed` would misreport it |
+
+Two cases are deliberately left `running`:
+
+- **Captures parked on a human challenge.** `awaiting_human` is resolvable
+  work, not a dead end: an operator who clears the challenge lets the frontier
+  grow again. Reaping these would discard recoverable crawls. See
+  [Crawls needing an operator](#crawls-needing-an-operator).
+- **A crawl with no admitted URLs at all.** An empty frontier means the seed
+  enqueue is still in flight; settling would kill a crawl moments after it
+  started.
+
+The sweep is idempotent and race-tolerant: an operator cancelling a crawl, or
+an extraction settling it first, simply makes the sweep's transition invalid
+and it moves on. A failure on one crawl is logged and skipped so it cannot
+strand the crawls behind it.
+
+### Crawls needing an operator
+
+A crawl blocked on an anti-bot challenge is *not* stalled and *not* finished —
+it is waiting for a human, and no amount of worker capacity will advance it.
+Because those crawls stay `running` by design, every surface reports the parked
+count explicitly so the condition is visible without opening each crawl:
+
+- **Admin crawl list** — an `awaiting human · N` badge beside the state badge,
+  linking to the crawl's detail page where each parked capture can be resolved
+  over noVNC.
+- **REST** — `awaiting_human` on every `CrawlResponse`, in both
+  `GET /api/crawls` and `GET /api/crawls/{crawl_id}`.
+- **MCP** — `crawl.awaiting_human` on `get_crawl`.
+
+A `running` crawl with `awaiting_human > 0` is blocked on you. A `running`
+crawl with `awaiting_human == 0` and no queued or navigating captures will be
+settled by the next sweep.
 
 ---
 
@@ -274,6 +335,43 @@ admin interface exposes a crawl list, a new-crawl form with a "Respect
 robots.txt" toggle, and a per-crawl detail page with progress-by-state counts
 and a cancel action.
 
+Every `CrawlResponse` also carries `awaiting_human`: the number of this crawl's
+captures parked on an anti-bot challenge or login. Poll it to tell "blocked on
+a human" apart from "still working" — a crawl in state `running` with a
+non-zero count needs an operator, not more workers:
+
+```bash
+# Which crawls are waiting on a human?
+curl -s localhost:5006/api/crawls \
+  | jq '.crawls[] | select(.awaiting_human > 0)
+        | {crawl_id, seed_url, state, awaiting_human}'
+```
+
+```json
+{
+  "crawl_id": 17,
+  "seed_url": "https://www.anthropic.com/",
+  "state": "running",
+  "awaiting_human": 1
+}
+```
+
+The same field appears on the single-crawl read, alongside the full state
+breakdown:
+
+```bash
+curl -s localhost:5006/api/crawls/17 | jq '{state: .crawl.state, parked: .crawl.awaiting_human, counts: .state_counts}'
+```
+
+From MCP, the equivalent read is `get_crawl`, whose `crawl.awaiting_human`
+field carries the same meaning:
+
+```python
+detail = await session.call_tool("get_crawl", {"crawl_id": 17})
+if detail["crawl"]["awaiting_human"]:
+    ...  # blocked on an operator; resolve the interaction sessions
+```
+
 ## Upgrading
 
 The `respect_robots` column is added to `crawl_jobs` automatically on first use
@@ -288,6 +386,14 @@ existing single captures are unaffected.
 
 - Link discovery runs in the extraction worker, so a crawl advances only while
   `scrape_worker` and the capture pipeline are running.
+- Crawl completion depends on `scheduler_worker`. Without it, crawls that end
+  on a failed capture stay `running` forever: nothing else observes a frontier
+  that stopped moving without a successful extraction. The sweep is
+  database-only and idempotent — it never double-settles a crawl, and losing a
+  race to an operator's cancel is a no-op.
+- A `running` crawl with a non-zero `awaiting_human` is blocked on an operator.
+  Resolve the parked captures from the crawl's detail page; the frontier
+  resumes growing as soon as a challenge clears.
 - Sitemap discovery additionally requires `sitemap_worker`; recursive child
   documents are persisted through the outbox and never depend on the API
   process staying alive.

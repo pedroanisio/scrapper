@@ -1,0 +1,37 @@
+{
+  "task_id": "task-1786233223307-9aaa",
+  "agent_id": "agent-claude-opus5-queue-topic",
+  "objective": "Replace the bare 'scrape_queue' string literals with a domain constant SCRAPE_QUEUE_TOPIC, matching the existing CAPTURE_QUEUE_TOPIC / SITEMAP_QUEUE_TOPIC pattern, so a typo in any producer cannot silently route extraction jobs to an unconsumed queue.",
+  "declared_files": [
+    "src/domain/capture_job.py",
+    "src/db/postgres_db.py",
+    "src/workers/scrape_worker.py",
+    "tests/test_queue_topology.py",
+    "tests/test_worker.py",
+    "tests/db/test_postgres_db_core.py",
+    "CHANGELOG.md"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-08T23:53:43Z",
+  "updated_at": "2026-08-09T00:16:18Z",
+  "closed_at": "2026-08-09T00:16:18Z",
+  "result_summary": "Added SCRAPE_QUEUE_TOPIC to src/domain/capture_job.py beside CAPTURE_QUEUE_TOPIC. All four call sites now import it: the three INSERT INTO outbox_events statements in PostgresDB.complete_capture / enqueue_extraction / complete_interaction_session, and the declare_queue call in scrape_worker.run_worker. The topic is now bound as a query parameter instead of interpolated into the SQL text. No wire value changed ('scrape_queue'), so no broker/migration/config change is needed. 6 new tests (4 structural in test_queue_topology.py, 2 integration against real PostgreSQL in tests/db/test_postgres_db_core.py covering all three producers incl. the human-remediation path). Mutation-verified twice: typo in the constant and a wire-value rename are both caught. Verified in a CLEAN detached worktree isolated from three other agents' in-flight work: baseline 1487 passed / 95.09%, with my change 1493 passed / 95.11% -- zero regressions. ruff, ruff format, mypy strict all clean. CHANGELOG updated under Unreleased > Fixed.",
+  "actual_files": [
+    "src/domain/capture_job.py",
+    "src/db/postgres_db.py",
+    "src/workers/scrape_worker.py",
+    "tests/test_queue_topology.py",
+    "tests/test_worker.py",
+    "tests/db/test_postgres_db_core.py",
+    "CHANGELOG.md"
+  ],
+  "scope_changes": [
+    {
+      "action": "removed",
+      "file": "docs/architecture.md",
+      "reason": "Locked by agent-claude-opus5-scale (task-1786232123304-26d5). Verified no edit needed: the docs reference only the wire value 'scrape_queue', which this refactor leaves byte-identical; no doc names the Python constants.",
+      "timestamp": "2026-08-08T23:54:13Z"
+    }
+  ],
+  "blocked_by": null
+}

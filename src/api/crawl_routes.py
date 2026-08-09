@@ -42,6 +42,7 @@ from src.db.sitemap_repositories import (
     build_sitemap_repository,
     ensure_sitemap_schema,
 )
+from src.domain.capture_job import CaptureState
 from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
 
 router = APIRouter()
@@ -161,8 +162,11 @@ async def create_sitemap_crawl(
 async def list_crawls(repository: RepositoryDependency) -> CrawlListResponse:
     """List every crawl, newest first."""
     crawls = await run_in_threadpool(repository.list_all)
+    # One aggregate for the whole page rather than a count per crawl.
+    parked = await run_in_threadpool(repository.awaiting_human_counts)
     return CrawlListResponse(
-        crawls=[CrawlResponse.from_crawl(c) for c in crawls], total=len(crawls)
+        crawls=[CrawlResponse.from_crawl(c, awaiting_human=parked.get(c.id, 0)) for c in crawls],
+        total=len(crawls),
     )
 
 
@@ -177,7 +181,9 @@ async def get_crawl(
     urls_total = await run_in_threadpool(repository.count_urls, crawl_id)
     state_counts = await run_in_threadpool(repository.state_counts, crawl_id)
     return CrawlDetailResponse(
-        crawl=CrawlResponse.from_crawl(crawl),
+        crawl=CrawlResponse.from_crawl(
+            crawl, awaiting_human=state_counts.get(CaptureState.AWAITING_HUMAN.value, 0)
+        ),
         urls_total=urls_total,
         state_counts=state_counts,
     )

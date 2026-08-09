@@ -6,7 +6,7 @@ import psycopg
 import pytest
 
 from src.db.postgres_db import PostgresDB
-from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, CaptureState
+from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, SCRAPE_QUEUE_TOPIC, CaptureState
 from src.domain.interaction_session import InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
 
@@ -231,7 +231,45 @@ def test_postgres_enqueue_capture_uses_a_topic_distinct_from_extraction(
 
     topics = [event.topic for event in postgres_db.list_pending_outbox_events(limit=10)]
 
-    assert topics == [CAPTURE_QUEUE_TOPIC, "scrape_queue"]
+    assert topics == [CAPTURE_QUEUE_TOPIC, SCRAPE_QUEUE_TOPIC]
+
+
+def test_postgres_every_extraction_producer_writes_the_consumer_topic(
+    postgres_db: PostgresDB,
+) -> None:
+    """All three producers must agree with the worker on one wire value.
+
+    ``complete_capture``, ``enqueue_extraction`` and
+    ``complete_interaction_session`` each insert an extraction event from a
+    separate SQL statement. A typo in any one of them is silent -- the row
+    commits, the dispatcher publishes to a queue no worker declared, and those
+    captures never gain text. Asserting against the constant the consumer
+    declares is what makes the three statements one contract.
+    """
+    captured = postgres_db.enqueue_capture("https://example.com/a")[0]
+    postgres_db.transition_capture(captured.id, CaptureState.NAVIGATING)
+    stored = postgres_db.complete_capture(
+        captured.id,
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url=captured.requested_url,
+            final_url=captured.requested_url,
+            content_sha256="d" * 64,
+            content="<main>A</main>",
+        ),
+    )
+    assert stored is not None
+
+    # Second producer: an operator requeue of an already-captured page.
+    assert postgres_db.enqueue_extraction(stored.content_id) is not None
+
+    extraction_topics = {
+        event.topic
+        for event in postgres_db.list_pending_outbox_events(limit=20)
+        if event.topic != CAPTURE_QUEUE_TOPIC
+    }
+
+    assert extraction_topics == {SCRAPE_QUEUE_TOPIC}
 
 
 def test_postgres_enqueue_capture_records_the_queued_transition(postgres_db: PostgresDB) -> None:
@@ -606,6 +644,38 @@ def test_postgres_manual_resolution_commits_capture_outbox_and_session_atomicall
     assert session.closed_at is not None
     assert postgres_db.get_html_content(stored.content_id) == observation.content
     assert postgres_db.list_pending_outbox_events(10)[-1].id == stored.outbox_event_id
+
+
+def test_postgres_manual_resolution_rejoins_on_the_extraction_topic(
+    postgres_db: PostgresDB,
+) -> None:
+    """The third extraction producer, on the human-remediation path.
+
+    A capture rescued by an operator must rejoin the same extraction queue as
+    every automatic capture; routing it elsewhere would leave exactly the pages
+    a human had to fight for without searchable text.
+    """
+    capture_id = _awaiting_human_capture(postgres_db)
+    postgres_db.create_interaction_session(
+        "session-1", capture_id, datetime.now(UTC) + timedelta(minutes=10)
+    )
+    postgres_db.transition_interaction_session("session-1", InteractionState.ACTIVE)
+
+    stored = postgres_db.complete_interaction_session(
+        "session-1",
+        CaptureObservation(
+            outcome=CaptureOutcome.CAPTURED,
+            requested_url="https://example.com/challenge",
+            final_url="https://example.com/article",
+            content_sha256="e" * 64,
+            content="<main>Human-authorized article</main>",
+        ),
+    )
+
+    assert stored is not None
+    published = postgres_db.list_pending_outbox_events(10)[-1]
+    assert published.id == stored.outbox_event_id
+    assert published.topic == SCRAPE_QUEUE_TOPIC
 
 
 def test_postgres_manual_resolution_rolls_back_every_record_when_outbox_fails(

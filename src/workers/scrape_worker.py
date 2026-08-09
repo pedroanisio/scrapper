@@ -15,6 +15,7 @@ from src.db.crawl_repositories import build_crawl_repository, crawl_schema_exist
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 from src.db.sitemap_repositories import build_sitemap_repository, sitemap_schema_exists
+from src.domain.capture_job import SCRAPE_QUEUE_TOPIC
 from src.services.crawl_policy import build_crawl_ledger
 from src.services.network_policy import PublicNetworkPolicy
 from src.services.robots import RobotsPolicy, build_robots_fetcher
@@ -216,7 +217,7 @@ async def run_worker(
     """Consume extraction work until the supplied stop signal completes."""
     try:
         channel = await connection.channel()
-        queue = await channel.declare_queue("scrape_queue", durable=True)
+        queue = await channel.declare_queue(SCRAPE_QUEUE_TOPIC, durable=True)
         await queue.consume(process_message)
         if stop is None:
             await asyncio.Future()

@@ -970,7 +970,14 @@ def _register_crawl_routes(app: Flask) -> None:
     @app.get("/crawls")
     def crawls_list() -> str:
         repository = get_crawl_repository()
-        return render_template("crawls.html", crawls=repository.list_all())
+        # A running crawl parked on a challenge looks identical to a healthy
+        # one from the index; the count is what makes it actionable here
+        # instead of only on the detail page.
+        return render_template(
+            "crawls.html",
+            crawls=repository.list_all(),
+            awaiting_human=repository.awaiting_human_counts(),
+        )
 
     @app.route("/crawls/new", methods=["GET", "POST"])
     def crawl_new() -> str | Response:

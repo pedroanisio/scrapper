@@ -19,6 +19,7 @@ the whole crawl automatically; no crawl-specific politeness code exists.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -26,11 +27,13 @@ from typing import Protocol
 
 from src.db.crawl_repositories import CrawlFrontier
 from src.db.database import IDatabase
-from src.domain.capture_job import CaptureRecord
+from src.domain.capture_job import CaptureRecord, CaptureState
 from src.domain.crawl_job import CrawlJob, CrawlState, InvalidCrawlTransition
 from src.domain.scoping import ScopeKind, UrlScope
 from src.services.crawl_policy import registrable_domain
 from src.services.link_extractor import discover_links, normalize_url
+
+logger = logging.getLogger(__name__)
 
 
 class CrawlStore(Protocol):  # pragma: no cover - structural typing contract
@@ -53,6 +56,15 @@ class CrawlStore(Protocol):  # pragma: no cover - structural typing contract
     def count_urls(self, crawl_id: int) -> int: ...
     def get_frontier_for_capture(self, capture_id: int) -> CrawlFrontier | None: ...
     def has_unfinished_work(self, crawl_id: int) -> bool: ...
+    def set_state(self, crawl_id: int, state: CrawlState) -> CrawlJob | None: ...
+
+
+class CrawlSweepStore(Protocol):  # pragma: no cover - structural typing contract
+    """The subset of the crawl repository the periodic settle sweep depends on."""
+
+    def list_all(self) -> list[CrawlJob]: ...
+    def has_unfinished_work(self, crawl_id: int) -> bool: ...
+    def state_counts(self, crawl_id: int) -> dict[str, int]: ...
     def set_state(self, crawl_id: int, state: CrawlState) -> CrawlJob | None: ...
 
 
@@ -164,11 +176,12 @@ def _settle_if_finished(
 ) -> None:
     """Transition a running crawl to COMPLETED once nothing is outstanding.
 
-    Expansion is the only place that learns the frontier stopped growing, so
-    completion is decided here rather than by a sweeper. Without this the crawl
-    row sat at RUNNING forever and the admin reported a finished crawl as
-    stalled — ``CrawlState.COMPLETED`` was reachable in the transition table but
-    never assigned.
+    This is the fast path: expansion is where the frontier is observed to stop
+    growing, so a crawl that ends on a successful extraction settles here
+    immediately. It is not the only path. Expansion runs only when a capture
+    reaches text extraction, so a crawl whose last outstanding capture *failed*
+    never gets here at all — see :func:`settle_stalled_crawls` for the sweep
+    that closes those, and the terminal state it picks.
 
     Best-effort and idempotent: a concurrent cancel or a sibling worker that
     settles the same crawl first makes the transition invalid, and losing that
@@ -183,6 +196,62 @@ def _settle_if_finished(
     # Already terminal — another worker or an operator got there first.
     with suppress(InvalidCrawlTransition):
         crawl_repo.set_state(crawl.id, CrawlState.COMPLETED)
+
+
+def terminal_state_for(state_counts: dict[str, int]) -> CrawlState:
+    """Choose the terminal state for a crawl whose frontier can no longer move.
+
+    A crawl that captured at least one page did its job, however partially, and
+    is COMPLETED. A crawl where every admitted URL failed produced nothing:
+    reporting that as COMPLETED would tell the operator a crawl succeeded when
+    no page was ever stored, which is precisely how crawl #18 (openai.com) — a
+    single FAILED seed — would otherwise be closed.
+
+    ``unlinked`` rows (reserved in the frontier but never attached to a
+    capture) are not evidence of success and do not count as READY.
+    """
+    if state_counts.get(CaptureState.READY.value):
+        return CrawlState.COMPLETED
+    return CrawlState.FAILED
+
+
+def settle_stalled_crawls(crawl_repo: CrawlSweepStore) -> int:
+    """Close every running crawl whose frontier can no longer progress.
+
+    The completion decision in :func:`_settle_if_finished` is reachable only
+    from extraction, so a crawl that ends on a failure is never evaluated and
+    sits at RUNNING indefinitely — crawl #18 held a green "running" badge for
+    four hours behind a single failed seed. This sweep is the missing periodic
+    observer: it applies the same "nothing outstanding" test to every running
+    crawl, regardless of whether any extraction happened to occur.
+
+    A crawl with no admitted URLs at all is left alone: an empty frontier means
+    the seed enqueue is still in flight, and settling it would kill a crawl
+    moments after it started.
+
+    Returns the number of crawls settled. Per-crawl failures are logged and
+    skipped so one unreadable row cannot strand every crawl behind it.
+    """
+    settled = 0
+    for crawl in crawl_repo.list_all():
+        if not crawl.is_active:
+            continue
+        try:
+            if crawl_repo.has_unfinished_work(crawl.id):
+                continue
+            counts = crawl_repo.state_counts(crawl.id)
+            if not counts:
+                continue  # seed enqueue still in flight
+            target = terminal_state_for(counts)
+            with suppress(InvalidCrawlTransition):
+                crawl_repo.set_state(crawl.id, target)
+                settled += 1
+                logger.info(
+                    "Settled stalled crawl %s as %s (counts=%s)", crawl.id, target.value, counts
+                )
+        except Exception:  # noqa: BLE001 - one bad crawl must not strand the rest
+            logger.exception("Failed to settle crawl %s", crawl.id)
+    return settled
 
 
 def expand_crawl(

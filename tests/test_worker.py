@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.domain.capture_job import SCRAPE_QUEUE_TOPIC
 from src.services.telemetry import current_capture_id
 from src.workers.scrape_worker import (
     extract_text,
@@ -159,7 +160,7 @@ def test_run_worker_declares_queue_and_closes_connection() -> None:
 
     asyncio.run(run_worker(connection, stop=stop_immediately()))
 
-    channel.declare_queue.assert_awaited_once_with("scrape_queue", durable=True)
+    channel.declare_queue.assert_awaited_once_with(SCRAPE_QUEUE_TOPIC, durable=True)
     queue.consume.assert_awaited_once_with(process_message)
     connection.close.assert_awaited_once_with()
 

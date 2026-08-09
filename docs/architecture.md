@@ -56,7 +56,7 @@ awaiting_human capture ─► web API / MCP / admin ─► interaction_sessions
                                                 authorized operator
 ```
 
-The public `web` image contains no Chromium. The private capture service contains Chromium but receives no PostgreSQL or RabbitMQ credentials and exposes no host port. A separate credential-free interaction service contains the visible browser stack; it receives only an internal service token and exposes no database or broker credentials. Its noVNC port is published on host loopback only. The database is the source of truth for workflow state, recurring schedules, run history, interaction metadata, and pending work; RabbitMQ is a delivery mechanism, not the transaction boundary. `capture_worker` performs queue-driven captures, while exactly one `scheduler_worker` performs due recurring captures.
+The public `web` image contains no Chromium. The private capture service contains Chromium but receives no PostgreSQL or RabbitMQ credentials and exposes no host port. A separate credential-free interaction service contains the visible browser stack; it receives only an internal service token and exposes no database or broker credentials. Its noVNC port is published on host loopback only. The database is the source of truth for workflow state, recurring schedules, run history, interaction metadata, and pending work; RabbitMQ is a delivery mechanism, not the transaction boundary. `capture_worker` performs queue-driven captures, while exactly one `scheduler_worker` performs due recurring captures and settles crawls whose frontier can no longer progress.
 
 Both capture executors acquire the same per-registrable-domain controls before
 calling the isolated browser service. Atomic future-turn reservations enforce
@@ -75,7 +75,18 @@ browser services; it moves no credentials and stores nothing. A discovered
 `get_crawl_policy` reads back so a domain is paced at the stricter of the
 configured floor and the site's request. Discovered links are canonicalized
 before entering the frontier (tracking parameters dropped, query sorted), so
-tracking-tagged variants of one page dedupe to a single capture. See
+tracking-tagged variants of one page dedupe to a single capture.
+
+A crawl reaches a terminal state by two paths, because one is not sufficient.
+The extraction worker settles a crawl the moment expansion observes an empty
+frontier, but expansion runs only after a *successful* extraction — so a crawl
+whose last outstanding capture failed is never evaluated and would hold
+`running` indefinitely. The scheduler worker therefore also sweeps running
+crawls each tick, settling any whose frontier can no longer move: `completed`
+when at least one page was captured, `failed` when every admitted URL failed.
+Captures parked on a human challenge are excluded from both paths, since an
+operator can still resolve them and grow the frontier; those crawls stay
+`running` and report a non-zero `awaiting_human` on every surface. See
 [Crawling](./crawl.md).
 
 ## Capture and extraction state machine

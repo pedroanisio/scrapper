@@ -108,7 +108,7 @@ overridden.
 | `delete_schedule` | `schedule_id` | Deletion confirmation |
 | `list_schedule_runs` | `schedule_id`, `limit?` | Recent append-only run history |
 | `start_crawl` | `seed_url`, `max_depth`, `scope_kind?`, `scope_value?`, `max_pages?`, `respect_robots?` | Started crawl and its seed `capture_id` |
-| `get_crawl` | `crawl_id` | Crawl config plus `urls_total` and `state_counts` |
+| `get_crawl` | `crawl_id` | Crawl config plus `urls_total`, `state_counts`, and `crawl.awaiting_human` |
 | `list_crawl_captures` | `crawl_id`, `page?`, `per_page?` | Admitted URLs and their capture state, by depth |
 | `cancel_crawl` | `crawl_id` | Cancelled crawl metadata |
 | `create_collection` | `name`, `description?`, `scope_kind?`, `scope_value?` | Created collection and its membership kind |
@@ -144,7 +144,14 @@ overridden.
   not the model, must open it. The MCP server does not solve or bypass CAPTCHAs
   and does not invoke an external solver. Resolve reclassifies the page before
   atomically importing accepted HTML. If the challenge remains, no content is
-  stored and the session remains active. See [Human interaction over noVNC](novnc.md).
+  stored and the session remains active. At crawl scope the same condition
+  surfaces as `crawl.awaiting_human` on `get_crawl`: a crawl in state `running`
+  with a non-zero count is blocked on an operator, not progressing slowly, and
+  no amount of polling will advance it until a human clears the challenge. A
+  `running` crawl with `awaiting_human == 0` and no queued or navigating
+  captures is settled by the scheduler worker's periodic sweep — to `completed`
+  if any page was captured, `failed` if none were. See
+  [Human interaction over noVNC](novnc.md) and [Crawling](crawl.md).
 - **Portable extractors.** `export_extractor`/`export_extractors` emit the
   versioned bundle defined in [Extractor export/import](extractor-portability.md);
   `import_extractors` accepts it back. Validation is all-or-nothing — a bundle

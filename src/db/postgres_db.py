@@ -7,6 +7,7 @@ from psycopg import Connection
 
 from src.domain.capture_job import (
     CAPTURE_QUEUE_TOPIC,
+    SCRAPE_QUEUE_TOPIC,
     CaptureRecord,
     CaptureState,
     CaptureTransition,
@@ -595,10 +596,10 @@ class PostgresDB(IDatabase, BaseDB):
             cursor.execute(
                 """
                     INSERT INTO outbox_events (topic, payload, created_at)
-                    VALUES ('scrape_queue', '', %s)
+                    VALUES (%s, '', %s)
                     RETURNING id
                     """,
-                (now,),
+                (SCRAPE_QUEUE_TOPIC, now),
             )
             outbox_row = cursor.fetchone()
             assert outbox_row is not None
@@ -830,10 +831,10 @@ class PostgresDB(IDatabase, BaseDB):
             cursor.execute(
                 """
                     INSERT INTO outbox_events (topic, payload, created_at)
-                    VALUES ('scrape_queue', '', %s)
+                    VALUES (%s, '', %s)
                     RETURNING id
                     """,
-                (now,),
+                (SCRAPE_QUEUE_TOPIC, now),
             )
             outbox_row = cursor.fetchone()
             assert outbox_row is not None
@@ -985,10 +986,10 @@ class PostgresDB(IDatabase, BaseDB):
             cursor.execute(
                 """
                     INSERT INTO outbox_events (topic, payload, created_at)
-                    VALUES ('scrape_queue', '', %s)
+                    VALUES (%s, '', %s)
                     RETURNING id
                     """,
-                (now,),
+                (SCRAPE_QUEUE_TOPIC, now),
             )
             row = cursor.fetchone()
             assert row is not None

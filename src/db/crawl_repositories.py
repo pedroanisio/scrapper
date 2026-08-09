@@ -325,6 +325,28 @@ class PostgresCrawlRepository:
             rows = cursor.fetchall()
         return [_capture_row(row) for row in rows]
 
+    def awaiting_human_counts(self) -> dict[int, int]:
+        """Return parked-capture counts for every crawl that has any.
+
+        Crawls whose captures are all progressing are absent rather than
+        present with a zero, so the caller can treat the mapping as the set of
+        crawls needing an operator. One aggregate serves a whole index page;
+        asking per crawl would be an N+1 on the crawl list.
+        """
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT u.crawl_id, COUNT(*)
+                FROM crawl_urls AS u
+                JOIN capture_jobs AS c ON c.id = u.capture_id
+                WHERE c.state = %s
+                GROUP BY u.crawl_id
+                """,
+                (CaptureState.AWAITING_HUMAN.value,),
+            )
+            rows = cursor.fetchall()
+        return {int(row[0]): int(row[1]) for row in rows}
+
     def has_unfinished_work(self, crawl_id: int) -> bool:
         """Report whether any admitted URL in this crawl can still do something.
 

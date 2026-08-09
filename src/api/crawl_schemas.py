@@ -50,9 +50,19 @@ class CrawlResponse(BaseModel):
     state: str
     created_at: str
     updated_at: str
+    awaiting_human: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Captures in this crawl parked on an anti-bot challenge or login, "
+            "waiting for an operator. A running crawl with a non-zero count is "
+            "blocked on a human, not on the workers: resolve the interaction "
+            "sessions to let its frontier grow again."
+        ),
+    )
 
     @classmethod
-    def from_crawl(cls, crawl: CrawlJob) -> CrawlResponse:
+    def from_crawl(cls, crawl: CrawlJob, *, awaiting_human: int = 0) -> CrawlResponse:
         return cls(
             crawl_id=crawl.id,
             seed_url=HttpUrl(crawl.seed_url),
@@ -64,6 +74,7 @@ class CrawlResponse(BaseModel):
             state=crawl.state.value,
             created_at=str(crawl.created_at),
             updated_at=str(crawl.updated_at),
+            awaiting_human=awaiting_human,
         )
 
 

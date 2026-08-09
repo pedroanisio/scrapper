@@ -55,7 +55,7 @@ from src.db.crawl_repositories import build_crawl_repository, ensure_crawl_schem
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
 from src.db.schedule_repositories import build_schedule_repository, ensure_schedule_schema
-from src.domain.capture_job import CaptureRecord
+from src.domain.capture_job import CaptureRecord, CaptureState
 from src.domain.collection import InvalidCollection
 from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
 from src.domain.interaction_session import InteractionSession
@@ -652,7 +652,16 @@ def _register_crawl_tools(server: FastMCP, new_database: DatabaseProvider) -> No
 
     @server.tool()
     def get_crawl(crawl_id: int) -> dict[str, Any]:
-        """Return one crawl's configuration and derived progress counts."""
+        """Return one crawl's configuration and derived progress counts.
+
+        ``crawl.awaiting_human`` counts captures parked on an anti-bot
+        challenge or login. A crawl still in state ``running`` with a non-zero
+        count is blocked on a human rather than on the workers: no new URLs can
+        be admitted until an operator resolves those interaction sessions.
+        A ``running`` crawl with no queued or navigating captures and a zero
+        count is settled to ``completed`` (or ``failed``, when no page was ever
+        captured) by the periodic settle sweep.
+        """
         database = new_database()
         try:
             ensure_crawl_schema(database)
@@ -660,10 +669,14 @@ def _register_crawl_tools(server: FastMCP, new_database: DatabaseProvider) -> No
             crawl = repository.get(crawl_id)
             if crawl is None:
                 raise LookupError(f"crawl {crawl_id} not found")
+            state_counts = repository.state_counts(crawl_id)
+            parked = state_counts.get(CaptureState.AWAITING_HUMAN.value, 0)
             return {
-                "crawl": CrawlResponse.from_crawl(crawl).model_dump(mode="json"),
+                "crawl": CrawlResponse.from_crawl(crawl, awaiting_human=parked).model_dump(
+                    mode="json"
+                ),
                 "urls_total": repository.count_urls(crawl_id),
-                "state_counts": repository.state_counts(crawl_id),
+                "state_counts": state_counts,
             }
         finally:
             database.close()

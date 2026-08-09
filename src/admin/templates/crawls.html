@@ -51,6 +51,14 @@
         <td>
           {% set st = c.state.value %}
           <span class="badge {{ 'run' if st == 'running' else 'done' if st == 'completed' else 'dead' if st == 'failed' else 'off' }}">{{ st }}</span>
+          {# A running crawl parked on a challenge is waiting on the operator, not
+             on the workers. Without this the index shows a plain "running" badge
+             and the only way to find the parked captures is to open every crawl. #}
+          {% set parked = awaiting_human.get(c.id, 0) %}
+          {% if parked %}
+          <a class="badge no" href="{{ url_for('crawl_detail', crawl_id=c.id) }}"
+             title="{{ parked }} capture(s) paused on an anti-bot challenge; resolve them to let this crawl continue">awaiting human · {{ parked }}</a>
+          {% endif %}
         </td>
         <td>
           <time datetime="{{ c.created_at }}" title="{{ c.created_at }}">{{ c.created_at | timeago }}</time>

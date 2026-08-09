@@ -57,6 +57,72 @@ class TestScrapeQueueIsTheUniversalJoin:
             assert "complete_interaction_session" in _source(adapter)
 
 
+class TestEveryQueueTopicIsANamedDomainConstant:
+    """No producer may name a queue with a bare string literal.
+
+    ``capture_queue`` and ``sitemap_queue`` are already domain constants shared
+    by producer and consumer, so a typo is an ImportError at startup. The three
+    ``scrape_queue`` producers in the PostgreSQL adapter and its consumer in
+    ``scrape_worker`` spelled the topic inline instead, and a queue name is the
+    one string where a typo is both silent and total: the row commits, the
+    dispatcher publishes to a queue nobody declared, and extraction simply
+    stops. Nothing raises and no test fails -- captures just never gain text.
+
+    These tests pin the *mechanism* (one shared symbol), not the spelling, so
+    the failure mode cannot return the next time a producer is added.
+    """
+
+    #: Every module that names the extraction topic, producer or consumer.
+    SCRAPE_TOPIC_MODULES = (
+        "src/db/postgres_db.py",
+        "src/workers/scrape_worker.py",
+    )
+
+    def test_the_extraction_topic_is_defined_once_in_the_domain(self) -> None:
+        """The constant lives beside the other two topics, not in an adapter.
+
+        The literal is asserted, not just the symbol: ``scrape_queue`` is a
+        wire value shared with queues that already exist in every deployed
+        RabbitMQ broker. Renaming the Python constant is free, but changing
+        the string it holds strands every message already sitting in the old
+        durable queue, so the value itself is a compatibility contract.
+        """
+        from src.domain.capture_job import SCRAPE_QUEUE_TOPIC
+
+        assert SCRAPE_QUEUE_TOPIC == "scrape_queue"
+
+    def test_no_module_spells_the_extraction_topic_inline(self) -> None:
+        """The literal survives only where the constant is bound to it."""
+        domain = _source("src/domain/capture_job.py")
+        assert domain.count('"scrape_queue"') == 1, (
+            "src/domain/capture_job.py must bind the literal exactly once, "
+            "on the SCRAPE_QUEUE_TOPIC assignment"
+        )
+
+        for module in self.SCRAPE_TOPIC_MODULES:
+            source = _source(module)
+            assert "'scrape_queue'" not in source and '"scrape_queue"' not in source, (
+                f"{module} spells the extraction topic inline; import "
+                "SCRAPE_QUEUE_TOPIC from src.domain.capture_job instead"
+            )
+            assert "SCRAPE_QUEUE_TOPIC" in source, (
+                f"{module} names the extraction topic but does not use the shared constant"
+            )
+
+    def test_the_consumer_declares_the_queue_it_is_given(self) -> None:
+        """A constant nobody passes to declare_queue guards nothing."""
+        worker = _source("src/workers/scrape_worker.py")
+        assert "declare_queue(SCRAPE_QUEUE_TOPIC, durable=True)" in worker
+
+    def test_all_three_topics_are_distinct(self) -> None:
+        """Distinct stages, distinct consumers, therefore distinct topics."""
+        from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, SCRAPE_QUEUE_TOPIC
+        from src.domain.sitemap import SITEMAP_QUEUE_TOPIC
+
+        topics = (CAPTURE_QUEUE_TOPIC, SCRAPE_QUEUE_TOPIC, SITEMAP_QUEUE_TOPIC)
+        assert len(set(topics)) == 3
+
+
 class TestSitemapQueueOwnsRecursiveXmlDiscovery:
     """Sitemap fan-out is durable work, never nested request-thread concurrency."""
 
