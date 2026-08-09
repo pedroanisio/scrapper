@@ -66,6 +66,8 @@ EXPECTED_ADMIN_ROUTES = (
     ),
     (("POST",), "/maintenance/captures/<int:capture_id>/recover", "maintenance_recover_capture"),
     (("POST",), "/maintenance/outbox/prune", "maintenance_prune_outbox"),
+    (("GET",), "/maintenance/export", "maintenance_export"),
+    (("POST",), "/maintenance/import", "maintenance_import"),
 )
 
 EXPECTED_MCP_TOOLS = (

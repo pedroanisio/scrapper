@@ -21,9 +21,11 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from flask import Flask, abort, flash, redirect, render_template, url_for
+from flask import Flask, abort, flash, redirect, render_template, request, url_for
+from flask import Response as FlaskResponse
 from werkzeug.wrappers import Response
 
+from src.admin.portability import DumpRejected, export_dump, import_dump
 from src.db.database import IDatabase
 from src.domain.capture_job import CaptureRecord, CaptureState, InvalidCaptureTransition
 from src.domain.interaction_session import InteractionSession, InteractionState
@@ -275,4 +277,53 @@ def register_maintenance_routes(app: Flask, get_db: object) -> None:
             )
         else:
             flash("No published outbox events to prune.", "success")
+        return redirect(url_for("maintenance"))
+
+    @app.get("/maintenance/export")
+    def maintenance_export() -> FlaskResponse | Response:
+        """Stream a full logical dump of every table as NDJSON.
+
+        ``stream_with_context`` keeps the *application* context alive for the
+        generator, but the teardown that closes the request-scoped adapter still
+        runs when the response object is returned — so the cursor must be driven
+        while the view is executing. Rows are therefore pulled here and handed
+        to Werkzeug as an already-realized sequence.
+
+        That trades constant memory for a correct dump. The export is an
+        operator action on a machine they control, not a hot path, and a dump
+        that dies with "the connection is closed" is worth nothing.
+        """
+        filename = f"scrapper-dump-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.ndjson"
+        try:
+            lines = list(export_dump(database()))
+        except Exception:
+            logger.exception("Logical export failed")
+            flash("Could not export the database — nothing was written.", "error")
+            return redirect(url_for("maintenance"))
+
+        return FlaskResponse(
+            lines,
+            mimetype="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.post("/maintenance/import")
+    def maintenance_import() -> Response:
+        """Apply an uploaded dump, skipping every row already present."""
+        upload = request.files.get("dump")
+        if upload is None or not upload.filename:
+            flash("Choose a dump file to import.", "error")
+            return redirect(url_for("maintenance"))
+        try:
+            report = import_dump(database(), upload.stream)
+        except DumpRejected as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("maintenance"))
+        except Exception:
+            logger.exception("Logical import failed")
+            flash("Could not read the dump — nothing was imported.", "error")
+            return redirect(url_for("maintenance"))
+        flash(report.summary(), "error" if report.failed else "success")
+        for detail in report.errors:
+            flash(detail, "error")
         return redirect(url_for("maintenance"))

@@ -149,6 +149,33 @@
   </form>
 </div>
 
+<div class="section-heading">
+  <div>
+    <p class="kicker">Portability</p>
+    <h2>Export and import</h2>
+  </div>
+  <span class="spacer"></span>
+  <span class="section-note">Every table, as newline-delimited JSON</span>
+  <a class="btn" href="{{ url_for('maintenance_export') }}">Download dump</a>
+</div>
+
+<div class="panel">
+  <form method="post" action="{{ url_for('maintenance_import') }}"
+        enctype="multipart/form-data"
+        onsubmit="return confirm('Import this dump? Rows already present are skipped and never overwritten.');">
+    <label for="dump">Dump file</label>
+    <input type="file" id="dump" name="dump" accept=".ndjson,.json,.jsonl">
+    <button type="submit" class="primary">Import dump</button>
+  </form>
+  <p class="note-foot">
+    The export contains every table, including stored page HTML — treat the file as
+    sensitive. Import inserts only what is missing: an existing row is skipped, never
+    replaced, so re-importing the same dump changes nothing. Queue and interaction rows
+    are imported settled, so restoring a dump cannot enqueue work or re-lock a capture
+    in this instance.
+  </p>
+</div>
+
 {% if report.is_clear %}
 <p class="note-foot">Nothing is stranded — every session and capture is moving under its own power.</p>
 {% else %}

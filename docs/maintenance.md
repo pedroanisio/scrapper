@@ -46,10 +46,77 @@ on that page**. Reaping it is what frees the capture.
    stored page is kept; only the extraction is redone.
 5. **Prune published** — deletes already-published outbox events. Pending events
    are never touched.
+6. **Download dump** / **Import dump** — a full logical export and import of the
+   database. See [Export and import](#export-and-import) below.
 
 Every action redirects back to the desk and reports its outcome. The page
 renders even when the database is degraded, so a failure message is never
 replaced by a 500.
+
+## Export and import
+
+`GET /maintenance/export` streams every base table as newline-delimited JSON;
+`POST /maintenance/import` applies such a file back.
+
+### The file
+
+The first line is a manifest; every later line is one row.
+
+```json
+{"kind":"manifest","format":"scrapper-logical-dump","version":1,
+ "exported_at":"2026-08-09T10:00:00+00:00","tables":["scraps","capture_jobs", "..."]}
+{"table":"scraps","row":{"id":1,"url":"https://a.test/","content":"<h1>A</h1>", "...":"..."}}
+```
+
+Tables and columns are read from `information_schema` at export time rather than
+from a list in the code. A hardcoded list silently stops exporting a table the
+day someone adds one, and a table missing from a dump is a table that cannot be
+restored. Tables are ordered by a topological sort of the live foreign-key
+graph, so rows import parents-first without tripping a constraint.
+
+**The dump contains stored page HTML and every URL you have captured. Treat the
+file as sensitive** — it is the whole database in plain text.
+
+### Import rules
+
+| Rule | Consequence |
+| --- | --- |
+| Insert with `ON CONFLICT DO NOTHING` | A row already present is skipped, never overwritten. A local edit always beats the file. |
+| Re-import is a no-op | Running the same dump twice changes nothing. |
+| One row per transaction | A row that violates a constraint is counted and skipped; the rest of the restore still applies. |
+| Unknown table name refused | The whole file is rejected before any SQL is built. |
+| Manifest required | A file without one, or with an unreadable `version`, is refused outright. |
+| Sequences resynced | Serial sequences advance past imported ids, so the next locally created row does not collide. |
+
+The result is flashed as `Imported N row(s), skipped M already present, K failed`,
+with up to ten failure reasons.
+
+### Runtime state imports inert
+
+A full dump is a photograph of another instance's queue, and two tables are live
+state rather than history:
+
+- **`outbox_events`** — a pending row would enqueue a render this instance never
+  requested, against a capture id that may not exist here. Imported rows arrive
+  marked published, so the dispatcher (which selects `published_at IS NULL`)
+  ignores them.
+- **`interaction_sessions`** — an open row holds the
+  `one_open_interaction_per_capture` lock, permanently blocking its capture.
+  Imported rows arrive `failed` with `error_code = imported_dump`.
+
+Both are still exported in full: fidelity was the point. They simply cannot act
+on arrival.
+
+### What import does not do
+
+- It does not delete. Restoring into a populated database merges; it never
+  reconciles a row that exists locally but not in the dump.
+- It does not migrate across schema versions. A dump from a build with different
+  columns imports only the columns this schema shares, and rows whose columns
+  match nothing are counted as failed.
+- It does not carry screenshots. Evidence lives in object storage, not in
+  PostgreSQL; the dump preserves each `screenshot_key`, but the images must be
+  copied separately or the keys will dangle.
 
 ## Design constraints
 
