@@ -359,6 +359,35 @@
       border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-dim);
     }
     input:disabled { color: var(--muted); background: var(--panel-2); }
+
+    /* File inputs were the one control the design system never claimed, so every
+       upload form fell back to the raw browser widget — a grey OS button and
+       "no file chosen" sitting inline with its label. The control itself cannot
+       be restyled, but its ::file-selector-button can, so the field is given the
+       same box as a text input and the picker is dressed as a secondary button. */
+    input[type="file"] {
+      font-family: var(--mono); font-size: 0.82rem; color: var(--muted);
+      background: var(--panel); border: 1px dashed var(--line-bright);
+      border-radius: 8px; padding: 0.55rem 0.7rem; width: 100%; max-width: 34rem;
+      cursor: pointer; transition: border-color .14s ease, background .14s ease;
+    }
+    input[type="file"]:hover { border-color: var(--accent); background: var(--accent-dim); }
+    input[type="file"]:focus-visible { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
+    input[type="file"]::file-selector-button {
+      font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--text); background: var(--panel-2);
+      border: 1px solid var(--line-bright); border-radius: 6px;
+      padding: 0.4rem 0.75rem; margin-right: 0.75rem; cursor: pointer;
+      transition: background .14s ease, border-color .14s ease, color .14s ease;
+    }
+    input[type="file"]::file-selector-button:hover {
+      color: var(--accent); border-color: var(--accent); background: var(--panel);
+    }
+
+    /* Stacked label-over-control, so a field never runs inline with its label. */
+    .form-field { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 1rem; }
+    .form-field .hint { font-size: 0.76rem; color: var(--muted); line-height: 1.5; }
+    .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
     .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 1.1rem 0 1rem; }
     .toolbar .spacer { flex: 1; }
     .count-chip {

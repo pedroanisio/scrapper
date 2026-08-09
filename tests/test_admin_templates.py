@@ -250,3 +250,46 @@ def test_document_sizes_are_labelled_by_which_document_they_measure() -> None:
     assert size_label is not None, "document size is stated without naming its document"
     label_text = _strip_jinja(size_label.get_text(" ", strip=True)).lower()
     assert "html" in label_text, f"size figure does not name its document: {label_text!r}"
+
+
+def test_file_inputs_are_claimed_by_the_design_system() -> None:
+    """A control the stylesheet never claims renders as a raw browser widget.
+
+    ``input[type="file"]`` was the one field the sheet skipped, so every upload
+    form fell back to an OS button and "no file chosen" sitting inline with its
+    label — visibly foreign on a page where every other control is styled.
+    """
+    stylesheet = _soup("base.html").find("style")
+    assert isinstance(stylesheet, Tag)
+    css = stylesheet.get_text()
+
+    assert 'input[type="file"]' in css, "file inputs must be styled like every other control"
+    # The control itself cannot be restyled; its picker button is the only part
+    # that can, so dropping this rule silently returns the grey OS button.
+    assert "::file-selector-button" in css
+
+
+def test_every_file_input_is_stacked_over_its_label() -> None:
+    """Label and control must not run inline, which is what a bare sibling does.
+
+    ``maintenance.html`` is exempt only until the concurrent edit holding its
+    lock lands; the element-level styling above already fixes its appearance,
+    and the wrapper is a follow-up. Remove the exemption when it is applied.
+    """
+    pending_handoff = {"maintenance.html"}
+    offenders: list[str] = []
+
+    for template in sorted(TEMPLATES.glob("*.html")):
+        if template.name in pending_handoff:
+            continue
+        soup = BeautifulSoup(template.read_text(), "html.parser")
+        for control in soup.select('input[type="file"]'):
+            parent = control.parent
+            classes = parent.get("class") or [] if isinstance(parent, Tag) else []
+            if "form-field" not in classes:
+                offenders.append(f"{template.name}:input#{control.get('id')}")
+
+    assert offenders == [], (
+        "file inputs must sit in a .form-field so the label stacks above them: "
+        + ", ".join(offenders)
+    )
