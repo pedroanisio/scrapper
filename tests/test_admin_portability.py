@@ -26,6 +26,7 @@ from src.admin.portability import (
     _json_safe,
     import_dump,
     list_tables,
+    stream_dump,
 )
 from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CaptureState
@@ -495,3 +496,114 @@ class TestJsonSafety:
 
     def test_sequences_are_rendered_elementwise(self) -> None:
         assert _json_safe(("a", "b")) == ["a", "b"]
+
+
+class TestExportStreams:
+    """The dump must never be fully materialized.
+
+    The first implementation built the whole file in a list before responding.
+    On the operator's instance that was 3.7 GB across 7,643 stored pages: the
+    browser sat on an idle socket for ~28 s and the admin container had to hold
+    the entire database in RSS. A dump that only works on a small database is
+    not a backup tool.
+    """
+
+    def test_the_view_never_materializes_the_dump(
+        self, client: FlaskClient, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        database = new_database()
+        for index in range(3):
+            _seed_capture(database, f"https://stream.test/{index}")
+        database.close()
+
+        response = client.get("/maintenance/export")
+
+        # A realized body sets Content-Length; a streamed one cannot know it.
+        assert response.headers.get("Content-Length") is None
+        assert response.is_streamed, "the export buffered the whole dump before sending"
+        assert response.headers.get("X-Accel-Buffering") == "no"
+
+    def test_a_streamed_export_still_carries_every_row(
+        self, client: FlaskClient, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        database = new_database()
+        for index in range(5):
+            _seed_capture(database, f"https://stream.test/full/{index}")
+        database.close()
+
+        payload = client.get("/maintenance/export").data
+
+        assert len(_rows_for(payload, "scraps")) == 5
+        assert _records(payload)[0]["kind"] == "manifest"
+
+    def test_the_stream_outlives_the_request_scoped_adapter(
+        self, client: FlaskClient, new_database: Callable[[], PostgresDB]
+    ) -> None:
+        """Teardown closes the request adapter, so the stream needs its own.
+
+        Reading the body after the view returned is exactly what a real download
+        does; against a request-scoped connection it died with
+        "the connection is closed".
+        """
+        database = new_database()
+        _seed_capture(database, "https://stream.test/late")
+        database.close()
+
+        response = client.get("/maintenance/export")
+        # Consume only after the view has returned and teardown has run.
+        body = b"".join(response.response)
+
+        assert _rows_for(body, "scraps"), "the stream died once the request ended"
+
+    def test_the_streaming_connection_is_closed_when_the_dump_ends(
+        self,
+        new_database: Callable[[], PostgresDB],
+        postgres_connection_kwargs: dict[str, object],
+        postgres_schema: str,
+    ) -> None:
+        """A dump per operator click must not leak a connection each time."""
+        database = new_database()
+        _seed_capture(database, "https://stream.test/leak")
+        database.close()
+
+        opened: list[PostgresDB] = []
+
+        def open_adapter() -> PostgresDB:
+            adapter = PostgresDB(**postgres_connection_kwargs, schema=postgres_schema)  # type: ignore[arg-type]
+            opened.append(adapter)
+            return adapter
+
+        lines = list(stream_dump(open_adapter))
+
+        assert opened, "no adapter was opened for the stream"
+        assert all(adapter.connection.closed for adapter in opened), (
+            "the streaming connection outlived its dump"
+        )
+        assert json.loads(lines[0])["kind"] == "manifest"
+
+    def test_the_streaming_connection_closes_even_if_the_consumer_stops_early(
+        self,
+        new_database: Callable[[], PostgresDB],
+        postgres_connection_kwargs: dict[str, object],
+        postgres_schema: str,
+    ) -> None:
+        """A cancelled download is the common case, not the exceptional one."""
+        database = new_database()
+        for index in range(5):
+            _seed_capture(database, f"https://stream.test/abandon/{index}")
+        database.close()
+
+        opened: list[PostgresDB] = []
+
+        def open_adapter() -> PostgresDB:
+            adapter = PostgresDB(**postgres_connection_kwargs, schema=postgres_schema)  # type: ignore[arg-type]
+            opened.append(adapter)
+            return adapter
+
+        stream = stream_dump(open_adapter)
+        next(stream)  # take only the manifest, then walk away
+        stream.close()
+
+        assert opened and all(adapter.connection.closed for adapter in opened), (
+            "abandoning a download leaked its connection"
+        )

@@ -75,34 +75,86 @@
     "blocked_by": null
   },
   {
-    "task_id": "task-1786273898603-495b",
-    "agent_id": "agent-claude-opus5-bulk-fail",
-    "objective": "Bulk-fail captures parked on awaiting_human: adapter method + tests. Admin route/template deferred to a follow-up task while agent-claude-opus5-db-portability holds those locks.",
+    "task_id": "task-1786277840828-8876",
+    "agent_id": "agent-claude-opus5-export-stream",
+    "objective": "Export must stream: it buffers the whole dump in memory (3.7GB on the live instance, 3.26GB of HTML over 7643 pages) before sending a byte. Give the stream its own connection so it is not tied to request teardown, and use a server-side cursor so rows are not all fetched at once.",
     "declared_files": [
-      "src/db/postgres_db.py",
-      "src/db/database.py",
-      "tests/test_bulk_fail_awaiting_human.py"
+      "src/admin/portability.py",
+      "src/admin/maintenance.py",
+      "tests/test_admin_portability.py",
+      "docs/maintenance.md"
     ],
     "status": "in-progress",
-    "opened_at": "2026-08-09T11:11:38Z",
-    "updated_at": "2026-08-09T11:11:38Z",
+    "opened_at": "2026-08-09T12:17:20Z",
+    "updated_at": "2026-08-09T12:17:20Z",
     "closed_at": null,
     "result_summary": null,
     "actual_files": null,
-    "scope_changes": [
-      {
-        "action": "removed",
-        "file": "src/admin/maintenance.py",
-        "reason": "locked by agent-claude-opus5-db-portability (task-1786271860236-2797), not stale",
-        "timestamp": "2026-08-09T11:11:38Z"
-      },
-      {
-        "action": "removed",
-        "file": "src/admin/templates/maintenance.html",
-        "reason": "locked by agent-claude-opus5-db-portability (task-1786271860236-2797), not stale",
-        "timestamp": "2026-08-09T11:11:38Z"
-      }
+    "scope_changes": [],
+    "blocked_by": null
+  },
+  {
+    "task_id": "task-1786278084094-2fa7",
+    "agent_id": "agent-claude-opus5-driftfix-p1",
+    "objective": "Fix all 4 P1/HIGH drift-risk findings: generalize the DDL backfill invariant to every table (#1,#4), add a url_for enumeration guard (#2), replace SELECT * with explicit column constants in postgres_db (#3). Add regression tests for each.",
+    "declared_files": [
+      "src/db/postgres_db.py",
+      "tests/db/test_schema_upgrade_parity.py",
+      "tests/test_admin_templates.py",
+      "CHANGELOG.md",
+      "drift-risk-map.md"
     ],
-    "blocked_by": "task-1786271860236-2797"
+    "status": "in-progress",
+    "opened_at": "2026-08-09T12:21:24Z",
+    "updated_at": "2026-08-09T12:21:24Z",
+    "closed_at": null,
+    "result_summary": null,
+    "actual_files": null,
+    "scope_changes": [],
+    "blocked_by": null
+  },
+  {
+    "task_id": "task-1786278300000-fcingest",
+    "agent_id": "agent-claude-opus5-firecrawl-ingest",
+    "objective": "Firecrawl webhook ingestion (Option A: separate provenance). Accept crawl.page webhooks at POST /ingest/firecrawl, verify the HMAC-SHA256 X-Firecrawl-Signature against a .env secret, and persist rawHtml through the existing HTML+outbox transaction so extraction and HXL extractors run unchanged. Ingested rows are marked with non-native provenance and never claim policy validation.",
+    "declared_files": [
+      "src/config.py",
+      "src/api/ingest_routes.py",
+      "src/api/ingest_schemas.py",
+      "src/application/ingest_use_cases.py",
+      "src/app.py",
+      ".env.example",
+      "docs/firecrawl-ingest.md",
+      "tests/test_firecrawl_ingest.py"
+    ],
+    "status": "in-progress",
+    "opened_at": "2026-08-09T12:24:37Z",
+    "updated_at": "2026-08-09T12:24:37Z",
+    "progress": "Opened. Persistence layer (migration 5 provenance/firecrawl_job_id + postgres_db adapter) DEFERRED: src/db/postgres_db.py and tests/db/test_schema_upgrade_parity.py are locked by agent-claude-opus5-driftfix-p1. Building config/API/use-case layer against a persistence port first."
+  },
+  {
+    "task_id": "task-1786278389811-c205",
+    "agent_id": "agent-codex-anthropic-hxl",
+    "objective": "Create Anthropic URL-family HXL extractors and TDD coverage",
+    "declared_files": [
+      "extractors/anthropic/editorial-detail.hxl",
+      "extractors/anthropic/landing-index.hxl",
+      "extractors/anthropic/pdf-document.hxl",
+      "extractors/anthropic/documentation.hxl",
+      "extractors/anthropic/help-article.hxl",
+      "extractors/anthropic/host-root.hxl",
+      "extractors/anthropic/legal-archive.hxl",
+      "extractors/anthropic/dated-blog.hxl",
+      "extractors/anthropic/bundle.json",
+      "tests/domain/test_anthropic_hxl_extractors.py"
+    ],
+    "status": "in-progress",
+    "opened_at": "2026-08-09T12:26:29Z",
+    "updated_at": "2026-08-09T12:26:29Z",
+    "closed_at": null,
+    "result_summary": null,
+    "actual_files": null,
+    "scope_changes": [],
+    "blocked_by": null
   }
 ]

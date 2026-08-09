@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -39,6 +40,11 @@ DUMP_VERSION = 1
 #: Marks the file as ours. A stray NDJSON file is refused rather than partially
 #: applied.
 DUMP_FORMAT = "scrapper-logical-dump"
+
+#: Rows fetched per round trip from a server-side cursor. Large enough that a
+#: wide table is not chatty, small enough that a batch of stored HTML pages is
+#: never a meaningful fraction of the process's memory.
+ROW_BATCH = 200
 
 #: Tables holding live runtime state rather than history. Exported for
 #: fidelity, imported inert — see :func:`_neutralize`.
@@ -178,18 +184,50 @@ def export_dump(database: IDatabase, *, now: datetime | None = None) -> Iterator
         + "\n"
     )
     connection = database.connection  # type: ignore[attr-defined]
-    for table in tables:
-        columns = _columns(database, table)
-        if not columns:
-            continue
-        projection = ", ".join(f'"{column}"' for column in columns)
-        with connection.cursor() as cursor:
-            cursor.execute(f'SELECT {projection} FROM "{table}"')  # noqa: S608 - identifiers are introspected
-            for row in cursor:
-                payload = {
-                    column: _json_safe(value) for column, value in zip(columns, row, strict=False)
-                }
-                yield json.dumps({"table": table, "row": payload}, ensure_ascii=False) + "\n"
+    # The adapter runs autocommit, but DECLARE CURSOR requires a transaction
+    # block. One transaction spanning every table is also what makes the dump a
+    # consistent snapshot rather than a series of independent reads that a
+    # concurrent worker could interleave writes between.
+    with connection.transaction():
+        for index, table in enumerate(tables):
+            columns = _columns(database, table)
+            if not columns:
+                continue
+            projection = ", ".join(f'"{column}"' for column in columns)
+            # A named cursor is a server-side cursor: rows arrive in batches
+            # instead of the driver materializing the whole table client-side.
+            # Without it a single SELECT over stored HTML pulls gigabytes into
+            # this process before the first line is ever yielded.
+            with connection.cursor(name=f"dump_{index}") as cursor:
+                cursor.itersize = ROW_BATCH
+                cursor.execute(f'SELECT {projection} FROM "{table}"')  # noqa: S608 - identifiers are introspected
+                for row in cursor:
+                    payload = {
+                        column: _json_safe(value)
+                        for column, value in zip(columns, row, strict=False)
+                    }
+                    yield json.dumps({"table": table, "row": payload}, ensure_ascii=False) + "\n"
+
+
+def stream_dump(open_database: Callable[[], IDatabase]) -> Iterator[str]:
+    """Yield a dump over a connection this generator owns and closes.
+
+    The request-scoped adapter is closed by Flask's teardown as soon as the view
+    returns, which is *before* a streamed body is consumed — reading it then
+    failed with "the connection is closed". Buffering the whole dump avoided
+    that but cost one full copy of the database in memory (3.7 GB on a real
+    instance). Owning a second connection is what allows genuine streaming.
+
+    ``finally`` covers the abandoned download, which is the common case: a
+    consumer that stops early triggers ``GeneratorExit`` here, and without this
+    every cancelled click would leak a PostgreSQL connection.
+    """
+    database = open_database()
+    try:
+        yield from export_dump(database)
+    finally:
+        with suppress(Exception):
+            database.close()
 
 
 def _neutralize(table: str, row: dict[str, Any]) -> dict[str, Any]:

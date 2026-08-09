@@ -18,15 +18,18 @@ so a maintenance action can never write a state the normal pipeline could not.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from flask import Flask, abort, flash, redirect, render_template, request, url_for
+from flask import Flask, abort, current_app, flash, redirect, render_template, request, url_for
 from flask import Response as FlaskResponse
 from werkzeug.wrappers import Response
 
-from src.admin.portability import DumpRejected, export_dump, import_dump
+from src.admin.portability import DumpRejected, import_dump, stream_dump
+from src.config import settings
 from src.db.database import IDatabase
+from src.db.factory import DatabaseFactory
 from src.domain.capture_job import CaptureRecord, CaptureState, InvalidCaptureTransition
 from src.domain.interaction_session import InteractionSession, InteractionState
 
@@ -177,6 +180,18 @@ def register_maintenance_routes(app: Flask, get_db: object) -> None:
     def database() -> IDatabase:
         return resolve_db()  # type: ignore[operator,no-any-return]
 
+    def export_database_opener() -> Callable[[], IDatabase]:
+        """Bind an adapter factory while the application context still exists.
+
+        ``current_app`` is unavailable by the time a streamed body is consumed,
+        so the ``DB_PROVIDER`` seam has to be read here, inside the request, and
+        handed to the generator as a plain callable.
+        """
+        provider = current_app.config.get("DB_PROVIDER")
+        if provider is not None:
+            return provider  # type: ignore[no-any-return]
+        return lambda: DatabaseFactory.from_settings(settings)
+
     @app.get("/maintenance")
     def maintenance() -> str:
         """Render the read-only picture of everything needing an operator.
@@ -319,28 +334,27 @@ def register_maintenance_routes(app: Flask, get_db: object) -> None:
     def maintenance_export() -> FlaskResponse | Response:
         """Stream a full logical dump of every table as NDJSON.
 
-        ``stream_with_context`` keeps the *application* context alive for the
-        generator, but the teardown that closes the request-scoped adapter still
-        runs when the response object is returned — so the cursor must be driven
-        while the view is executing. Rows are therefore pulled here and handed
-        to Werkzeug as an already-realized sequence.
+        The dump is streamed rather than assembled: on a real instance it is
+        gigabytes, and buffering it held one full copy of the database in this
+        process while the operator's browser sat on an idle socket.
 
-        That trades constant memory for a correct dump. The export is an
-        operator action on a machine they control, not a hot path, and a dump
-        that dies with "the connection is closed" is worth nothing.
+        Streaming needs a connection that outlives the request, because Flask's
+        teardown closes the request-scoped adapter as soon as this view returns —
+        before Werkzeug consumes the body. :func:`stream_dump` therefore opens
+        and closes one of its own, and ``open_export_database`` is resolved here,
+        inside the request, so the generator never touches ``g``.
         """
         filename = f"scrapper-dump-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.ndjson"
-        try:
-            lines = list(export_dump(database()))
-        except Exception:
-            logger.exception("Logical export failed")
-            flash("Could not export the database — nothing was written.", "error")
-            return redirect(url_for("maintenance"))
-
         return FlaskResponse(
-            lines,
+            stream_dump(export_database_opener()),
             mimetype="application/x-ndjson",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                # Without this an nginx or similar in front of the admin buffers
+                # the whole response to disk, reintroducing exactly the wait
+                # streaming removes.
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @app.post("/maintenance/import")

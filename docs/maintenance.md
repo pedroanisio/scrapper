@@ -77,6 +77,33 @@ graph, so rows import parents-first without tripping a constraint.
 **The dump contains stored page HTML and every URL you have captured. Treat the
 file as sensitive** — it is the whole database in plain text.
 
+### Size and streaming
+
+A dump is roughly the size of your stored HTML, so it is measured in gigabytes,
+not megabytes. On a reference instance of 7,643 captured pages the file is
+**3.45 GB across 84,589 lines**.
+
+It is therefore streamed, not assembled. The response is
+`Transfer-Encoding: chunked` with no `Content-Length`, the first byte arrives in
+about 30 ms regardless of database size, and the admin process holds one
+200-row batch (`ROW_BATCH`) rather than a copy of the database. The export runs
+inside a single transaction, so the file is a consistent snapshot even while
+workers keep writing.
+
+Two consequences worth knowing:
+
+- **Download to a file, not to a terminal.** `curl -o dump.ndjson …`, not `curl`
+  into a pipe you did not size for gigabytes.
+- **The stream owns its own database connection**, opened when the download
+  starts and closed when it ends — including when the download is cancelled, so
+  an abandoned click does not leak a connection. It is a second connection for
+  the duration of the transfer; on a pool sized to the default this is fine, but
+  do not run many concurrent exports.
+- **Behind a reverse proxy**, the response sets `X-Accel-Buffering: no`. nginx
+  respects it; if you front the admin with something else, disable response
+  buffering for this route or the proxy will spool the whole dump to disk first
+  and reintroduce the wait.
+
 ### Import rules
 
 | Rule | Consequence |
