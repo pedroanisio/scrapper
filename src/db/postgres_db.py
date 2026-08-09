@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,6 +27,13 @@ from src.services.capture import CaptureObservation, CaptureOutcome
 from .base_db import BaseDB
 from .database import ContentRow, IDatabase, ScrapRow, ScrapSummaryRow
 from .migrations import CORE_POSTGRES_MIGRATIONS, apply_postgres_migrations
+
+logger = logging.getLogger(__name__)
+
+#: Upper bound on one bulk maintenance sweep. High enough to clear any realistic
+#: backlog in a single action, low enough that a runaway cannot hold a
+#: transaction open across the whole table.
+_BULK_LIMIT = 10_000
 
 
 class PostgresDB(IDatabase, BaseDB):
@@ -367,6 +375,60 @@ class PostgresDB(IDatabase, BaseDB):
             (state, limit),
         )
         return [self._capture_from_row(row) for row in rows]
+
+    def fail_captures_awaiting_human(self, *, error_code: str, message: str) -> int:
+        """Fail every capture parked on a human challenge; return how many.
+
+        ``AWAITING_HUMAN`` is the one non-terminal state with no automatic
+        escape: a capture waits there until a person clears the challenge. That
+        is right for a page worth rescuing, but a crawl can park dozens, and
+        clearing each by hand only to let the crawl settle is not a workflow.
+
+        A parked capture may or may not have an open interaction session, and
+        the two need different paths. With a session, ``fail_interaction_session``
+        settles the session and its capture in one transaction — failing the
+        capture alone would leave an ``active`` row behind, and the partial
+        unique index that permits one open session per capture would then block
+        every future attempt on that page forever. Without a session, the plain
+        validated transition is enough.
+
+        Rows are handled independently so one failure cannot hide the rest,
+        matching ``reap_expired_sessions``. The result stays recoverable:
+        ``FAILED -> CAPTURED`` remains legal, so a capture abandoned by mistake
+        can be requeued rather than re-crawled.
+        """
+        failed = 0
+        for capture in self.list_captures_in_state(CaptureState.AWAITING_HUMAN, limit=_BULK_LIMIT):
+            try:
+                session = self.get_open_interaction_session(capture.id)
+                if session is None:
+                    self.transition_capture(
+                        capture.id,
+                        CaptureState.FAILED,
+                        error_code=error_code,
+                        message=message,
+                    )
+                else:
+                    # A session still at REQUESTED never reached ACTIVE, and
+                    # CANCELLED is reachable only from ACTIVE. Recording FAILED
+                    # is the honest outcome for a session whose browser never
+                    # came up, and it frees the capture either way.
+                    intent = (
+                        InteractionState.FAILED
+                        if session.state is InteractionState.REQUESTED
+                        else InteractionState.CANCELLED
+                    )
+                    self.fail_interaction_session(
+                        session.id,
+                        intent,
+                        error_code=error_code,
+                        message=message,
+                    )
+            except Exception:
+                logger.exception("Failed to abandon capture %s", capture.id)
+                continue
+            failed += 1
+        return failed
 
     def get_capture_for_scrap(self, content_id: int) -> CaptureRecord | None:
         row = self._fetchone("SELECT * FROM capture_jobs WHERE scrap_id = %s", (content_id,))
