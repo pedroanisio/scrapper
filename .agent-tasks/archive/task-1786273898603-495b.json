@@ -1,0 +1,40 @@
+{
+  "task_id": "task-1786273898603-495b",
+  "agent_id": "agent-claude-opus5-bulk-fail",
+  "objective": "Bulk-fail captures parked on awaiting_human: adapter method + tests. Admin route/template deferred to a follow-up task while agent-claude-opus5-db-portability holds those locks.",
+  "declared_files": [
+    "src/db/postgres_db.py",
+    "src/db/database.py",
+    "tests/test_bulk_fail_awaiting_human.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T11:11:38Z",
+  "updated_at": "2026-08-09T12:11:48Z",
+  "closed_at": "2026-08-09T12:11:48Z",
+  "result_summary": "Added fail_captures_awaiting_human + count_captures_in_state adapter methods and a 'Fail all pending' maintenance-desk action scoped to AWAITING_HUMAN. Closes any open interaction session with its capture (REQUESTED->FAILED, ACTIVE->CANCELLED) so the partial unique index cannot permanently block the page; result stays reversible via FAILED->CAPTURED. 15 new tests; full suite 1581 passed at 95.10%. Deployed; desk reads the live 44 parked captures. Commits 79f76f9, 12672f3, 46b5405.",
+  "actual_files": [
+    "src/db/postgres_db.py",
+    "src/db/database.py",
+    "src/admin/maintenance.py",
+    "src/admin/templates/maintenance.html",
+    "tests/test_bulk_fail_awaiting_human.py",
+    "tests/test_admin_maintenance.py",
+    "tests/test_registry_decomposition.py",
+    "CHANGELOG.md"
+  ],
+  "scope_changes": [
+    {
+      "action": "removed",
+      "file": "src/admin/maintenance.py",
+      "reason": "locked by agent-claude-opus5-db-portability (task-1786271860236-2797), not stale",
+      "timestamp": "2026-08-09T11:11:38Z"
+    },
+    {
+      "action": "removed",
+      "file": "src/admin/templates/maintenance.html",
+      "reason": "locked by agent-claude-opus5-db-portability (task-1786271860236-2797), not stale",
+      "timestamp": "2026-08-09T11:11:38Z"
+    }
+  ],
+  "blocked_by": "task-1786271860236-2797"
+}

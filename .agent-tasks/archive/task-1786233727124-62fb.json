@@ -1,0 +1,103 @@
+{
+  "task_id": "task-1786233727124-62fb",
+  "agent_id": "agent-claude-opus5-crawl-settle",
+  "objective": "Fix stale RUNNING crawls: add a settle sweeper that closes crawls whose frontier can no longer progress (terminal FAILED when no page ever succeeded), and surface awaiting_human counts across admin index, REST API, and MCP.",
+  "declared_files": [
+    "src/application/crawl/use_cases.py",
+    "src/db/crawl_repositories.py",
+    "src/workers/scheduler_worker.py",
+    "src/admin/app.py",
+    "src/api/crawl_routes.py",
+    "src/api/crawl_schemas.py",
+    "src/mcp_server/server.py",
+    "src/domain/crawl_job.py",
+    "tests/test_crawl_settle_sweeper.py",
+    "tests/test_crawl_use_cases.py",
+    "tests/test_crawl_repositories.py",
+    "docs/crawl.md",
+    "docs/architecture.md",
+    "README.md",
+    "docs/mcp.md",
+    "CHANGELOG.md"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T00:02:07Z",
+  "updated_at": "2026-08-09T10:39:31Z",
+  "closed_at": "2026-08-09T10:39:31Z",
+  "result_summary": "Added a periodic crawl settle sweep on scheduler_worker (COMPLETED when any page was captured, FAILED when none were; parked and not-yet-seeded crawls left RUNNING) and surfaced awaiting_human on the admin index, REST list/detail, and MCP get_crawl. 24 new tests incl. 3 end-to-end against real PostgreSQL; full suite 1536 passed at 95.16% coverage. Deployed and verified against the live stack. Commits 51d2036, 6996ecd; GitHub issue #6 filed and closed.",
+  "actual_files": [
+    "src/application/crawl/use_cases.py",
+    "src/application/crawl/__init__.py",
+    "src/db/crawl_repositories.py",
+    "src/workers/scheduler_worker.py",
+    "src/api/crawl_routes.py",
+    "src/api/crawl_schemas.py",
+    "src/mcp_server/server.py",
+    "src/admin/app.py",
+    "src/admin/templates/crawls.html",
+    "tests/test_crawl_settle_sweeper.py",
+    "tests/test_crawl_attention.py",
+    "docs/crawl.md",
+    "docs/architecture.md",
+    "docs/mcp.md",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scope_changes": [
+    {
+      "action": "removed",
+      "file": "docs/crawl.md",
+      "reason": "locked by agent-claude-opus5-scale (task-1786232123304-26d5)",
+      "timestamp": "2026-08-09T00:02:07Z"
+    },
+    {
+      "action": "removed",
+      "file": "docs/architecture.md",
+      "reason": "locked by agent-claude-opus5-scale (task-1786232123304-26d5)",
+      "timestamp": "2026-08-09T00:02:07Z"
+    },
+    {
+      "action": "removed",
+      "file": "README.md",
+      "reason": "locked by agent-claude-opus5-scale (task-1786232123304-26d5)",
+      "timestamp": "2026-08-09T00:02:07Z"
+    },
+    {
+      "action": "removed",
+      "file": "CHANGELOG.md",
+      "reason": "locked by agent-claude-opus5-queue-topic (task-1786233223307-9aaa)",
+      "timestamp": "2026-08-09T00:02:07Z"
+    },
+    {
+      "action": "added",
+      "file": "docs/crawl.md",
+      "reason": "lock released by peer agent; docs are in scope",
+      "timestamp": "2026-08-09T00:14:55Z"
+    },
+    {
+      "action": "added",
+      "file": "docs/architecture.md",
+      "reason": "lock released by peer agent; docs are in scope",
+      "timestamp": "2026-08-09T00:14:55Z"
+    },
+    {
+      "action": "added",
+      "file": "README.md",
+      "reason": "lock released by peer agent; docs are in scope",
+      "timestamp": "2026-08-09T00:14:55Z"
+    },
+    {
+      "action": "added",
+      "file": "docs/mcp.md",
+      "reason": "get_crawl tool table must document the new awaiting_human field",
+      "timestamp": "2026-08-09T00:18:05Z"
+    },
+    {
+      "action": "added",
+      "file": "CHANGELOG.md",
+      "reason": "lock released; release notes are a required doc surface",
+      "timestamp": "2026-08-09T10:36:53Z"
+    }
+  ],
+  "blocked_by": null
+}
