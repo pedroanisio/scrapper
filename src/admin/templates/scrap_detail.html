@@ -65,6 +65,15 @@
     <button type="button" data-copy-url="{{ url_for('download_text', scrap_id=scrap.id) }}">Copy</button>
   </div>
   {% endif %}
+  {% if markdown %}
+  <div class="action-group">
+    <span class="group-label">Markdown</span>
+    <form class="inline" method="get" action="{{ url_for('download_markdown', scrap_id=scrap.id) }}">
+      <button type="submit">Download</button>
+    </form>
+    <button type="button" data-copy-url="{{ url_for('download_markdown', scrap_id=scrap.id) }}">Copy</button>
+  </div>
+  {% endif %}
   <div class="action-group">
     <form class="inline" method="post" action="{{ url_for('requeue_scrap', scrap_id=scrap.id) }}">
       <button type="submit">Re-queue extraction</button>

@@ -1,3 +1,4 @@
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field, HttpUrl
@@ -101,11 +102,24 @@ class SearchResponse(BaseModel):
     per_page: int = Field(gt=0, le=100)
 
 
+class TextFormat(StrEnum):
+    """Which rendering of a capture's text to return.
+
+    Two representations, not two formattings of one: ``text`` is the flat
+    extraction used for substring search, ``markdown`` keeps the heading, list
+    and code structure a chunker or an LLM needs.
+    """
+
+    TEXT = "text"
+    MARKDOWN = "markdown"
+
+
 class TextContentResponse(BaseModel):
     """Text extracted asynchronously from a stored capture."""
 
     url: HttpUrl
     text_content: str
+    format: TextFormat = TextFormat.TEXT
 
 
 class HealthResponse(BaseModel):

@@ -206,6 +206,15 @@ The durable workflow adds eight tables without deleting existing rows:
 - `schedule_runs`: append-only capture history for each recurring schedule.
 - `interaction_sessions`: non-secret lifecycle metadata linking one bounded manual attempt to a capture; viewer URLs and access tokens are intentionally absent.
 
+The extraction worker stores two renderings of every accepted page. `text_content`
+is the flat, newline-joined visible text used for substring search. `markdown_content`
+keeps the document's structure — headings, lists, links, code fences — with page
+furniture dropped, which is what a chunker, an embedding model or an LLM should be
+given. Markdown is an enrichment, not the contract: a conversion failure leaves the
+column `NULL` and the capture still reaches `ready` with its text. `NULL` is therefore
+"never converted" and drives a resumable backfill; see
+[Markdown extraction](markdown.md).
+
 Adapter initialization backfills one job and initial transition for each legacy scrap. Rows with extracted text become `ready`; other legacy scraps become `captured`. The operation is idempotent because each scrap can reference at most one capture job and backfill queries exclude already represented rows.
 
 ## API and client surfaces

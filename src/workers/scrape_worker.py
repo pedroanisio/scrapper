@@ -14,9 +14,11 @@ from src.config import configure_logging, settings
 from src.db.crawl_repositories import build_crawl_repository, crawl_schema_exists
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
+from src.db.markdown_repositories import build_markdown_repository
 from src.db.sitemap_repositories import build_sitemap_repository, sitemap_schema_exists
 from src.domain.capture_job import SCRAPE_QUEUE_TOPIC
 from src.services.crawl_policy import build_crawl_ledger
+from src.services.markdown import html_to_markdown
 from src.services.network_policy import PublicNetworkPolicy
 from src.services.robots import RobotsPolicy, build_robots_fetcher
 from src.services.telemetry import capture_context
@@ -130,6 +132,46 @@ def extract_text(html: str) -> str:
     return "\n".join(" ".join(fragment.split()) for fragment in soup.stripped_strings)
 
 
+def store_markdown(content_id: int, html: str, database: IDatabase) -> bool:
+    """Render and attach markdown, reporting whether it was stored.
+
+    Markdown is an enrichment; extracted text is the contract. A conversion
+    failure is therefore logged and swallowed — failing the capture over a
+    formatting problem would lose a page that was successfully captured and
+    successfully extracted. The column stays ``NULL``, which is exactly what
+    the backfill looks for, so a failure here is retried rather than lost.
+    """
+    try:
+        markdown = html_to_markdown(html)
+    except Exception:
+        logger.exception("Markdown conversion failed for capture %s", content_id)
+        return False
+    try:
+        build_markdown_repository(database).store(content_id, markdown)
+    except Exception:
+        logger.exception("Could not persist markdown for capture %s", content_id)
+        return False
+    return True
+
+
+def backfill_markdown(database: IDatabase, *, limit: int = 500) -> int:
+    """Convert stored captures that have no markdown yet; return the count.
+
+    Resumable by construction: it selects on ``markdown_content IS NULL``, so
+    each run continues where the last stopped and a run after the last row
+    converts nothing. Bounded by ``limit`` because the corpus is thousands of
+    pages and an unbounded pass would hold one transaction over all of them.
+    """
+    repository = build_markdown_repository(database)
+    converted = 0
+    for content_id, html in repository.list_unconverted(limit):
+        if store_markdown(content_id, html, database):
+            converted += 1
+    if converted:
+        logger.info("Backfilled markdown for %d capture(s)", converted)
+    return converted
+
+
 def get_database() -> IDatabase:
     """Build the worker's configured database adapter."""
     return DatabaseFactory.from_settings(settings)
@@ -149,6 +191,9 @@ def process_content(content_id: int, database: IDatabase) -> bool:
             )
             return False
         database.complete_extraction(content_id, extract_text(content))
+        # After complete_extraction: the row markdown attaches to does not
+        # exist until the text is committed.
+        store_markdown(content_id, content, database)
         run_structured_extraction(content_id, database)
         run_crawl_expansion(content_id, database)
         return True

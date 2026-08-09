@@ -57,6 +57,7 @@ from src.db.crawl_repositories import (
 )
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
+from src.db.markdown_repositories import build_markdown_repository
 from src.db.schedule_repositories import (
     DuplicateSchedule,
     PostgresScheduleRepository,
@@ -548,6 +549,7 @@ def _register_scrap_routes(app: Flask) -> None:
             "scrap_detail.html",
             scrap=scrap,
             text=db.get_extracted_text(scrap_id),
+            markdown=build_markdown_repository(db).get(scrap_id),
             capture=capture,
             transitions=db.get_capture_transitions(capture.id) if capture else [],
             extractor_rows=extractor_rows,
@@ -576,6 +578,18 @@ def _register_scrap_routes(app: Flask) -> None:
             text,
             mimetype="text/plain",
             headers={"Content-Disposition": f"attachment; filename=scrap-{scrap_id}.txt"},
+        )
+
+    @app.get("/scraps/<int:scrap_id>/download/markdown")
+    def download_markdown(scrap_id: int) -> FlaskResponse:
+        """Serve the structured rendering, or 404 when it was never generated."""
+        markdown = build_markdown_repository(get_db()).get(scrap_id)
+        if markdown is None:
+            abort(404)
+        return FlaskResponse(
+            markdown,
+            mimetype="text/markdown",
+            headers={"Content-Disposition": f"attachment; filename=scrap-{scrap_id}.md"},
         )
 
     @app.get("/scraps/<int:scrap_id>/extractions/<int:extractor_id>/download")

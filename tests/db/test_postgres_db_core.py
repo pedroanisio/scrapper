@@ -189,6 +189,7 @@ def test_postgres_records_the_complete_core_migration_history(postgres_db: Postg
         (2, "capture unresolved resources"),
         (3, "capture HTTP validators"),
         (4, "capture screenshot evidence key"),
+        (5, "extracted markdown content"),
     ]
 
 

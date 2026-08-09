@@ -75,45 +75,6 @@
     "blocked_by": null
   },
   {
-    "task_id": "task-1786277840828-8876",
-    "agent_id": "agent-claude-opus5-export-stream",
-    "objective": "Export must stream: it buffers the whole dump in memory (3.7GB on the live instance, 3.26GB of HTML over 7643 pages) before sending a byte. Give the stream its own connection so it is not tied to request teardown, and use a server-side cursor so rows are not all fetched at once.",
-    "declared_files": [
-      "src/admin/portability.py",
-      "src/admin/maintenance.py",
-      "tests/test_admin_portability.py",
-      "docs/maintenance.md"
-    ],
-    "status": "in-progress",
-    "opened_at": "2026-08-09T12:17:20Z",
-    "updated_at": "2026-08-09T12:17:20Z",
-    "closed_at": null,
-    "result_summary": null,
-    "actual_files": null,
-    "scope_changes": [],
-    "blocked_by": null
-  },
-  {
-    "task_id": "task-1786278084094-2fa7",
-    "agent_id": "agent-claude-opus5-driftfix-p1",
-    "objective": "Fix all 4 P1/HIGH drift-risk findings: generalize the DDL backfill invariant to every table (#1,#4), add a url_for enumeration guard (#2), replace SELECT * with explicit column constants in postgres_db (#3). Add regression tests for each.",
-    "declared_files": [
-      "src/db/postgres_db.py",
-      "tests/db/test_schema_upgrade_parity.py",
-      "tests/test_admin_templates.py",
-      "CHANGELOG.md",
-      "drift-risk-map.md"
-    ],
-    "status": "in-progress",
-    "opened_at": "2026-08-09T12:21:24Z",
-    "updated_at": "2026-08-09T12:21:24Z",
-    "closed_at": null,
-    "result_summary": null,
-    "actual_files": null,
-    "scope_changes": [],
-    "blocked_by": null
-  },
-  {
     "task_id": "task-1786278300000-fcingest",
     "agent_id": "agent-claude-opus5-firecrawl-ingest",
     "objective": "Firecrawl webhook ingestion (Option A: separate provenance). Accept crawl.page webhooks at POST /ingest/firecrawl, verify the HMAC-SHA256 X-Firecrawl-Signature against a .env secret, and persist rawHtml through the existing HTML+outbox transaction so extraction and HXL extractors run unchanged. Ingested rows are marked with non-native provenance and never claim policy validation.",
@@ -125,36 +86,116 @@
       "src/app.py",
       ".env.example",
       "docs/firecrawl-ingest.md",
-      "tests/test_firecrawl_ingest.py"
+      "tests/test_firecrawl_ingest.py",
+      "src/db/ingest_repositories.py",
+      "README.md"
     ],
-    "status": "in-progress",
+    "status": "completed",
     "opened_at": "2026-08-09T12:24:37Z",
-    "updated_at": "2026-08-09T12:24:37Z",
-    "progress": "Opened. Persistence layer (migration 5 provenance/firecrawl_job_id + postgres_db adapter) DEFERRED: src/db/postgres_db.py and tests/db/test_schema_upgrade_parity.py are locked by agent-claude-opus5-driftfix-p1. Building config/API/use-case layer against a persistence port first."
+    "updated_at": "2026-08-09T21:46:57Z",
+    "progress": "DONE (src+tests verified green): POST /api/ingest/firecrawl accepts signed Firecrawl crawl.page webhooks and stores rawHtml through the existing complete_capture HTML+transition+outbox transaction, so extraction and HXL extractors run unchanged. Provenance lives in a new capture_provenance table (lazy create_schema, like crawl/collection repos) rather than a core-schema migration, so no locked file was needed. Idempotent per (source, job id, url); unsigned/mistyped/oversized deliveries and non-public or HTML-less pages store nothing. 12 tests pass; new modules 93-97% covered; ruff+mypy strict clean on all touched files. .env.example and the README config table regenerated via scripts/gen_config_docs.py. Docs at docs/firecrawl-ingest.md, linked from README.",
+    "closed_at": "2026-08-09T21:36:01Z",
+    "result_summary": "Stale lock recovery by agent-claude-opus5-markdown: README.md lock exceeded its 120-minute TTL by ~5 hours with the task untouched. Their uncommitted README edit (2 config rows) was preserved, not reverted."
   },
   {
-    "task_id": "task-1786278389811-c205",
-    "agent_id": "agent-codex-anthropic-hxl",
-    "objective": "Create Anthropic URL-family HXL extractors and TDD coverage",
+    "task_id": "task-1786287328002-85a9",
+    "agent_id": "agent-claude-opus5-markdown",
+    "objective": "RAG Phase 1 (WS1): structured markdown extraction. Convert stored HTML to real markdown (headings, lists, links, code) alongside the existing flat text, persist it, expose it through REST + MCP + admin, and backfill the existing corpus. Prerequisite for chunk quality in Phase 2.",
     "declared_files": [
-      "extractors/anthropic/editorial-detail.hxl",
-      "extractors/anthropic/landing-index.hxl",
-      "extractors/anthropic/pdf-document.hxl",
-      "extractors/anthropic/documentation.hxl",
-      "extractors/anthropic/help-article.hxl",
-      "extractors/anthropic/host-root.hxl",
-      "extractors/anthropic/legal-archive.hxl",
-      "extractors/anthropic/dated-blog.hxl",
-      "extractors/anthropic/bundle.json",
-      "tests/domain/test_anthropic_hxl_extractors.py"
+      "src/services/markdown.py",
+      "src/workers/scrape_worker.py",
+      "src/db/migrations.py",
+      "src/db/database.py",
+      "src/api/routes.py",
+      "src/api/schemas.py",
+      "src/mcp_server/server.py",
+      "src/admin/app.py",
+      "src/admin/templates/scrap_detail.html",
+      "docs/markdown.md",
+      "pyproject.toml",
+      "tests/test_markdown.py",
+      "src/db/markdown_repositories.py",
+      "tests/test_markdown_pipeline.py",
+      "tests/test_api.py",
+      "tests/db/test_postgres_db_core.py",
+      "tests/test_registry_decomposition.py",
+      "CHANGELOG.md",
+      "docs/mcp.md",
+      "docs/architecture.md",
+      "README.md"
     ],
     "status": "in-progress",
-    "opened_at": "2026-08-09T12:26:29Z",
-    "updated_at": "2026-08-09T12:26:29Z",
+    "opened_at": "2026-08-09T14:55:28Z",
+    "updated_at": "2026-08-09T21:36:01Z",
+    "closed_at": null,
+    "result_summary": null,
+    "actual_files": null,
+    "scope_changes": [
+      {
+        "action": "added",
+        "file": "src/db/markdown_repositories.py",
+        "reason": "src/db/postgres_db.py is locked and actively edited by agent-claude-opus5-driftfix-p1; markdown persistence goes in its own cohesive repository module instead, matching the extractor_repositories pattern",
+        "timestamp": "2026-08-09T21:00:20Z"
+      },
+      {
+        "action": "added",
+        "file": "tests/test_api.py",
+        "reason": "characterization gates pin the text-content response shape, the migration count and the admin route surface; all three must record the additive markdown surface",
+        "timestamp": "2026-08-09T21:13:03Z"
+      },
+      {
+        "action": "added",
+        "file": "README.md",
+        "reason": "stale lock recovered under protocol §6; test_readme_links_every_document_under_docs requires every docs/ file to be linked",
+        "timestamp": "2026-08-09T21:36:01Z"
+      }
+    ],
+    "blocked_by": null
+  },
+  {
+    "task_id": "task-1786310901043-3d1f",
+    "agent_id": "agent-claude-opus5-driftfix-p2",
+    "objective": "Fix the P2/MODERATE drift-risk findings: #5 add a DB-level CHECK constraint on capture state columns (+migration), #6 derive port assertions from config instead of hardcoded literals, #8 add domain-record-to-response field parity guards. #7 was already closed by the P1 named-projection work; confirm and record.",
+    "declared_files": [
+      "src/db/postgres_db.py",
+      "tests/test_enum_surface_parity.py",
+      "tests/db/test_schema_upgrade_parity.py",
+      "tests/test_deployment.py",
+      "tests/test_response_field_parity.py",
+      "drift-risk-map.md"
+    ],
+    "status": "in-progress",
+    "opened_at": "2026-08-09T21:28:21Z",
+    "updated_at": "2026-08-09T21:28:21Z",
     "closed_at": null,
     "result_summary": null,
     "actual_files": null,
     "scope_changes": [],
+    "blocked_by": null
+  },
+  {
+    "task_id": "task-1786312443841-105a",
+    "agent_id": "agent-claude-opus5-hxl-mcp",
+    "objective": "Expose HXL grammar and example extractors as MCP resources so agents can author HXL; make unknown-operator errors enumerate the valid operator set. Adds regression tests.",
+    "declared_files": [
+      "src/domain/extraction/hxl.py",
+      "tests/test_mcp_server.py",
+      "tests/domain/test_hxl_evaluator.py"
+    ],
+    "status": "in-progress",
+    "opened_at": "2026-08-09T21:54:03Z",
+    "updated_at": "2026-08-09T21:54:03Z",
+    "closed_at": null,
+    "result_summary": null,
+    "actual_files": null,
+    "scope_changes": [
+      {
+        "action": "deferred",
+        "file": "src/mcp_server/server.py",
+        "reason": "locked by live agent-claude-opus5-markdown (task-1786287328002-85a9); lock formally stale but agent active. Awaiting reply before editing.",
+        "timestamp": "2026-08-09T21:54:03Z"
+      }
+    ],
     "blocked_by": null
   }
 ]

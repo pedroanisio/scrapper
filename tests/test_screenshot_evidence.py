@@ -209,13 +209,20 @@ class TestMigration:
 
         assert rows == [("https://legacy.test/a", None)]
 
-    def test_the_new_migration_is_registered_last(self) -> None:
+    def test_the_migration_ladder_stays_ordered_and_gapless(self) -> None:
+        """The ladder is forward-only, so order and continuity are the invariant.
+
+        Asserting that *this* migration is last was self-defeating: every later
+        migration broke a screenshot test that has nothing to do with it. What
+        actually matters is that the screenshot migration is registered, and
+        that the ladder it joined stays well-formed.
+        """
         from src.db.migrations import CORE_POSTGRES_MIGRATIONS
 
         versions = [m.version for m in CORE_POSTGRES_MIGRATIONS]
         assert versions == sorted(versions), "migrations must be ordered"
         assert versions == list(range(1, len(versions) + 1)), "versions must be gapless"
-        assert "screenshot" in CORE_POSTGRES_MIGRATIONS[-1].name.lower()
+        assert any("screenshot" in m.name.lower() for m in CORE_POSTGRES_MIGRATIONS)
 
 
 class TestServiceResponseDoesNotLeakBytes:

@@ -54,6 +54,7 @@ from src.db.collection_repositories import (
 from src.db.crawl_repositories import build_crawl_repository, ensure_crawl_schema
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
+from src.db.markdown_repositories import build_markdown_repository
 from src.db.schedule_repositories import build_schedule_repository, ensure_schedule_schema
 from src.domain.capture_job import CaptureRecord, CaptureState
 from src.domain.collection import InvalidCollection
@@ -300,26 +301,42 @@ def _register_capture_tools(
 
     @server.tool()
     def get_text_content(
-        content_id: int, start: int = 0, max_chars: int = DEFAULT_TEXT_SLICE_CHARS
+        content_id: int,
+        start: int = 0,
+        max_chars: int = DEFAULT_TEXT_SLICE_CHARS,
+        format: str = "text",
     ) -> dict[str, Any]:
         """Return a slice of a capture's extracted text inside an untrusted-content envelope.
 
         Page through long documents with start/max_chars; truncated=true means
         more text remains after this slice.
+
+        format="markdown" returns the structured rendering instead — headings,
+        lists, links and code fences preserved — which is what you want for
+        reading a document or feeding it to a model. It is a distinct
+        representation: a capture with no markdown raises rather than silently
+        returning the flat text.
         """
+        if format not in {"text", "markdown"}:
+            raise ValueError("format must be 'text' or 'markdown'")
         database = new_database()
         try:
-            text = database.get_extracted_text(content_id)
+            text = (
+                build_markdown_repository(database).get(content_id)
+                if format == "markdown"
+                else database.get_extracted_text(content_id)
+            )
             url = database.get_scrap_url(content_id)
         finally:
             database.close()
         if not text or url is None:
-            raise LookupError(f"text content for capture {content_id} not found")
+            raise LookupError(f"{format} content for capture {content_id} not found")
         window = text[start : start + max_chars]
         return {
             "content_id": content_id,
             "url": url,
             "text": window,
+            "format": format,
             "start": start,
             "returned_chars": len(window),
             "total_chars": len(text),

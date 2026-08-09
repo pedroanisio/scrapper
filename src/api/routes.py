@@ -13,10 +13,12 @@ from src.api.schemas import (
     SearchResponse,
     StoredScrapeResponse,
     TextContentResponse,
+    TextFormat,
 )
 from src.config import settings
 from src.db.database import IDatabase, ScrapRow
 from src.db.factory import DatabaseFactory
+from src.db.markdown_repositories import build_markdown_repository
 from src.services.capture_client import CaptureGateway, build_capture_gateway
 from src.services.evidence_store import EvidenceSink, build_evidence_store
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
@@ -150,19 +152,52 @@ async def get_text_content(
     database: DatabaseDependency,
     url: HttpUrl | None = None,
     content_id: Annotated[int | None, Query(gt=0)] = None,
+    format: Annotated[
+        TextFormat,
+        Query(description="`text` for flat extracted text, `markdown` for structured markdown"),
+    ] = TextFormat.TEXT,
 ) -> TextContentResponse:
-    """Retrieve extracted text by original URL or capture identifier."""
+    """Retrieve extracted text by original URL or capture identifier.
+
+    ``format=markdown`` returns the structured rendering — headings, lists,
+    links and code fences preserved — which is what a chunker or an LLM should
+    be given. It is a distinct representation, not a formatting flag: a capture
+    processed before markdown existed answers 404 rather than degrading to the
+    flat text.
+    """
     if url is None and content_id is None:
         raise HTTPException(status_code=400, detail="Either url or content_id must be provided")
 
+    # Built only when markdown is actually asked for: the repository reaches
+    # past the IDatabase protocol to the raw connection, and a text request
+    # must not require an adapter to expose one.
+    wants_markdown = format is TextFormat.MARKDOWN
     if url is not None:
-        text_content = await run_in_threadpool(database.get_text_content_by_url, str(url))
+        by_url = (
+            build_markdown_repository(database).get_by_url
+            if wants_markdown
+            else database.get_text_content_by_url
+        )
+        text_content = await run_in_threadpool(by_url, str(url))
         response_url: str | HttpUrl = url
     else:
         assert content_id is not None
-        text_content = await run_in_threadpool(database.get_extracted_text, content_id)
+        by_id = (
+            build_markdown_repository(database).get
+            if wants_markdown
+            else database.get_extracted_text
+        )
+        text_content = await run_in_threadpool(by_id, content_id)
         response_url = await run_in_threadpool(database.get_scrap_url, content_id) or ""
 
     if not text_content or not response_url:
-        raise HTTPException(status_code=404, detail="Text content not found")
-    return TextContentResponse(url=response_url, text_content=text_content)
+        # A 404 rather than falling back to the flat text: silently serving
+        # unstructured text as markdown would corrupt a downstream chunker,
+        # which cannot tell the difference.
+        detail = (
+            "Markdown has not been generated for this capture"
+            if wants_markdown
+            else "Text content not found"
+        )
+        raise HTTPException(status_code=404, detail=detail)
+    return TextContentResponse(url=response_url, text_content=text_content, format=format)

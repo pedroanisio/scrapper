@@ -91,7 +91,7 @@ overridden.
 | `resolve_capture_interaction` | `session_id` | Resolved session, captured metadata, and `content_id` when the visible page is accepted |
 | `cancel_capture_interaction` | `session_id` | Cancelled interaction metadata and closed browser lifecycle |
 | `search_captures` | `url_contains?`, `page?`, `per_page?` | Paginated capture summaries (no content) |
-| `get_text_content` | `content_id`, `start?`, `max_chars?` | Sliced extracted text in a provenance envelope |
+| `get_text_content` | `content_id`, `start?`, `max_chars?`, `format?` | Sliced extracted text in a provenance envelope. `format="markdown"` returns the structured rendering instead of the flat text |
 | `create_extractor` | `name`, `scope_kind`, `scope_value`, `rule_source` | Compile-validated persisted extractor definition |
 | `update_extractor` | `extractor_id`, `name?`, `scope_kind?`, `scope_value?`, `rule_source?`, `enabled?` | Updated definition with its stable id |
 | `delete_extractor` | `extractor_id` | Deletion confirmation; stored results for that extractor cascade away |
@@ -213,6 +213,11 @@ overridden.
    "returned_chars": 4000, "total_chars": 15900, "truncated": true,
    "provenance": {"trust": "untrusted-web-content", …}}
 
+→ get_text_content {"content_id": 15, "format": "markdown"}
+← {"text": "# Capture API\n\nSubmit a URL.\n\n## Parameters\n\n- `url`",
+   "format": "markdown", "returned_chars": 52, "truncated": false,
+   "provenance": {"trust": "untrusted-web-content", …}}
+
 → get_extraction_results {"content_id": 15}
 ← {"results": [{"extractor_id": 3, "records": {…}, "errors": []}], …}
 
@@ -271,6 +276,7 @@ repository/service suites cover recurring execution.
 | Human interaction | start/status/resolve/cancel under `/interaction-sessions` | four matching interaction tools |
 | Search | `GET /search` (returns content) | `search_captures` (summaries only) |
 | Extracted text | `GET /text-content` (whole document) | `get_text_content` (sliced, enveloped) |
+| Structured markdown | `GET /text-content?format=markdown` | `get_text_content` with `format="markdown"` |
 | Extractors | `/extractors` CRUD + dry-run | matching CRUD, list, results, and dry-run tools |
 | Portability | `/extractors/export`, `/extractors/{id}/export`, `/extractors/import` | `export_extractors`, `export_extractor`, `import_extractors` |
 | Schedules | `/schedules` CRUD + run history | matching schedule tools |

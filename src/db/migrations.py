@@ -51,11 +51,39 @@ def _postgres_add_screenshot_key(cursor: SqlExecutor) -> None:
     cursor.execute("ALTER TABLE capture_jobs ADD COLUMN IF NOT EXISTS screenshot_key TEXT")
 
 
+def _postgres_add_markdown_content(cursor: SqlExecutor) -> None:
+    """Store structured markdown beside the flat extracted text.
+
+    Nullable on purpose: every page captured before this migration has text but
+    no markdown, and backfilling 7,600 rows inside a migration would hold the
+    database while it ran. ``NULL`` is therefore the honest "not converted yet"
+    marker, and the backfill is a separate, resumable operator action.
+    """
+    # Guarded on the table's existence rather than assuming it. Bootstrap DDL
+    # runs before migrations in the adapter, so this is a no-op in production,
+    # but a migration that hard-depends on another table cannot be applied to a
+    # partially built database — and that is exactly what upgrade tests do.
+    cursor.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = current_schema() AND table_name = 'extracted_texts'
+            ) THEN
+                ALTER TABLE extracted_texts ADD COLUMN IF NOT EXISTS markdown_content TEXT;
+            END IF;
+        END $$
+        """
+    )
+
+
 CORE_POSTGRES_MIGRATIONS: tuple[PostgresMigration, ...] = (
     PostgresMigration(1, "bootstrap", _noop_postgres),
     PostgresMigration(2, "capture unresolved resources", _postgres_add_unresolved_resources),
     PostgresMigration(3, "capture HTTP validators", _postgres_add_http_validators),
     PostgresMigration(4, "capture screenshot evidence key", _postgres_add_screenshot_key),
+    PostgresMigration(5, "extracted markdown content", _postgres_add_markdown_content),
 )
 
 

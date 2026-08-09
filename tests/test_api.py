@@ -319,7 +319,12 @@ def test_text_content_can_be_looked_up_by_url_or_id(api: tuple) -> None:
     by_id = client.get("/api/text-content", params={"content_id": 7})
 
     assert by_url.status_code == 200
-    assert by_url.json() == {"url": "https://example.com/", "text_content": "Hello"}
+    # ``format`` is additive: the default rendering is still the flat text.
+    assert by_url.json() == {
+        "url": "https://example.com/",
+        "text_content": "Hello",
+        "format": "text",
+    }
     assert by_id.status_code == 200
     assert by_id.json() == by_url.json()
 

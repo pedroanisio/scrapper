@@ -12,6 +12,7 @@ EXPECTED_ADMIN_ROUTES = (
     (("GET",), "/scraps/<int:scrap_id>", "scrap_detail"),
     (("GET",), "/scraps/<int:scrap_id>/download/html", "download_html"),
     (("GET",), "/scraps/<int:scrap_id>/download/text", "download_text"),
+    (("GET",), "/scraps/<int:scrap_id>/download/markdown", "download_markdown"),
     (
         ("GET",),
         "/scraps/<int:scrap_id>/extractions/<int:extractor_id>/download",
