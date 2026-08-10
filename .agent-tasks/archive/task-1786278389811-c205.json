@@ -1,0 +1,36 @@
+{
+  "task_id": "task-1786278389811-c205",
+  "agent_id": "agent-codex-anthropic-hxl",
+  "objective": "Create Anthropic URL-family HXL extractors and TDD coverage",
+  "declared_files": [
+    "extractors/anthropic/editorial-detail.hxl",
+    "extractors/anthropic/landing-index.hxl",
+    "extractors/anthropic/pdf-document.hxl",
+    "extractors/anthropic/documentation.hxl",
+    "extractors/anthropic/help-article.hxl",
+    "extractors/anthropic/host-root.hxl",
+    "extractors/anthropic/legal-archive.hxl",
+    "extractors/anthropic/dated-blog.hxl",
+    "extractors/anthropic/bundle.json",
+    "tests/domain/test_anthropic_hxl_extractors.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T12:26:29Z",
+  "updated_at": "2026-08-09T12:37:25Z",
+  "closed_at": "2026-08-09T12:37:25Z",
+  "result_summary": "Added eight mutually exclusive Anthropic HXL extractors, portable bundle, deterministic TDD coverage, exact 867-URL routing validation, and live-capture validation.",
+  "actual_files": [
+    "extractors/anthropic/editorial-detail.hxl",
+    "extractors/anthropic/landing-index.hxl",
+    "extractors/anthropic/pdf-document.hxl",
+    "extractors/anthropic/documentation.hxl",
+    "extractors/anthropic/help-article.hxl",
+    "extractors/anthropic/host-root.hxl",
+    "extractors/anthropic/legal-archive.hxl",
+    "extractors/anthropic/dated-blog.hxl",
+    "extractors/anthropic/bundle.json",
+    "tests/domain/test_anthropic_hxl_extractors.py"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

@@ -1,0 +1,35 @@
+{
+  "task_id": "task-1786271860236-2797",
+  "agent_id": "agent-claude-opus5-db-portability",
+  "objective": "Full logical database export/import through the admin maintenance layer: stream every table as NDJSON; import skips duplicates and reports counts; runtime tables (outbox, interaction sessions, leases) import inert so a restore cannot inject phantom work.",
+  "declared_files": [
+    "src/admin/portability.py",
+    "src/admin/maintenance.py",
+    "src/admin/templates/maintenance.html",
+    "tests/test_admin_portability.py",
+    "docs/maintenance.md",
+    "tests/test_registry_decomposition.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T10:37:40Z",
+  "updated_at": "2026-08-09T11:15:22Z",
+  "closed_at": "2026-08-09T11:15:22Z",
+  "result_summary": "Full logical export (NDJSON, every base table, introspected + topologically sorted) and import (ON CONFLICT DO NOTHING, per-row transactions, sequence resync) via /maintenance. outbox_events and interaction_sessions export in full but import inert so a restore cannot enqueue work or re-lock a capture. 29 tests; portability.py 95.79%; suite 1565 at 95.08%. Commit dd92b61.",
+  "actual_files": [
+    "src/admin/portability.py",
+    "src/admin/maintenance.py",
+    "src/admin/templates/maintenance.html",
+    "tests/test_admin_portability.py",
+    "tests/test_registry_decomposition.py",
+    "docs/maintenance.md"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "tests/test_registry_decomposition.py",
+      "reason": "characterization gate pins the admin route surface; two portability routes must be recorded",
+      "timestamp": "2026-08-09T10:47:57Z"
+    }
+  ],
+  "blocked_by": null
+}

@@ -1,0 +1,36 @@
+{
+  "task_id": "task-1786278084094-2fa7",
+  "agent_id": "agent-claude-opus5-driftfix-p1",
+  "objective": "Fix all 4 P1/HIGH drift-risk findings: generalize the DDL backfill invariant to every table (#1,#4), add a url_for enumeration guard (#2), replace SELECT * with explicit column constants in postgres_db (#3). Add regression tests for each.",
+  "declared_files": [
+    "src/db/postgres_db.py",
+    "tests/db/test_schema_upgrade_parity.py",
+    "tests/test_admin_templates.py",
+    "CHANGELOG.md",
+    "drift-risk-map.md",
+    "tests/test_screenshot_evidence.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T12:21:24Z",
+  "updated_at": "2026-08-09T21:03:58Z",
+  "closed_at": "2026-08-09T21:03:58Z",
+  "result_summary": "Closed all 4 HIGH/P1 drift-risk findings. Each was the same weakness: a correct guard pinned to one instance by a hardcoded name. (#1/#4) Generalized the DDL backfill invariant in tests/db/test_schema_upgrade_parity.py from capture_jobs-only to every CREATE TABLE in src/db/, parametrised per table, with a _TABLE_BASELINES dict a new table must join or fail; added 4 meta-guards (scanner floor, baseline required, no stale core baselines, no phantom columns). Parser handles wrapped REFERENCES clauses and Python implicit string concatenation, both of which the naive version got wrong. (#2) Added TestEveryUrlForTargetResolves in tests/test_admin_templates.py enumerating template url_for targets AND redirect(url_for(...)) handlers against the live app.url_map. (#3) Replaced all 7 SELECT * in postgres_db.py with _CAPTURE_COLUMNS/_SCRAP_COLUMNS named projections (the pattern all 5 satellite repos already used), plus an ast-based guard forbidding star projections in src/db (ast, not line-matching, so docstrings discussing the pattern are not violations). Mutation-verified each: unbackfilled crawl_jobs column now fails naming table+column (previously left 1539 green); renaming collections_list fails naming 3 templates; interposing a migration ahead of screenshot_key leaves ALL capture-decode tests passing -> positional coupling gone. Also replaced test_screenshot_key_is_the_last_capture_column, whose premise (#3's positional contract) the fix invalidates. Clean-worktree A/B: 1587 -> 1613 tests (+26), coverage 95.13 -> 95.14%, zero regressions; ruff/format/mypy clean. Baselines made tolerant of tables absent from a given working tree (skip, with a core-table floor) after the strict version failed in the isolated worktree on another agent's untracked capture_provenance.",
+  "actual_files": [
+    "src/db/postgres_db.py",
+    "tests/db/test_schema_upgrade_parity.py",
+    "tests/test_admin_templates.py",
+    "tests/test_screenshot_evidence.py",
+    "CHANGELOG.md",
+    "drift-risk-map.md"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "tests/test_screenshot_evidence.py",
+      "reason": "test_screenshot_key_is_the_last_capture_column asserts the positional contract that finding #3's fix removes; its premise is now false and it must be replaced with the nominal-projection invariant.",
+      "timestamp": "2026-08-09T14:19:29Z"
+    }
+  ],
+  "blocked_by": null,
+  "notes_for_others": "1) Adding a bootstrap table now requires a _TABLE_BASELINES entry in tests/db/test_schema_upgrade_parity.py naming the columns that shipped in its first version; test_every_table_declares_its_baseline fails otherwise. This is intentional. 2) SELECT * is now banned in src/db/ by test_no_adapter_query_uses_select_star; use an explicit column constant. 3) I did NOT touch src/db/migrations.py; the 3 migration-ladder failures in the live tree are from the markdown agent's migration 5 asserting against ladders pinned at 4."
+}

@@ -1,0 +1,24 @@
+{
+  "task_id": "task-1786277840828-8876",
+  "agent_id": "agent-claude-opus5-export-stream",
+  "objective": "Export must stream: it buffers the whole dump in memory (3.7GB on the live instance, 3.26GB of HTML over 7643 pages) before sending a byte. Give the stream its own connection so it is not tied to request teardown, and use a server-side cursor so rows are not all fetched at once.",
+  "declared_files": [
+    "src/admin/portability.py",
+    "src/admin/maintenance.py",
+    "tests/test_admin_portability.py",
+    "docs/maintenance.md"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T12:17:20Z",
+  "updated_at": "2026-08-09T12:29:39Z",
+  "closed_at": "2026-08-09T12:29:39Z",
+  "result_summary": "Export buffered the entire dump (3.7GB live) before responding. stream_dump() now owns and closes its own connection (incl. on abandoned downloads); export_dump uses a server-side cursor (itersize=200) inside one transaction for a consistent snapshot. TTFB 28s -> 0.03s, chunked, constant memory. Verified on live data: 3.45GB, 84589 lines, 0 malformed, 18 tables. 6 new tests; suite 1607 at 95.13%. Commit 878aa7e.",
+  "actual_files": [
+    "src/admin/portability.py",
+    "src/admin/maintenance.py",
+    "tests/test_admin_portability.py",
+    "docs/maintenance.md"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

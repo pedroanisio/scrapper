@@ -1,0 +1,20 @@
+{
+  "task_id": "task-1786277682575-6e61",
+  "agent_id": "agent-claude-opus5-driftmap",
+  "objective": "Regenerate drift-risk-map.md and .svg against HEAD; the on-disk report was written against 8dee815 (45 commits stale, describes deleted SQLite adapter).",
+  "declared_files": [
+    "drift-risk-map.md",
+    "drift-risk-map.svg"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T12:14:42Z",
+  "updated_at": "2026-08-09T12:19:54Z",
+  "closed_at": "2026-08-09T12:19:54Z",
+  "result_summary": "Regenerated drift-risk-map.md + .svg against HEAD 79f76f9. The on-disk report was 45 commits stale (written at 8dee815, described the deleted SQLite adapter); its findings #1/#2/#4 were obsolete, not fixed. New inventory: 14 couplings, 0 CRITICAL / 4 HIGH / 4 MODERATE / 6 LOW. Three findings mutation-verified rather than inferred: (a) an unbackfilled column on crawl_jobs leaves the full suite green -> the backfill parity guard covers capture_jobs only, 16 tables unprotected; (b) deleting an existing backfill IS caught, proving the gap is generality not absence; (c) all 46 template url_for targets currently resolve against 47 endpoints, so that finding is a guard gap not a live defect. All mutations reverted and verified. Config coupling found effectively closed (48 Settings / 46 env keys / 34 compose keys reconcile). SVG: 1400x2148, 29KB, XML-validated, cairosvg-rendered and visually inspected; fixed a heading collision and replaced non-ASCII glyphs that rendered as tofu.",
+  "actual_files": [
+    "drift-risk-map.md",
+    "drift-risk-map.svg"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

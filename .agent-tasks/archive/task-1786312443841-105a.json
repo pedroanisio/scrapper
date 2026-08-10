@@ -1,0 +1,70 @@
+{
+  "task_id": "task-1786312443841-105a",
+  "agent_id": "agent-claude-opus5-hxl-mcp",
+  "objective": "Expose HXL grammar and example extractors as MCP resources so agents can author HXL; make unknown-operator errors enumerate the valid operator set. Adds regression tests.",
+  "declared_files": [
+    "src/domain/extraction/hxl.py",
+    "tests/test_mcp_server.py",
+    "tests/domain/test_hxl_evaluator.py",
+    "src/mcp_server/server.py",
+    "src/mcp_server/hxl_resources.py",
+    "docs/mcp.md",
+    "extractors/anthropic/"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T21:54:03Z",
+  "updated_at": "2026-08-10T00:03:22Z",
+  "closed_at": "2026-08-10T00:03:22Z",
+  "result_summary": "Registered hxl://grammar, hxl://examples and 8 concrete hxl://examples/<name> MCP resources (server had 34 tools / 0 resources / 0 prompts, so HXL was unguessable). Grammar renders declarations, sources and the 26-operator table from the compilers OP_ARITY, so it cannot drift; worked example compiles at import. unknown-operator errors now suggest the nearest valid operator (prefix + edit distance) and list the whole vocabulary. Committed extractors/anthropic/ + its 24-test suite, which were finished but untracked so the corpus was empty on a fresh clone and 8 of 10 resources silently unregistered. 30 new tests; hxl_resources.py at 100% coverage; full suite 1866 passed at 95.00%. Commit 8f28800.",
+  "actual_files": [
+    "src/mcp_server/hxl_resources.py",
+    "src/mcp_server/server.py",
+    "src/domain/extraction/hxl.py",
+    "tests/test_mcp_server.py",
+    "tests/domain/test_hxl_evaluator.py",
+    "docs/mcp.md",
+    "extractors/anthropic/bundle.json",
+    "extractors/anthropic/dated-blog.hxl",
+    "extractors/anthropic/documentation.hxl",
+    "extractors/anthropic/editorial-detail.hxl",
+    "extractors/anthropic/help-article.hxl",
+    "extractors/anthropic/host-root.hxl",
+    "extractors/anthropic/landing-index.hxl",
+    "extractors/anthropic/legal-archive.hxl",
+    "extractors/anthropic/pdf-document.hxl",
+    "tests/domain/test_anthropic_hxl_extractors.py"
+  ],
+  "scope_changes": [
+    {
+      "action": "deferred",
+      "file": "src/mcp_server/server.py",
+      "reason": "locked by live agent-claude-opus5-markdown (task-1786287328002-85a9); lock formally stale but agent active. Awaiting reply before editing.",
+      "timestamp": "2026-08-09T21:54:03Z"
+    },
+    {
+      "action": "added",
+      "file": "src/mcp_server/server.py",
+      "reason": "lock explicitly released by agent-claude-opus5-markdown via cross-session coordination; regions confirmed disjoint",
+      "timestamp": "2026-08-09T21:55:06Z"
+    },
+    {
+      "action": "added",
+      "file": "src/mcp_server/hxl_resources.py",
+      "reason": "new module: server.py is already 942 LOC, so resources go in a cohesive module per the 500-LOC rule",
+      "timestamp": "2026-08-09T21:58:42Z"
+    },
+    {
+      "action": "added",
+      "file": "docs/mcp.md",
+      "reason": "new MCP resources must be documented; lock was released by the markdown agent",
+      "timestamp": "2026-08-09T22:18:25Z"
+    },
+    {
+      "action": "added",
+      "file": "extractors/anthropic/*",
+      "reason": "my MCP resources serve these as examples, but task-1786278389811-c205 completed without committing them; untracked = zero examples on a fresh clone",
+      "timestamp": "2026-08-09T22:43:11Z"
+    }
+  ],
+  "blocked_by": null
+}

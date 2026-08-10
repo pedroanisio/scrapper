@@ -1,0 +1,18 @@
+{
+  "task_id": "task-1786274926407-22a1",
+  "agent_id": "agent-codex-root-anthropic-map",
+  "objective": "Generate a deterministic Firecrawl-compatible Anthropic URL map from Scrapper's live database for subsequent rendering.",
+  "declared_files": [
+    "artifacts/anthropic.com-map.json"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T11:28:46Z",
+  "updated_at": "2026-08-09T11:35:26Z",
+  "closed_at": "2026-08-09T11:35:26Z",
+  "result_summary": "Generated and validated a deterministic 867-link Anthropic render map from crawl 17's ready captured jobs with stored scraps; recorded 9 excluded non-renderable URLs.",
+  "actual_files": [
+    "artifacts/anthropic.com-map.json"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

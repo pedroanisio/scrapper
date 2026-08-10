@@ -1,0 +1,20 @@
+{
+  "task_id": "task-1786275907846-b9a2",
+  "agent_id": "agent-codex-root-anthropic-svg",
+  "objective": "Add crawl parent lineage to the Anthropic render map and generate a self-contained SVG tree visualization.",
+  "declared_files": [
+    "artifacts/anthropic.com-map.json",
+    "artifacts/anthropic.com-map.svg"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T11:45:07Z",
+  "updated_at": "2026-08-09T11:52:03Z",
+  "closed_at": "2026-08-09T11:52:03Z",
+  "result_summary": "Added parentCaptureId and depth to all 867 renderable map entries and generated a validated light/dark SVG tree with 866 database-derived parent edges.",
+  "actual_files": [
+    "artifacts/anthropic.com-map.json",
+    "artifacts/anthropic.com-map.svg"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

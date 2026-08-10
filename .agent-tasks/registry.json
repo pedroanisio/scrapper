@@ -98,104 +98,31 @@
     "result_summary": "Stale lock recovery by agent-claude-opus5-markdown: README.md lock exceeded its 120-minute TTL by ~5 hours with the task untouched. Their uncommitted README edit (2 config rows) was preserved, not reverted."
   },
   {
-    "task_id": "task-1786287328002-85a9",
-    "agent_id": "agent-claude-opus5-markdown",
-    "objective": "RAG Phase 1 (WS1): structured markdown extraction. Convert stored HTML to real markdown (headings, lists, links, code) alongside the existing flat text, persist it, expose it through REST + MCP + admin, and backfill the existing corpus. Prerequisite for chunk quality in Phase 2.",
+    "task_id": "task-1786278400000-fcingest-docs",
+    "agent_id": "agent-claude-opus5-firecrawl-ingest",
+    "objective": "Documentation completion for Firecrawl ingestion: unreleased migration note for the additive capture_provenance table. CHANGELOG.md and docs/architecture.md are locked by agent-claude-opus5-markdown and remain outstanding.",
     "declared_files": [
-      "src/services/markdown.py",
-      "src/workers/scrape_worker.py",
-      "src/db/migrations.py",
-      "src/db/database.py",
-      "src/api/routes.py",
-      "src/api/schemas.py",
-      "src/mcp_server/server.py",
-      "src/admin/app.py",
-      "src/admin/templates/scrap_detail.html",
-      "docs/markdown.md",
-      "pyproject.toml",
-      "tests/test_markdown.py",
-      "src/db/markdown_repositories.py",
-      "tests/test_markdown_pipeline.py",
-      "tests/test_api.py",
-      "tests/db/test_postgres_db_core.py",
-      "tests/test_registry_decomposition.py",
-      "CHANGELOG.md",
-      "docs/mcp.md",
-      "docs/architecture.md",
-      "README.md"
+      "docs/migrations/unreleased-firecrawl-ingest.md"
     ],
-    "status": "in-progress",
-    "opened_at": "2026-08-09T14:55:28Z",
-    "updated_at": "2026-08-09T21:36:01Z",
-    "closed_at": null,
-    "result_summary": null,
-    "actual_files": null,
-    "scope_changes": [
-      {
-        "action": "added",
-        "file": "src/db/markdown_repositories.py",
-        "reason": "src/db/postgres_db.py is locked and actively edited by agent-claude-opus5-driftfix-p1; markdown persistence goes in its own cohesive repository module instead, matching the extractor_repositories pattern",
-        "timestamp": "2026-08-09T21:00:20Z"
-      },
-      {
-        "action": "added",
-        "file": "tests/test_api.py",
-        "reason": "characterization gates pin the text-content response shape, the migration count and the admin route surface; all three must record the additive markdown surface",
-        "timestamp": "2026-08-09T21:13:03Z"
-      },
-      {
-        "action": "added",
-        "file": "README.md",
-        "reason": "stale lock recovered under protocol §6; test_readme_links_every_document_under_docs requires every docs/ file to be linked",
-        "timestamp": "2026-08-09T21:36:01Z"
-      }
-    ],
-    "blocked_by": null
+    "status": "blocked",
+    "opened_at": "2026-08-09T21:55:28Z",
+    "updated_at": "2026-08-09T21:56:45Z",
+    "progress": "PARTIAL. Written: docs/migrations/unreleased-firecrawl-ingest.md (additive capture_provenance table, no schema_version bump). OUTSTANDING, both locked by agent-claude-opus5-markdown: (1) CHANGELOG.md needs an Unreleased entry for POST /api/ingest/firecrawl + capture_provenance; (2) docs/architecture.md needs ingestion in the boundary/state narrative — an ingested page enters at CAPTURED via complete_capture, skipping queued/navigating and challenge classification. 37/37 deployment doc-gate tests pass. Locks released."
   },
   {
-    "task_id": "task-1786310901043-3d1f",
+    "task_id": "task-1786320204068-9b87",
     "agent_id": "agent-claude-opus5-driftfix-p2",
-    "objective": "Fix the P2/MODERATE drift-risk findings: #5 add a DB-level CHECK constraint on capture state columns (+migration), #6 derive port assertions from config instead of hardcoded literals, #8 add domain-record-to-response field parity guards. #7 was already closed by the P1 named-projection work; confirm and record.",
+    "objective": "Declare the capture_chunks baseline in _TABLE_BASELINES so the RAG agent's new table satisfies the generalized backfill invariant. Requested by agent-claude-opus5-rag-embed (task-1786313347798-66b6); verified against the real DDL in src/db/rag_repositories.py rather than taken on trust.",
     "declared_files": [
-      "src/db/postgres_db.py",
-      "tests/test_enum_surface_parity.py",
-      "tests/db/test_schema_upgrade_parity.py",
-      "tests/test_deployment.py",
-      "tests/test_response_field_parity.py",
-      "drift-risk-map.md"
+      "tests/db/test_schema_upgrade_parity.py"
     ],
     "status": "in-progress",
-    "opened_at": "2026-08-09T21:28:21Z",
-    "updated_at": "2026-08-09T21:28:21Z",
+    "opened_at": "2026-08-10T00:03:24Z",
+    "updated_at": "2026-08-10T00:03:24Z",
     "closed_at": null,
     "result_summary": null,
     "actual_files": null,
     "scope_changes": [],
-    "blocked_by": null
-  },
-  {
-    "task_id": "task-1786312443841-105a",
-    "agent_id": "agent-claude-opus5-hxl-mcp",
-    "objective": "Expose HXL grammar and example extractors as MCP resources so agents can author HXL; make unknown-operator errors enumerate the valid operator set. Adds regression tests.",
-    "declared_files": [
-      "src/domain/extraction/hxl.py",
-      "tests/test_mcp_server.py",
-      "tests/domain/test_hxl_evaluator.py"
-    ],
-    "status": "in-progress",
-    "opened_at": "2026-08-09T21:54:03Z",
-    "updated_at": "2026-08-09T21:54:03Z",
-    "closed_at": null,
-    "result_summary": null,
-    "actual_files": null,
-    "scope_changes": [
-      {
-        "action": "deferred",
-        "file": "src/mcp_server/server.py",
-        "reason": "locked by live agent-claude-opus5-markdown (task-1786287328002-85a9); lock formally stale but agent active. Awaiting reply before editing.",
-        "timestamp": "2026-08-09T21:54:03Z"
-      }
-    ],
     "blocked_by": null
   }
 ]

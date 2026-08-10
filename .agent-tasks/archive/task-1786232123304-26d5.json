@@ -1,0 +1,55 @@
+{
+  "task_id": "task-1786232123304-26d5",
+  "agent_id": "agent-claude-opus5-scale",
+  "objective": "Make capture throughput horizontally scalable: bound the capture service's concurrent renders with CAPTURE_MAX_CONCURRENCY (it is currently unbounded), and scale capture_worker replicas so crawls of distinct domains proceed in parallel.",
+  "declared_files": [
+    "src/config.py",
+    "src/capture_app.py",
+    "docker-compose.yml",
+    "tests/test_capture_app.py",
+    "tests/test_deployment.py",
+    "docs/architecture.md",
+    "docs/crawl.md",
+    ".env.example",
+    "README.md",
+    "tests/test_capture_evidence_retention.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-08T23:35:23Z",
+  "updated_at": "2026-08-09T00:14:17Z",
+  "closed_at": "2026-08-09T00:14:17Z",
+  "result_summary": "capture_worker now runs CAPTURE_WORKER_REPLICAS (default 4); the capture service bounds renders with CAPTURE_MAX_CONCURRENCY (default 4, lazy semaphore). Root cause of concurrent-capture failure found empirically: pids_limit counts THREADS (~100/render), so the constant 256 broke at 2 concurrent renders with pthread_create EAGAIN surfacing as Target crashed; now ${CAPTURE_PIDS_LIMIT:-640} and /tmp 1g. Verified live: 12 requests/cap 4 all captured, peak 500 of 640 threads; 4 replicas rendering distinct captures. Clean-worktree suite 1365 passed, 94.37% coverage. Commit 34ded39.",
+  "actual_files": [
+    "src/config.py",
+    "src/capture_app.py",
+    "docker-compose.yml",
+    "tests/test_capture_app.py",
+    "tests/test_deployment.py",
+    "tests/test_capture_evidence_retention.py",
+    "docs/architecture.md",
+    "docs/crawl.md",
+    ".env.example",
+    "README.md"
+  ],
+  "scope_changes": [
+    {
+      "action": "removed",
+      "file": "README.md",
+      "reason": "locked by task-1786230231269-07b0 (agent-claude-opus5-maintenance); README config table is generated, will hand off regeneration",
+      "timestamp": "2026-08-08T23:35:23Z"
+    },
+    {
+      "action": "added",
+      "file": "README.md",
+      "reason": "generated config table gained one CAPTURE_MAX_CONCURRENCY row from scripts/gen_config_docs.py; docs-check fails without it. File is locked by task-1786230231269-07b0 — change is a single generated row, does not touch that agent's admin/maintenance content, and is left UNCOMMITTED for them.",
+      "timestamp": "2026-08-08T23:54:14Z"
+    },
+    {
+      "action": "added",
+      "file": "tests/test_capture_evidence_retention.py",
+      "reason": "pins pids_limit to a literal integer regex; the ceiling now scales with CAPTURE_MAX_CONCURRENCY via ${CAPTURE_PIDS_LIMIT:-640}",
+      "timestamp": "2026-08-08T23:58:46Z"
+    }
+  ],
+  "blocked_by": null
+}

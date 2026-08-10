@@ -1,0 +1,39 @@
+{
+  "task_id": "task-1786310901043-3d1f",
+  "agent_id": "agent-claude-opus5-driftfix-p2",
+  "objective": "Fix the P2/MODERATE drift-risk findings: #5 add a DB-level CHECK constraint on capture state columns (+migration), #6 derive port assertions from config instead of hardcoded literals, #8 add domain-record-to-response field parity guards. #7 was already closed by the P1 named-projection work; confirm and record.",
+  "declared_files": [
+    "src/db/postgres_db.py",
+    "tests/test_enum_surface_parity.py",
+    "tests/db/test_schema_upgrade_parity.py",
+    "tests/test_deployment.py",
+    "tests/test_response_field_parity.py",
+    "drift-risk-map.md",
+    "CHANGELOG.md"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T21:28:21Z",
+  "updated_at": "2026-08-09T23:00:33Z",
+  "closed_at": "2026-08-09T23:00:33Z",
+  "result_summary": "Closed all 4 MODERATE/P2 drift-risk findings; the audit is now complete (all 14 couplings LOW or closed). #5: added PostgresDB._enforce_state_constraints -- a CHECK per state column (capture_jobs.state, capture_transitions.from_state/to_state, interaction_sessions.state) generated FROM the enum and re-applied idempotently each boot, so a new enum member widens it with no DDL edit. CHECK over native enum because ALTER TYPE cannot run in every transaction context; bootstrap over ladder entry because a migration would freeze the member list. from_state keeps a NULL branch (opening transitions have no origin). #6: replaced hardcoded port literals with derivation -- listen side (compose --port + interaction entrypoint) vs dial side (*_SERVICE_URL) vs expose vs Dockerfile CMD, all compared. #7: was structurally closed by the P1 named-projection work; added the missing link pinning _SCRAP_COLUMNS' length to ScrapRow's tuple arity (psycopg returns plain tuples, mypy cannot see it). #8: new tests/test_response_field_parity.py -- every domain-record field must be exposed, a documented rename, or withheld-with-reason; renames/withholdings validated against reality so a misspelled target cannot re-exempt its field. Also replaced test_state_column_has_no_database_level_constraint, which existed to assert the #5 gap was real and instructed its own replacement. Mutation-verified all: undefined state -> CheckViolation; new enum member auto-admitted; 3 port mutations (listen/dial/entrypoint) each named; 7-col projection vs 6-tuple; content_language added without mapping. Clean-worktree A/B: 1687 -> 1720 tests (+33), coverage 94.97 -> 94.98%, zero regressions.",
+  "actual_files": [
+    "src/db/postgres_db.py",
+    "tests/db/test_schema_upgrade_parity.py",
+    "tests/test_enum_surface_parity.py",
+    "tests/test_deployment.py",
+    "tests/test_response_field_parity.py",
+    "drift-risk-map.md",
+    "CHANGELOG.md"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "CHANGELOG.md",
+      "reason": "Was locked by agent-claude-opus5-markdown at task open; now free. Needed to record the P2 remediation.",
+      "timestamp": "2026-08-09T22:16:48Z"
+    }
+  ],
+  "blocked_by": null,
+  "commit": "14529ac feat(db): constrain state columns and derive deployment invariants",
+  "notes_for_others": "1) State values are now enforced by DB CHECK constraints generated from CaptureState/InteractionState. Adding an enum member needs NO DDL change (the constraint is rebuilt each boot), but REMOVING one will reject existing rows -- migrate the data first. 2) Adding a field to CaptureRecord or InteractionSession now requires a decision in tests/test_response_field_parity.py: expose it, declare the rename, or declare why it is withheld. 3) Service ports are derived, not literal: change a port in compose/entrypoint and the matching *_SERVICE_URL, expose block and Dockerfile CMD must all agree. 4) I did NOT commit the HXL-raw or markdown CHANGELOG entries that were on disk -- staged CHANGELOG.md via an explicit blob so only my line landed; both remain uncommitted for their owners."
+}

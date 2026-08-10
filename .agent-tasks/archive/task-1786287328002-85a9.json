@@ -1,0 +1,76 @@
+{
+  "task_id": "task-1786287328002-85a9",
+  "agent_id": "agent-claude-opus5-markdown",
+  "objective": "RAG Phase 1 (WS1): structured markdown extraction. Convert stored HTML to real markdown (headings, lists, links, code) alongside the existing flat text, persist it, expose it through REST + MCP + admin, and backfill the existing corpus. Prerequisite for chunk quality in Phase 2.",
+  "declared_files": [
+    "src/services/markdown.py",
+    "src/workers/scrape_worker.py",
+    "src/db/migrations.py",
+    "src/db/database.py",
+    "src/api/routes.py",
+    "src/api/schemas.py",
+    "src/mcp_server/server.py",
+    "src/admin/app.py",
+    "src/admin/templates/scrap_detail.html",
+    "docs/markdown.md",
+    "pyproject.toml",
+    "tests/test_markdown.py",
+    "src/db/markdown_repositories.py",
+    "tests/test_markdown_pipeline.py",
+    "tests/test_api.py",
+    "tests/db/test_postgres_db_core.py",
+    "tests/test_registry_decomposition.py",
+    "CHANGELOG.md",
+    "docs/mcp.md",
+    "docs/architecture.md",
+    "README.md"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-09T14:55:28Z",
+  "updated_at": "2026-08-09T21:56:30Z",
+  "closed_at": "2026-08-09T21:56:30Z",
+  "result_summary": "RAG Phase 1 (WS1) complete. html_to_markdown over BeautifulSoup (deterministic, total, no new dep); markdown_content via migration 5 + markdown_repositories (postgres_db.py was locked); wired into extraction with failure-tolerant store_markdown; resumable backfill_markdown; exposed on REST (format=markdown), MCP (get_text_content format arg) and admin (download + detail link). 118 new tests, markdown.py 90.11%, suite 1747 at 93.40%, mypy clean. Verified on the live corpus: 8.9MB page in 0.13s, 25 real pages backfilled, count 7643->7618. Commit f1a70cb. NOTE: docs/api/openapi.json left unstaged (generated, mixes 3 agents' changes) - run make docs-gen once concurrent tasks land. NEXT: Phase 2 (WS2 pgvector image swap + WS3 chunk/embed worker) needs Q2 (embedding model) and D1 (pgvector/pgvector:pg16) confirmed.",
+  "actual_files": [
+    "src/services/markdown.py",
+    "src/db/markdown_repositories.py",
+    "src/db/migrations.py",
+    "src/workers/scrape_worker.py",
+    "src/api/routes.py",
+    "src/api/schemas.py",
+    "src/mcp_server/server.py",
+    "src/admin/app.py",
+    "src/admin/templates/scrap_detail.html",
+    "docs/markdown.md",
+    "docs/architecture.md",
+    "docs/mcp.md",
+    "README.md",
+    "CHANGELOG.md",
+    "tests/test_markdown.py",
+    "tests/test_markdown_pipeline.py",
+    "tests/test_api.py",
+    "tests/db/test_postgres_db_core.py",
+    "tests/test_registry_decomposition.py",
+    "tests/test_screenshot_evidence.py"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "src/db/markdown_repositories.py",
+      "reason": "src/db/postgres_db.py is locked and actively edited by agent-claude-opus5-driftfix-p1; markdown persistence goes in its own cohesive repository module instead, matching the extractor_repositories pattern",
+      "timestamp": "2026-08-09T21:00:20Z"
+    },
+    {
+      "action": "added",
+      "file": "tests/test_api.py",
+      "reason": "characterization gates pin the text-content response shape, the migration count and the admin route surface; all three must record the additive markdown surface",
+      "timestamp": "2026-08-09T21:13:03Z"
+    },
+    {
+      "action": "added",
+      "file": "README.md",
+      "reason": "stale lock recovered under protocol §6; test_readme_links_every_document_under_docs requires every docs/ file to be linked",
+      "timestamp": "2026-08-09T21:36:01Z"
+    }
+  ],
+  "blocked_by": null
+}
