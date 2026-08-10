@@ -85,9 +85,20 @@ extract "estadao.article" {
   `.list:first-of-type .card` looks precise but `:first-of-type` is scoped
   per-parent, so it silently matches every sibling list on the page. Such a
   rule still emits well-formed records, which is why only a count catches it.
-- Operators: `text html attr trim collapse absolute lower upper replace
+- Operators: `text raw html attr trim collapse absolute lower upper replace
   match default split join int all first unique required optional
   closest parent select reject has nonempty`.
+- `text` renders a node as prose: descendant text joined with a single space
+  and the ends stripped. `raw` is its verbatim counterpart — descendant text
+  concatenated with **no separator and no strip**. Prefer `raw` for source
+  code: syntax highlighters emit one element per token, so `text` invents a
+  space inside every identifier and discards indentation. Highlighters that
+  also drop the newline between lines (rendering each as its own element)
+  need the lines selected and rejoined explicitly:
+
+  ```text
+  field source = @self | select("code > span") | raw | all | join("\n")
+  ```
 - `default("v")` is a fallback for **any** absent value: an empty selection,
   an empty string, or a `None` produced upstream by an `attr`/`match`/`int`
   miss. It never shadows a value that was genuinely extracted.
