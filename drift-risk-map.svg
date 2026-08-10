@@ -1,341 +1,362 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 2477" width="1600" height="2477">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 2148" width="1400" height="2148">
 <defs>
 <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
-<style>@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap');text{font-family:'IBM Plex Sans',-apple-system,sans-serif}.mono{font-family:'IBM Plex Mono',monospace}.title{font-size:28px;font-weight:600;fill:#1a1a1a}.subtitle{font-size:15px;fill:#666}.section-title{font-size:18px;font-weight:600;fill:#1a1a1a}.section-sub{font-size:13px;fill:#888}.hub-label{font-size:22px;font-weight:600;fill:#fff}.hub-sub{font-size:13px;fill:rgba(255,255,255,0.8)}.node-title{font-size:13px;font-weight:500}.node-sub{font-size:11px}.ring-label{font-size:11px;font-weight:500}.stat-num{font-size:32px;font-weight:600}.stat-label{font-size:11px;font-weight:500}.badge-text{font-size:10px;font-weight:600;fill:#fff}.cell-head{font-size:11px;font-weight:500;fill:#555}.cell-text{font-size:11px;fill:#333}.cell-mono{font-family:'IBM Plex Mono',monospace;font-size:10px;fill:#555}.fix-label{font-size:11px;font-weight:600;fill:#333}.fix-text{font-size:11px;fill:#444}.disclaimer{font-size:10px;fill:#999}</style>
+<linearGradient id="ring-p0" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#D85A30" stop-opacity="0.12"/><stop offset="100%" stop-color="#D85A30" stop-opacity="0.03"/></linearGradient>
+<linearGradient id="ring-p1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#BA7517" stop-opacity="0.08"/><stop offset="100%" stop-color="#BA7517" stop-opacity="0.02"/></linearGradient>
+<linearGradient id="ring-p2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#378ADD" stop-opacity="0.06"/><stop offset="100%" stop-color="#378ADD" stop-opacity="0.01"/></linearGradient>
+<linearGradient id="ring-p3" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1D9E75" stop-opacity="0.05"/><stop offset="100%" stop-color="#1D9E75" stop-opacity="0.01"/></linearGradient>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap');
+text{font-family:'IBM Plex Sans',-apple-system,sans-serif}
+.mono{font-family:'IBM Plex Mono',monospace}
+.title{font-size:28px;font-weight:600;fill:#1a1a1a}
+.subtitle{font-size:15px;fill:#666}
+.section-title{font-size:18px;font-weight:600;fill:#1a1a1a}
+.section-sub{font-size:13px;fill:#888}
+.hub-label{font-size:22px;font-weight:600;fill:#fff}
+.hub-sub{font-size:13px;fill:rgba(255,255,255,0.8)}
+.node-title{font-size:13px;font-weight:500}
+.node-sub{font-size:11px}
+.ring-label{font-size:11px;font-weight:500}
+.stat-num{font-size:32px;font-weight:600}
+.stat-label{font-size:11px;font-weight:500}
+.badge-text{font-size:10px;font-weight:600;fill:#fff}
+.cell-head{font-size:11px;font-weight:500;fill:#555}
+.cell-text{font-size:11px;fill:#333}
+.cell-mono{font-size:10px;fill:#555;font-family:'IBM Plex Mono',monospace}
+.fix-label{font-size:11px;font-weight:600;fill:#333}
+.fix-text{font-size:11px;fill:#444}
+.disclaimer{font-size:10px;fill:#999}
+</style>
 </defs>
-<rect width="1600" height="2477" fill="#FAFAF8"/>
-<text class="title" x="70" y="48">Baseline Drift-Risk Map — Scrapper</text>
-<text class="subtitle" x="70" y="72">Pre-remediation snapshot · 14 couplings · 9 tables · 15 API paths · 17 MCP tools · commit 8dee815 + working tree</text>
-<line x1="70" y1="88" x2="1530" y2="88" stroke="#e0ddd5" stroke-width="0.5"/>
-<rect x="70" y="106" width="150" height="72" rx="10" fill="#FEF3EF" stroke="#F0997B" stroke-width="0.5"/>
-<text class="stat-num" x="90" y="142" fill="#712B13">3</text>
-<text class="stat-label" x="126" y="136" fill="#712B13">CRITICAL</text>
-<text x="126" y="150" font-size="10" fill="#993C1D">silent + unguarded</text>
-<rect x="238" y="106" width="150" height="72" rx="10" fill="#FDF6E9" stroke="#FAC775" stroke-width="0.5"/>
-<text class="stat-num" x="258" y="142" fill="#633806">4</text>
-<text class="stat-label" x="294" y="136" fill="#633806">HIGH</text>
-<text x="294" y="150" font-size="10" fill="#854F0B">weak or partial guard</text>
-<rect x="406" y="106" width="150" height="72" rx="10" fill="#EDF4FC" stroke="#85B7EB" stroke-width="0.5"/>
-<text class="stat-num" x="426" y="142" fill="#042C53">4</text>
-<text class="stat-label" x="462" y="136" fill="#042C53">MODERATE</text>
-<text x="462" y="150" font-size="10" fill="#185FA5">guard has gaps</text>
-<rect x="574" y="106" width="150" height="72" rx="10" fill="#E9F7F0" stroke="#5DCAA5" stroke-width="0.5"/>
-<text class="stat-num" x="594" y="142" fill="#04342C">3</text>
-<text class="stat-label" x="630" y="136" fill="#04342C">LOW</text>
-<text x="630" y="150" font-size="10" fill="#0F6E56">codegen / typed</text>
-<text class="section-title" x="70" y="218">Coupling topology</text>
-<text class="section-sub" x="70" y="236">Spokes point to the source of truth they must agree with. Ring = drift risk; line weight = severity.</text>
-<g>
-<circle cx="760" cy="794" r="484" fill="none" stroke="#1D9E75" stroke-width="52" stroke-opacity="0.055"/>
-<circle cx="760" cy="794" r="510" fill="none" stroke="#1D9E75" stroke-width="0.6" stroke-dasharray="6 4" stroke-opacity="0.65"/>
-<text class="ring-label" x="1276" y="790" fill="#1D9E75" opacity="0.75">P3</text>
-<circle cx="760" cy="794" r="359" fill="none" stroke="#378ADD" stroke-width="52" stroke-opacity="0.055"/>
-<circle cx="760" cy="794" r="385" fill="none" stroke="#378ADD" stroke-width="0.6" stroke-dasharray="6 4" stroke-opacity="0.65"/>
-<text class="ring-label" x="1151" y="790" fill="#378ADD" opacity="0.75">P2</text>
-<circle cx="760" cy="794" r="234" fill="none" stroke="#BA7517" stroke-width="52" stroke-opacity="0.055"/>
-<circle cx="760" cy="794" r="260" fill="none" stroke="#BA7517" stroke-width="0.6" stroke-dasharray="6 4" stroke-opacity="0.70"/>
-<text class="ring-label" x="1026" y="790" fill="#BA7517" opacity="0.75">P1</text>
-<circle cx="760" cy="794" r="109" fill="none" stroke="#D85A30" stroke-width="52" stroke-opacity="0.055"/>
-<circle cx="760" cy="794" r="135" fill="none" stroke="#D85A30" stroke-width="0.6" stroke-dasharray="6 4" stroke-opacity="0.80"/>
-<text class="ring-label" x="901" y="790" fill="#D85A30" opacity="0.75">P0</text>
-<line x1="728.5" y1="767.8" x2="719.2" y2="777.5" stroke="#D85A30" stroke-width="2.5" opacity="0.5" marker-end="url(#arr)"/>
-<rect x="614.8" y="736.2" width="118" height="46" rx="8" fill="#FEF3EF" stroke="#D85A30" stroke-width="1.0"/>
-<text class="node-title" x="673.8" y="753.2" fill="#712B13" text-anchor="middle">DDL parity</text>
-<text class="node-sub" x="673.8" y="768.2" fill="#993C1D" text-anchor="middle">sqlite ↔ postgres</text>
-<rect x="657.8" y="781.2" width="32" height="15" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="673.8" y="791.7" text-anchor="middle">#1</text>
-<line x1="760.0" y1="640.0" x2="760.0" y2="750.0" stroke="#D85A30" stroke-width="2.5" opacity="0.5" marker-end="url(#arr)"/>
-<rect x="701.0" y="594.0" width="118" height="46" rx="8" fill="#FEF3EF" stroke="#D85A30" stroke-width="1.0"/>
-<text class="node-title" x="760.0" y="611.0" fill="#712B13" text-anchor="middle">IDatabase</text>
-<text class="node-sub" x="760.0" y="626.0" fill="#993C1D" text-anchor="middle">protocol gaps</text>
-<rect x="744.0" y="639.0" width="32" height="15" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="760.0" y="649.5" text-anchor="middle">#2</text>
-<line x1="791.5" y1="767.8" x2="800.8" y2="777.5" stroke="#D85A30" stroke-width="2.5" opacity="0.5" marker-end="url(#arr)"/>
-<rect x="787.2" y="736.2" width="118" height="46" rx="8" fill="#FEF3EF" stroke="#D85A30" stroke-width="1.0"/>
-<text class="node-title" x="846.2" y="753.2" fill="#712B13" text-anchor="middle">Admin → API</text>
-<text class="node-sub" x="846.2" y="768.2" fill="#993C1D" text-anchor="middle">hardcoded path</text>
-<rect x="830.2" y="781.2" width="32" height="15" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="846.2" y="791.7" text-anchor="middle">#3</text>
-<line x1="601.9" y1="773.6" x2="716.2" y2="789.4" stroke="#BA7517" stroke-width="1.8" opacity="0.4" marker-end="url(#arr)"/>
-<rect x="484.2" y="748.2" width="118" height="46" rx="8" fill="#FDF6E9" stroke="#BA7517" stroke-width="0.8"/>
-<text class="node-title" x="543.2" y="765.2" fill="#633806" text-anchor="middle">Migrations</text>
-<text class="node-sub" x="543.2" y="780.2" fill="#854F0B" text-anchor="middle">none / startup DDL</text>
-<rect x="527.2" y="793.2" width="32" height="15" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="543.2" y="803.7" text-anchor="middle">#4</text>
-<line x1="596.0" y1="568.3" x2="734.1" y2="758.4" stroke="#BA7517" stroke-width="1.8" opacity="0.4" marker-end="url(#arr)"/>
-<rect x="523.5" y="526.7" width="118" height="46" rx="8" fill="#FDF6E9" stroke="#BA7517" stroke-width="0.8"/>
-<text class="node-title" x="582.5" y="543.7" fill="#633806" text-anchor="middle">scheduler.md</text>
-<text class="node-sub" x="582.5" y="558.7" fill="#854F0B" text-anchor="middle">hand-written</text>
-<rect x="566.5" y="571.7" width="32" height="15" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="582.5" y="582.2" text-anchor="middle">#5</text>
-<line x1="874.6" y1="636.2" x2="785.9" y2="758.4" stroke="#BA7517" stroke-width="1.8" opacity="0.4" marker-end="url(#arr)"/>
-<rect x="829.1" y="594.6" width="118" height="46" rx="8" fill="#FDF6E9" stroke="#BA7517" stroke-width="0.8"/>
-<text class="node-title" x="888.1" y="611.6" fill="#633806" text-anchor="middle">Payload keys</text>
-<text class="node-sub" x="888.1" y="626.6" fill="#854F0B" text-anchor="middle">untyped dict</text>
-<rect x="872.1" y="639.6" width="32" height="15" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="888.1" y="650.1" text-anchor="middle">#6</text>
-<line x1="1001.7" y1="764.8" x2="803.8" y2="789.4" stroke="#BA7517" stroke-width="1.8" opacity="0.4" marker-end="url(#arr)"/>
-<rect x="1001.3" y="739.4" width="118" height="46" rx="8" fill="#FDF6E9" stroke="#BA7517" stroke-width="0.8"/>
-<text class="node-title" x="1060.3" y="756.4" fill="#633806" text-anchor="middle">mcp.md</text>
-<text class="node-sub" x="1060.3" y="771.4" fill="#854F0B" text-anchor="middle">hand-written</text>
-<rect x="1044.3" y="784.4" width="32" height="15" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="1060.3" y="794.9" text-anchor="middle">#7</text>
-<line x1="477.6" y1="827.4" x2="716.2" y2="798.6" stroke="#378ADD" stroke-width="1.2" opacity="0.35" marker-end="url(#arr)"/>
-<rect x="359.9" y="806.9" width="118" height="46" rx="8" fill="#EDF4FC" stroke="#378ADD" stroke-width="0.7"/>
-<text class="node-title" x="418.9" y="823.9" fill="#042C53" text-anchor="middle">Shared types</text>
-<text class="node-sub" x="418.9" y="838.9" fill="#185FA5" text-anchor="middle">mypy-guarded</text>
-<rect x="402.9" y="851.9" width="32" height="15" rx="4" fill="#378ADD"/>
-<text class="badge-text" x="418.9" y="862.4" text-anchor="middle">#11</text>
-<line x1="522.5" y1="1120.8" x2="734.1" y2="829.6" stroke="#378ADD" stroke-width="1.2" opacity="0.35" marker-end="url(#arr)"/>
-<rect x="450.0" y="1116.5" width="118" height="46" rx="8" fill="#EDF4FC" stroke="#378ADD" stroke-width="0.7"/>
-<text class="node-title" x="509.0" y="1133.5" fill="#042C53" text-anchor="middle">Ports</text>
-<text class="node-sub" x="509.0" y="1148.5" fill="#185FA5" text-anchor="middle">compose ↔ config</text>
-<rect x="493.0" y="1161.5" width="32" height="15" rx="4" fill="#378ADD"/>
-<text class="badge-text" x="509.0" y="1172.0" text-anchor="middle">#12</text>
-<line x1="948.1" y1="1052.9" x2="785.9" y2="829.6" stroke="#378ADD" stroke-width="1.2" opacity="0.35" marker-end="url(#arr)"/>
-<rect x="902.6" y="1048.5" width="118" height="46" rx="8" fill="#EDF4FC" stroke="#378ADD" stroke-width="0.7"/>
-<text class="node-title" x="961.6" y="1065.5" fill="#042C53" text-anchor="middle">CaptureOutcome</text>
-<text class="node-sub" x="961.6" y="1080.5" fill="#185FA5" text-anchor="middle">README list</text>
-<rect x="945.6" y="1093.5" width="32" height="15" rx="4" fill="#378ADD"/>
-<text class="badge-text" x="961.6" y="1104.0" text-anchor="middle">#13</text>
-<line x1="1126.0" y1="836.2" x2="803.8" y2="798.6" stroke="#378ADD" stroke-width="1.2" opacity="0.35" marker-end="url(#arr)"/>
-<rect x="1125.7" y="815.6" width="118" height="46" rx="8" fill="#EDF4FC" stroke="#378ADD" stroke-width="0.7"/>
-<text class="node-title" x="1184.7" y="832.6" fill="#042C53" text-anchor="middle">CaptureState</text>
-<text class="node-sub" x="1184.7" y="847.6" fill="#185FA5" text-anchor="middle">TEXT column</text>
-<rect x="1168.7" y="860.6" width="32" height="15" rx="4" fill="#378ADD"/>
-<text class="badge-text" x="1184.7" y="871.1" text-anchor="middle">#14</text>
-<line x1="419.7" y1="945.0" x2="719.2" y2="810.5" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
-<rect x="306.0" y="930.6" width="118" height="46" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
-<text class="node-title" x="365.0" y="947.6" fill="#04342C" text-anchor="middle">Config docs</text>
-<text class="node-sub" x="365.0" y="962.6" fill="#0F6E56" text-anchor="middle">gen_config_docs</text>
-<rect x="349.0" y="975.6" width="32" height="15" rx="4" fill="#1D9E75"/>
-<text class="badge-text" x="365.0" y="986.1" text-anchor="middle">#8</text>
-<line x1="760.0" y1="1275.0" x2="760.0" y2="838.0" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
-<rect x="701.0" y="1275.0" width="118" height="46" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
-<text class="node-title" x="760.0" y="1292.0" fill="#04342C" text-anchor="middle">OpenAPI</text>
-<text class="node-sub" x="760.0" y="1307.0" fill="#0F6E56" text-anchor="middle">gen_openapi</text>
-<rect x="744.0" y="1320.0" width="32" height="15" rx="4" fill="#1D9E75"/>
-<text class="badge-text" x="760.0" y="1330.5" text-anchor="middle">#9</text>
-<line x1="1100.3" y1="945.0" x2="800.8" y2="810.5" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
-<rect x="1096.0" y="930.6" width="118" height="46" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
-<text class="node-title" x="1155.0" y="947.6" fill="#04342C" text-anchor="middle">MCP schemas</text>
-<text class="node-sub" x="1155.0" y="962.6" fill="#0F6E56" text-anchor="middle">shared-import</text>
-<rect x="1139.0" y="975.6" width="32" height="15" rx="4" fill="#1D9E75"/>
-<text class="badge-text" x="1155.0" y="986.1" text-anchor="middle">#10</text>
-<circle cx="760" cy="794" r="42" fill="#534AB7" stroke="#3C3489" stroke-width="1.5"/>
-<text class="hub-label" x="760" y="791" text-anchor="middle">src/</text>
-<text class="hub-sub" x="760" y="809" text-anchor="middle">sources of truth</text>
+<rect width="1400" height="2148" fill="#FAFAF8"/>
+<text class="title" x="70" y="50">Drift-Risk Map — Scrapper</text>
+<text class="subtitle" x="70" y="74">14 couplings · 8 domains · 17 tables · 34 MCP tools · commit 79f76f9 · companion report: drift-risk-map.md</text>
+<line x1="70" y1="90" x2="1330" y2="90" stroke="#e0ddd5" stroke-width="0.5"/>
+<rect x="70" y="108" width="150" height="72" rx="10" fill="#FEF3EF" stroke="#F0997B" stroke-width="0.5"/>
+<text class="stat-num" x="90" y="148" fill="#712B13">0</text>
+<text class="stat-label" x="132" y="140" fill="#712B13">CRITICAL</text>
+<text x="132" y="155" style="font-size:10px" fill="#993C1D">no guard + silent</text>
+<rect x="238" y="108" width="150" height="72" rx="10" fill="#FDF6E9" stroke="#FAC775" stroke-width="0.5"/>
+<text class="stat-num" x="258" y="148" fill="#633806">4</text>
+<text class="stat-label" x="300" y="140" fill="#633806">HIGH</text>
+<text x="300" y="155" style="font-size:10px" fill="#854F0B">weak or partial guard</text>
+<rect x="406" y="108" width="150" height="72" rx="10" fill="#EDF4FC" stroke="#85B7EB" stroke-width="0.5"/>
+<text class="stat-num" x="426" y="148" fill="#042C53">4</text>
+<text class="stat-label" x="468" y="140" fill="#042C53">MODERATE</text>
+<text x="468" y="155" style="font-size:10px" fill="#185FA5">guard has gaps</text>
+<rect x="574" y="108" width="150" height="72" rx="10" fill="#E9F7F0" stroke="#5DCAA5" stroke-width="0.5"/>
+<text class="stat-num" x="594" y="148" fill="#04342C">6</text>
+<text class="stat-label" x="636" y="140" fill="#04342C">LOW</text>
+<text x="636" y="155" style="font-size:10px" fill="#0F6E56">strong automated guard</text>
+<text class="section-title" x="70" y="200">Coupling topology</text>
+<text class="section-sub" x="70" y="218">rings = risk tier; arrows point to the source of truth</text>
+<g transform="translate(700,590)">
+<circle r="340" fill="url(#ring-p3)" stroke="#1D9E75" stroke-width="0.4" stroke-dasharray="6 4" opacity="0.35"/>
+<text class="ring-label" x="346" y="4" fill="#1D9E75" opacity="0.75">P3</text>
+<circle r="270" fill="url(#ring-p2)" stroke="#378ADD" stroke-width="0.4" stroke-dasharray="6 4" opacity="0.4"/>
+<text class="ring-label" x="276" y="4" fill="#378ADD" opacity="0.75">P2</text>
+<circle r="195" fill="url(#ring-p1)" stroke="#BA7517" stroke-width="0.4" stroke-dasharray="6 4" opacity="0.5"/>
+<text class="ring-label" x="201" y="4" fill="#BA7517" opacity="0.75">P1</text>
+<circle r="120" fill="url(#ring-p0)" stroke="#D85A30" stroke-width="0.4" stroke-dasharray="6 4" opacity="0.6"/>
+<text class="ring-label" x="126" y="4" fill="#D85A30" opacity="0.75">P0</text>
+<line x1="-151.9" y1="-74.1" x2="-41.3" y2="-20.2" stroke="#BA7517" stroke-width="1.8" opacity="0.4" marker-end="url(#arr)"/>
+<g transform="translate(-245.3,-109.5)">
+<rect width="140" height="48" rx="8" fill="#FDF6E9" stroke="#BA7517" stroke-width="0.8"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#633806">DDL backfill</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#854F0B">16 tables</text>
 </g>
-<line x1="70" y1="1388" x2="1530" y2="1388" stroke="#e0ddd5" stroke-width="0.5"/>
-<text class="section-title" x="70" y="1408">Coupling inventory</text>
-<g transform="translate(70,1424)">
-<rect x="0" y="0" width="1260" height="26" rx="4" fill="#EEEDEE"/>
-<text class="cell-head" x="10" y="17">#</text>
-<text class="cell-head" x="34" y="17">Relationship</text>
-<text class="cell-head" x="310" y="17">Mechanism</text>
-<text class="cell-head" x="530" y="17">Guard</text>
-<text class="cell-head" x="830" y="17">Propagation</text>
-<text class="cell-head" x="980" y="17">Priority</text>
-<text class="cell-head" x="1060" y="17">Risk</text>
-<rect x="0" y="26" width="1260" height="46" fill="#FEF8F5" opacity="0.6"/>
-<line x1="0" y1="26" x2="1260" y2="26" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="46" font-weight="600">1</text>
-<text class="cell-text" x="34" y="44">SQLite DDL → Postgres DDL</text>
-<text class="cell-mono" x="34" y="59">7 tables declared twice</text>
-<text class="cell-mono" x="310" y="52">manual-mirror</text>
-<text class="cell-text" x="530" y="44" fill="#D85A30">⚠ NONE</text>
-<text class="cell-mono" x="530" y="59">contract suite skipped in CI</text>
-<text class="cell-text" x="830" y="52" fill="#D85A30">silent</text>
-<rect x="980" y="41" width="34" height="16" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="997" y="52" text-anchor="middle">P0</text>
-<text class="cell-text" x="1060" y="52" fill="#712B13" font-weight="600">CRITICAL</text>
-<rect x="0" y="72" width="1260" height="46" fill="#FEF8F5" opacity="0.6"/>
-<line x1="0" y1="72" x2="1260" y2="72" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="92" font-weight="600">2</text>
-<text class="cell-text" x="34" y="90">IDatabase → both adapters</text>
-<text class="cell-mono" x="34" y="105">structural Protocol, 31 methods</text>
-<text class="cell-mono" x="310" y="98">manual-mirror</text>
-<text class="cell-text" x="530" y="90" fill="#333">partial</text>
-<text class="cell-mono" x="530" y="105">mypy only at call sites</text>
-<text class="cell-text" x="830" y="98" fill="#D85A30">silent</text>
-<rect x="980" y="87" width="34" height="16" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="997" y="98" text-anchor="middle">P0</text>
-<text class="cell-text" x="1060" y="98" fill="#712B13" font-weight="600">CRITICAL</text>
-<rect x="0" y="118" width="1260" height="46" fill="#FEF8F5" opacity="0.6"/>
-<line x1="0" y1="118" x2="1260" y2="118" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="138" font-weight="600">3</text>
-<text class="cell-text" x="34" y="136">routes.py → admin HTTP path</text>
-<text class="cell-mono" x="34" y="151">f&quot;{api_url}/scrape&quot; string</text>
-<text class="cell-mono" x="310" y="144">manual-mirror</text>
-<text class="cell-text" x="530" y="136" fill="#D85A30">⚠ NONE</text>
-<text class="cell-mono" x="530" y="151">all tests mock submit_scrape</text>
-<text class="cell-text" x="830" y="144" fill="#333">runtime-error</text>
-<rect x="980" y="133" width="34" height="16" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="997" y="144" text-anchor="middle">P0</text>
-<text class="cell-text" x="1060" y="144" fill="#712B13" font-weight="600">CRITICAL</text>
-<rect x="0" y="164" width="1260" height="46" fill="#FDF6E9" opacity="0.6"/>
-<line x1="0" y1="164" x2="1260" y2="164" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="184" font-weight="600">4</text>
-<text class="cell-text" x="34" y="182">DDL → production database</text>
-<text class="cell-mono" x="34" y="197">no migration tool</text>
-<text class="cell-mono" x="310" y="190">none</text>
-<text class="cell-text" x="530" y="182" fill="#D85A30">⚠ NONE</text>
-<text class="cell-mono" x="530" y="197">IF NOT EXISTS is a no-op</text>
-<text class="cell-text" x="830" y="190" fill="#BA7517">silent</text>
-<rect x="980" y="179" width="34" height="16" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="997" y="190" text-anchor="middle">P1</text>
-<text class="cell-text" x="1060" y="190" fill="#633806" font-weight="600">HIGH</text>
-<rect x="0" y="210" width="1260" height="46" fill="#FDF6E9" opacity="0.6"/>
-<line x1="0" y1="210" x2="1260" y2="210" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="230" font-weight="600">5</text>
-<text class="cell-text" x="34" y="228">scheduler code → scheduler.md</text>
-<text class="cell-mono" x="34" y="243">14 API mentions</text>
-<text class="cell-mono" x="310" y="236">manual-mirror</text>
-<text class="cell-text" x="530" y="228" fill="#333">partial</text>
-<text class="cell-mono" x="530" y="243">test_deployment substrings</text>
-<text class="cell-text" x="830" y="236" fill="#BA7517">silent</text>
-<rect x="980" y="225" width="34" height="16" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="997" y="236" text-anchor="middle">P1</text>
-<text class="cell-text" x="1060" y="236" fill="#633806" font-weight="600">HIGH</text>
-<rect x="0" y="256" width="1260" height="46" fill="#FDF6E9" opacity="0.6"/>
-<line x1="0" y1="256" x2="1260" y2="256" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="276" font-weight="600">6</text>
-<text class="cell-text" x="34" y="274">ScrapeAcceptedResponse → admin</text>
-<text class="cell-mono" x="34" y="289">payload.get(&quot;capture_id&quot;)</text>
-<text class="cell-mono" x="310" y="282">manual-mirror</text>
-<text class="cell-text" x="530" y="274" fill="#D85A30">⚠ NONE</text>
-<text class="cell-mono" x="530" y="289">mocked in tests</text>
-<text class="cell-text" x="830" y="282" fill="#BA7517">silent</text>
-<rect x="980" y="271" width="34" height="16" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="997" y="282" text-anchor="middle">P1</text>
-<text class="cell-text" x="1060" y="282" fill="#633806" font-weight="600">HIGH</text>
-<rect x="0" y="302" width="1260" height="46" fill="#FDF6E9" opacity="0.6"/>
-<line x1="0" y1="302" x2="1260" y2="302" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="322" font-weight="600">7</text>
-<text class="cell-text" x="34" y="320">MCP tools → mcp.md</text>
-<text class="cell-mono" x="34" y="335">5 API mentions</text>
-<text class="cell-mono" x="310" y="328">manual-mirror</text>
-<text class="cell-text" x="530" y="320" fill="#333">partial</text>
-<text class="cell-mono" x="530" y="335">test_deployment substrings</text>
-<text class="cell-text" x="830" y="328" fill="#BA7517">silent</text>
-<rect x="980" y="317" width="34" height="16" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="997" y="328" text-anchor="middle">P1</text>
-<text class="cell-text" x="1060" y="328" fill="#633806" font-weight="600">HIGH</text>
-<rect x="0" y="348" width="1260" height="46" fill="#EDF4FC" opacity="0.6"/>
-<line x1="0" y1="348" x2="1260" y2="348" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="368" font-weight="600">11</text>
-<text class="cell-text" x="34" y="366">domain/schedule → admin, routes</text>
-<text class="cell-mono" x="34" y="381">typed imports</text>
-<text class="cell-mono" x="310" y="374">shared-import</text>
-<text class="cell-text" x="530" y="366" fill="#333">mypy strict</text>
-<text class="cell-mono" x="530" y="381">runtime-bound gaps unseen</text>
-<text class="cell-text" x="830" y="374" fill="#333">type-error</text>
-<rect x="980" y="363" width="34" height="16" rx="4" fill="#378ADD"/>
-<text class="badge-text" x="997" y="374" text-anchor="middle">P2</text>
-<text class="cell-text" x="1060" y="374" fill="#042C53">MODERATE</text>
-<rect x="0" y="394" width="1260" height="46" fill="#EDF4FC" opacity="0.6"/>
-<line x1="0" y1="394" x2="1260" y2="394" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="414" font-weight="600">12</text>
-<text class="cell-text" x="34" y="412">config ports → compose</text>
-<text class="cell-mono" x="34" y="427">5006 / 5007</text>
-<text class="cell-mono" x="310" y="420">manual-mirror</text>
-<text class="cell-text" x="530" y="412" fill="#D85A30">⚠ NONE</text>
-<text class="cell-mono" x="530" y="427">no shared reference</text>
-<text class="cell-text" x="830" y="420" fill="#333">runtime-error</text>
-<rect x="980" y="409" width="34" height="16" rx="4" fill="#378ADD"/>
-<text class="badge-text" x="997" y="420" text-anchor="middle">P2</text>
-<text class="cell-text" x="1060" y="420" fill="#042C53">MODERATE</text>
-<rect x="0" y="440" width="1260" height="46" fill="#EDF4FC" opacity="0.6"/>
-<line x1="0" y1="440" x2="1260" y2="440" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="460" font-weight="600">13</text>
-<text class="cell-text" x="34" y="458">CaptureOutcome → README, routes</text>
-<text class="cell-mono" x="34" y="473">status map + doc list</text>
-<text class="cell-mono" x="310" y="466">manual-mirror</text>
-<text class="cell-text" x="530" y="458" fill="#333">partial</text>
-<text class="cell-mono" x="530" y="473">asserts each value present</text>
-<text class="cell-text" x="830" y="466" fill="#378ADD">silent</text>
-<rect x="980" y="455" width="34" height="16" rx="4" fill="#378ADD"/>
-<text class="badge-text" x="997" y="466" text-anchor="middle">P2</text>
-<text class="cell-text" x="1060" y="466" fill="#042C53">MODERATE</text>
-<rect x="0" y="486" width="1260" height="46" fill="#EDF4FC" opacity="0.6"/>
-<line x1="0" y1="486" x2="1260" y2="486" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="506" font-weight="600">14</text>
-<text class="cell-text" x="34" y="504">CaptureState → TEXT column</text>
-<text class="cell-mono" x="34" y="519">no DB enum / CHECK</text>
-<text class="cell-mono" x="310" y="512">manual-mirror</text>
-<text class="cell-text" x="530" y="504" fill="#333">runtime-validation</text>
-<text class="cell-mono" x="530" y="519">validate_transition only</text>
-<text class="cell-text" x="830" y="512" fill="#333">runtime-error</text>
-<rect x="980" y="501" width="34" height="16" rx="4" fill="#378ADD"/>
-<text class="badge-text" x="997" y="512" text-anchor="middle">P2</text>
-<text class="cell-text" x="1060" y="512" fill="#042C53">MODERATE</text>
-<rect x="0" y="532" width="1260" height="46" fill="#E9F7F0" opacity="0.6"/>
-<line x1="0" y1="532" x2="1260" y2="532" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="552" font-weight="600">8</text>
-<text class="cell-text" x="34" y="550">Settings → .env.example, README</text>
-<text class="cell-mono" x="34" y="565">config table</text>
-<text class="cell-mono" x="310" y="558">codegen</text>
-<text class="cell-text" x="530" y="550" fill="#333">make docs-check</text>
-<text class="cell-mono" x="530" y="565">CI drift gate</text>
-<text class="cell-text" x="830" y="558" fill="#333">build-error</text>
-<rect x="980" y="547" width="34" height="16" rx="4" fill="#1D9E75"/>
-<text class="badge-text" x="997" y="558" text-anchor="middle">P3</text>
-<text class="cell-text" x="1060" y="558" fill="#04342C">LOW</text>
-<rect x="0" y="578" width="1260" height="46" fill="#E9F7F0" opacity="0.6"/>
-<line x1="0" y1="578" x2="1260" y2="578" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="598" font-weight="600">9</text>
-<text class="cell-text" x="34" y="596">FastAPI schema → openapi.json</text>
-<text class="cell-mono" x="34" y="611">committed contract</text>
-<text class="cell-mono" x="310" y="604">codegen</text>
-<text class="cell-text" x="530" y="596" fill="#333">make docs-check</text>
-<text class="cell-mono" x="530" y="611">CI drift gate</text>
-<text class="cell-text" x="830" y="604" fill="#333">build-error</text>
-<rect x="980" y="593" width="34" height="16" rx="4" fill="#1D9E75"/>
-<text class="badge-text" x="997" y="604" text-anchor="middle">P3</text>
-<text class="cell-text" x="1060" y="604" fill="#04342C">LOW</text>
-<rect x="0" y="624" width="1260" height="46" fill="#E9F7F0" opacity="0.6"/>
-<line x1="0" y1="624" x2="1260" y2="624" stroke="#e0ddd5" stroke-width="0.4"/>
-<text class="cell-text" x="10" y="644" font-weight="600">10</text>
-<text class="cell-text" x="34" y="642">schedule_schemas → MCP server</text>
-<text class="cell-mono" x="34" y="657">shared response models</text>
-<text class="cell-mono" x="310" y="650">shared-import</text>
-<text class="cell-text" x="530" y="642" fill="#333">mypy strict</text>
-<text class="cell-mono" x="530" y="657">CI type check</text>
-<text class="cell-text" x="830" y="650" fill="#333">type-error</text>
-<rect x="980" y="639" width="34" height="16" rx="4" fill="#1D9E75"/>
-<text class="badge-text" x="997" y="650" text-anchor="middle">P3</text>
-<text class="cell-text" x="1060" y="650" fill="#04342C">LOW</text>
-<line x1="0" y1="670" x2="1260" y2="670" stroke="#e0ddd5" stroke-width="0.4"/>
+<line x1="-74.1" y1="-151.9" x2="-20.2" y2="-41.3" stroke="#BA7517" stroke-width="1.8" opacity="0.4" marker-end="url(#arr)"/>
+<g transform="translate(-155.5,-199.3)">
+<rect width="140" height="48" rx="8" fill="#FDF6E9" stroke="#BA7517" stroke-width="0.8"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#633806">url_for</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#854F0B">46 targets</text>
 </g>
-<line x1="70" y1="2128" x2="1530" y2="2128" stroke="#e0ddd5" stroke-width="0.5"/>
-<text class="section-title" x="70" y="2148">Top mitigations</text>
-<g transform="translate(70,2162)">
-<rect x="0" y="0" width="1260" height="40" rx="6" fill="#FEF3EF" stroke="#F0997B" stroke-width="0.4"/>
-<rect x="12" y="12" width="34" height="16" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="29" y="23" text-anchor="middle">P0</text>
-<text class="fix-label" x="56" y="18">Add tests/db/test_schema_parity.py</text>
-<text class="fix-text" x="56" y="32">Parse both adapters&#x27; CREATE TABLE literals; assert identical column sets per table. No live Postgres needed — runs on every PR.</text>
-<rect x="0" y="48" width="1260" height="40" rx="6" fill="#FEF3EF" stroke="#F0997B" stroke-width="0.4"/>
-<rect x="12" y="60" width="34" height="16" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="29" y="71" text-anchor="middle">P0</text>
-<text class="fix-label" x="56" y="66">Assert IDatabase completeness</text>
-<text class="fix-text" x="56" y="80">Reflection test over protocol members for both adapters; also covers runtime-bound scheduler methods.</text>
-<rect x="0" y="96" width="1260" height="40" rx="6" fill="#FEF3EF" stroke="#F0997B" stroke-width="0.4"/>
-<rect x="12" y="108" width="34" height="16" rx="4" fill="#D85A30"/>
-<text class="badge-text" x="29" y="119" text-anchor="middle">P0</text>
-<text class="fix-label" x="56" y="114">Assert admin path against route table</text>
-<text class="fix-text" x="56" y="128">Compare admin&#x27;s /scrape string to create_app().openapi()[&quot;paths&quot;]; parse response via ScrapeAcceptedResponse.</text>
-<rect x="0" y="144" width="1260" height="40" rx="6" fill="#FDF6E9" stroke="#FAC775" stroke-width="0.4"/>
+<line x1="74.1" y1="-151.9" x2="20.2" y2="-41.3" stroke="#BA7517" stroke-width="1.8" opacity="0.4" marker-end="url(#arr)"/>
+<g transform="translate(15.5,-199.3)">
+<rect width="140" height="48" rx="8" fill="#FDF6E9" stroke="#BA7517" stroke-width="0.8"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#633806">Column order</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#854F0B">SELECT *</text>
+</g>
+<line x1="151.9" y1="-74.1" x2="41.3" y2="-20.2" stroke="#BA7517" stroke-width="1.8" opacity="0.4" marker-end="url(#arr)"/>
+<g transform="translate(105.3,-109.5)">
+<rect width="140" height="48" rx="8" fill="#FDF6E9" stroke="#BA7517" stroke-width="0.8"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#633806">Backfill tests</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#854F0B">per-column</text>
+</g>
+<line x1="-156.8" y1="186.9" x2="-29.6" y2="35.2" stroke="#378ADD" stroke-width="1.2" opacity="0.35" marker-end="url(#arr)"/>
+<g transform="translate(-243.6,182.8)">
+<rect width="140" height="48" rx="8" fill="#EDF4FC" stroke="#378ADD" stroke-width="0.7"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#042C53">CaptureState</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#185FA5">TEXT col</text>
+</g>
+<line x1="-236.8" y1="59.0" x2="-44.6" y2="11.1" stroke="#378ADD" stroke-width="1.2" opacity="0.35" marker-end="url(#arr)"/>
+<g transform="translate(-332.0,41.3)">
+<rect width="140" height="48" rx="8" fill="#EDF4FC" stroke="#378ADD" stroke-width="0.7"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#042C53">Ports</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#185FA5">compose</text>
+</g>
+<line x1="236.8" y1="59.0" x2="44.6" y2="11.1" stroke="#378ADD" stroke-width="1.2" opacity="0.35" marker-end="url(#arr)"/>
+<g transform="translate(192.0,41.3)">
+<rect width="140" height="48" rx="8" fill="#EDF4FC" stroke="#378ADD" stroke-width="0.7"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#042C53">scraps order</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#185FA5">positional</text>
+</g>
+<line x1="156.8" y1="186.9" x2="29.6" y2="35.2" stroke="#378ADD" stroke-width="1.2" opacity="0.35" marker-end="url(#arr)"/>
+<g transform="translate(103.6,182.8)">
+<rect width="140" height="48" rx="8" fill="#EDF4FC" stroke="#378ADD" stroke-width="0.7"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#042C53">from_record</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#185FA5">12 maps</text>
+</g>
+<line x1="-298.6" y1="-97.0" x2="-43.7" y2="-14.2" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+<g transform="translate(-393.4,-129.1)">
+<rect width="140" height="48" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#04342C">Settings</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#0F6E56">docs-check</text>
+</g>
+<line x1="-184.6" y1="-254.0" x2="-27.0" y2="-37.2" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+<g transform="translate(-269.8,-299.1)">
+<rect width="140" height="48" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#04342C">OpenAPI</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#0F6E56">docs-check</text>
+</g>
+<line x1="0.0" y1="-314.0" x2="0.0" y2="-46.0" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+<g transform="translate(-70.0,-364.0)">
+<rect width="140" height="48" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#04342C">MCP docs</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#0F6E56">enumerated</text>
+</g>
+<line x1="184.6" y1="-254.0" x2="27.0" y2="-37.2" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+<g transform="translate(129.8,-299.1)">
+<rect width="140" height="48" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#04342C">API table</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#0F6E56">enumerated</text>
+</g>
+<line x1="298.6" y1="-97.0" x2="43.7" y2="-14.2" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+<g transform="translate(253.4,-129.1)">
+<rect width="140" height="48" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#04342C">Enums</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#0F6E56">iterated</text>
+</g>
+<line x1="0.0" y1="314.0" x2="0.0" y2="46.0" stroke="#1D9E75" stroke-width="0.8" opacity="0.35" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+<g transform="translate(-70.0,316.0)">
+<rect width="140" height="48" rx="8" fill="#E9F7F0" stroke="#1D9E75" stroke-width="0.5"/>
+<text class="node-title" x="70.0" y="19" text-anchor="middle" fill="#04342C">Queue topics</text>
+<text class="node-sub" x="70.0" y="35" text-anchor="middle" fill="#0F6E56">shared-import</text>
+</g>
+<circle r="42" fill="#534AB7" stroke="#3C3489" stroke-width="1.5"/>
+<text class="hub-label" y="-2" text-anchor="middle">src/</text>
+<text class="hub-sub" y="16" text-anchor="middle">domain + db</text>
+</g>
+<line x1="70" y1="1000" x2="1330" y2="1000" stroke="#e0ddd5" stroke-width="0.5"/>
+<text class="section-title" x="70" y="1024">Coupling inventory</text>
+<g transform="translate(70,1034)">
+<rect width="1260" height="26" rx="4" fill="#EEEDEE"/>
+<text class="cell-head" x="10" y="13.0" dominant-baseline="central">#</text>
+<text class="cell-head" x="34" y="13.0" dominant-baseline="central">Relationship</text>
+<text class="cell-head" x="310" y="13.0" dominant-baseline="central">Mechanism</text>
+<text class="cell-head" x="530" y="13.0" dominant-baseline="central">Guard</text>
+<text class="cell-head" x="830" y="13.0" dominant-baseline="central">Propagation</text>
+<text class="cell-head" x="980" y="13.0" dominant-baseline="central">Priority</text>
+<text class="cell-head" x="1060" y="13.0" dominant-baseline="central">Risk</text>
+<rect y="26" width="1260" height="52" fill="#FDF6E9" opacity="0.55"/>
+<line y1="26" x1="0" y2="26" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="52.0" dominant-baseline="central" font-weight="600">1</text>
+<text class="cell-text" x="34" y="45.0" font-weight="500">Bootstrap DDL -&gt; deployed DBs</text>
+<text class="cell-mono" x="34" y="61.0">16 tables outside capture_jobs</text>
+<text class="cell-mono" x="310" y="52.0" dominant-baseline="central">manual-mirror</text>
+<text class="cell-text" x="530" y="45.0">NONE</text>
+<text class="cell-mono" x="530" y="61.0">parity test covers capture_jobs only</text>
+<text class="cell-text" x="830" y="52.0" dominant-baseline="central" fill="#854F0B">silent</text>
+<rect x="980" y="44.0" width="34" height="16" rx="4" fill="#BA7517"/>
+<text class="badge-text" x="997" y="52.0" text-anchor="middle" dominant-baseline="central">P1</text>
+<text class="cell-text" x="1060" y="52.0" dominant-baseline="central" fill="#633806" font-weight="600">HIGH</text>
+<rect y="78" width="1260" height="52" fill="#FDF6E9" opacity="0.55"/>
+<line y1="78" x1="0" y2="78" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="104.0" dominant-baseline="central" font-weight="600">2</text>
+<text class="cell-text" x="34" y="97.0" font-weight="500">Flask endpoints -&gt; url_for()</text>
+<text class="cell-mono" x="34" y="113.0">46 targets / 18 templates</text>
+<text class="cell-mono" x="310" y="104.0" dominant-baseline="central">manual-mirror (string)</text>
+<text class="cell-text" x="530" y="97.0">NONE</text>
+<text class="cell-mono" x="530" y="113.0">no enumeration test</text>
+<text class="cell-text" x="830" y="104.0" dominant-baseline="central" fill="#854F0B">runtime-error</text>
+<rect x="980" y="96.0" width="34" height="16" rx="4" fill="#BA7517"/>
+<text class="badge-text" x="997" y="104.0" text-anchor="middle" dominant-baseline="central">P1</text>
+<text class="cell-text" x="1060" y="104.0" dominant-baseline="central" fill="#633806" font-weight="600">HIGH</text>
+<rect y="130" width="1260" height="52" fill="#FDF6E9" opacity="0.55"/>
+<line y1="130" x1="0" y2="130" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="156.0" dominant-baseline="central" font-weight="600">3</text>
+<text class="cell-text" x="34" y="149.0" font-weight="500">capture_jobs col order -&gt; decoder</text>
+<text class="cell-mono" x="34" y="165.0">SELECT * + positional index</text>
+<text class="cell-mono" x="310" y="156.0" dominant-baseline="central">manual-mirror (positional)</text>
+<text class="cell-text" x="530" y="149.0">partial</text>
+<text class="cell-mono" x="530" y="165.0">one hardcoded index assert</text>
+<text class="cell-text" x="830" y="156.0" dominant-baseline="central" fill="#854F0B">silent</text>
+<rect x="980" y="148.0" width="34" height="16" rx="4" fill="#BA7517"/>
+<text class="badge-text" x="997" y="156.0" text-anchor="middle" dominant-baseline="central">P1</text>
+<text class="cell-text" x="1060" y="156.0" dominant-baseline="central" fill="#633806" font-weight="600">HIGH</text>
+<rect y="182" width="1260" height="52" fill="#FDF6E9" opacity="0.55"/>
+<line y1="182" x1="0" y2="182" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="208.0" dominant-baseline="central" font-weight="600">4</text>
+<text class="cell-text" x="34" y="201.0" font-weight="500">Backfill convention -&gt; tests</text>
+<text class="cell-mono" x="34" y="217.0">one bespoke test per column</text>
+<text class="cell-mono" x="310" y="208.0" dominant-baseline="central">contract-test (per instance)</text>
+<text class="cell-text" x="530" y="201.0">NONE</text>
+<text class="cell-mono" x="530" y="217.0">for new columns</text>
+<text class="cell-text" x="830" y="208.0" dominant-baseline="central" fill="#854F0B">silent</text>
+<rect x="980" y="200.0" width="34" height="16" rx="4" fill="#BA7517"/>
+<text class="badge-text" x="997" y="208.0" text-anchor="middle" dominant-baseline="central">P1</text>
+<text class="cell-text" x="1060" y="208.0" dominant-baseline="central" fill="#633806" font-weight="600">HIGH</text>
+<rect y="234" width="1260" height="52" fill="#EDF4FC" opacity="0.55"/>
+<line y1="234" x1="0" y2="234" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="260.0" dominant-baseline="central" font-weight="600">5</text>
+<text class="cell-text" x="34" y="253.0" font-weight="500">CaptureState -&gt; TEXT column</text>
+<text class="cell-mono" x="34" y="269.0">no DB enum or CHECK</text>
+<text class="cell-mono" x="310" y="260.0" dominant-baseline="central">runtime-validation</text>
+<text class="cell-text" x="530" y="253.0">enum surface parity</text>
+<text class="cell-mono" x="530" y="269.0">transition graph pinned</text>
+<text class="cell-text" x="830" y="260.0" dominant-baseline="central" fill="#185FA5">runtime-error</text>
+<rect x="980" y="252.0" width="34" height="16" rx="4" fill="#378ADD"/>
+<text class="badge-text" x="997" y="260.0" text-anchor="middle" dominant-baseline="central">P2</text>
+<text class="cell-text" x="1060" y="260.0" dominant-baseline="central" fill="#042C53">MODERATE</text>
+<rect y="286" width="1260" height="52" fill="#EDF4FC" opacity="0.55"/>
+<line y1="286" x1="0" y2="286" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="312.0" dominant-baseline="central" font-weight="600">6</text>
+<text class="cell-text" x="34" y="305.0" font-weight="500">config ports -&gt; compose/Dockerfile</text>
+<text class="cell-mono" x="34" y="321.0">5006/5007/5010/5020</text>
+<text class="cell-mono" x="310" y="312.0" dominant-baseline="central">manual-mirror</text>
+<text class="cell-text" x="530" y="305.0">partial</text>
+<text class="cell-mono" x="530" y="321.0">literal asserts in tests</text>
+<text class="cell-text" x="830" y="312.0" dominant-baseline="central" fill="#185FA5">runtime-error</text>
+<rect x="980" y="304.0" width="34" height="16" rx="4" fill="#378ADD"/>
+<text class="badge-text" x="997" y="312.0" text-anchor="middle" dominant-baseline="central">P2</text>
+<text class="cell-text" x="1060" y="312.0" dominant-baseline="central" fill="#042C53">MODERATE</text>
+<rect y="338" width="1260" height="52" fill="#EDF4FC" opacity="0.55"/>
+<line y1="338" x1="0" y2="338" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="364.0" dominant-baseline="central" font-weight="600">7</text>
+<text class="cell-text" x="34" y="357.0" font-weight="500">scraps col order -&gt; ScrapRow</text>
+<text class="cell-mono" x="34" y="373.0">3 SELECT * sites</text>
+<text class="cell-mono" x="310" y="364.0" dominant-baseline="central">manual-mirror (positional)</text>
+<text class="cell-text" x="530" y="357.0">partial</text>
+<text class="cell-mono" x="530" y="373.0">idempotence test only</text>
+<text class="cell-text" x="830" y="364.0" dominant-baseline="central" fill="#185FA5">silent</text>
+<rect x="980" y="356.0" width="34" height="16" rx="4" fill="#378ADD"/>
+<text class="badge-text" x="997" y="364.0" text-anchor="middle" dominant-baseline="central">P2</text>
+<text class="cell-text" x="1060" y="364.0" dominant-baseline="central" fill="#042C53">MODERATE</text>
+<rect y="390" width="1260" height="52" fill="#EDF4FC" opacity="0.55"/>
+<line y1="390" x1="0" y2="390" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="416.0" dominant-baseline="central" font-weight="600">8</text>
+<text class="cell-text" x="34" y="409.0" font-weight="500">Domain records -&gt; from_record</text>
+<text class="cell-mono" x="34" y="425.0">12 hand-written mappings</text>
+<text class="cell-mono" x="310" y="416.0" dominant-baseline="central">manual-mirror</text>
+<text class="cell-text" x="530" y="409.0">partial</text>
+<text class="cell-mono" x="530" y="425.0">no field-count parity</text>
+<text class="cell-text" x="830" y="416.0" dominant-baseline="central" fill="#185FA5">silent</text>
+<rect x="980" y="408.0" width="34" height="16" rx="4" fill="#378ADD"/>
+<text class="badge-text" x="997" y="416.0" text-anchor="middle" dominant-baseline="central">P2</text>
+<text class="cell-text" x="1060" y="416.0" dominant-baseline="central" fill="#042C53">MODERATE</text>
+<rect y="442" width="1260" height="52" fill="#E9F7F0" opacity="0.55"/>
+<line y1="442" x1="0" y2="442" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="468.0" dominant-baseline="central" font-weight="600">9</text>
+<text class="cell-text" x="34" y="461.0" font-weight="500">Settings -&gt; .env.example / README</text>
+<text class="cell-mono" x="34" y="477.0">48 fields / 46 keys</text>
+<text class="cell-mono" x="310" y="468.0" dominant-baseline="central">codegen</text>
+<text class="cell-text" x="530" y="461.0">make docs-check</text>
+<text class="cell-mono" x="530" y="477.0">gen_config_docs.py --check</text>
+<text class="cell-text" x="830" y="468.0" dominant-baseline="central" fill="#0F6E56">build-error</text>
+<rect x="980" y="460.0" width="34" height="16" rx="4" fill="#1D9E75"/>
+<text class="badge-text" x="997" y="468.0" text-anchor="middle" dominant-baseline="central">P3</text>
+<text class="cell-text" x="1060" y="468.0" dominant-baseline="central" fill="#04342C">LOW</text>
+<rect y="494" width="1260" height="52" fill="#E9F7F0" opacity="0.55"/>
+<line y1="494" x1="0" y2="494" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="520.0" dominant-baseline="central" font-weight="600">10</text>
+<text class="cell-text" x="34" y="513.0" font-weight="500">FastAPI schema -&gt; openapi.json</text>
+<text class="cell-mono" x="34" y="529.0">6 routers</text>
+<text class="cell-mono" x="310" y="520.0" dominant-baseline="central">codegen</text>
+<text class="cell-text" x="530" y="513.0">make docs-check</text>
+<text class="cell-mono" x="530" y="529.0">gen_openapi.py --check</text>
+<text class="cell-text" x="830" y="520.0" dominant-baseline="central" fill="#0F6E56">build-error</text>
+<rect x="980" y="512.0" width="34" height="16" rx="4" fill="#1D9E75"/>
+<text class="badge-text" x="997" y="520.0" text-anchor="middle" dominant-baseline="central">P3</text>
+<text class="cell-text" x="1060" y="520.0" dominant-baseline="central" fill="#04342C">LOW</text>
+<rect y="546" width="1260" height="52" fill="#E9F7F0" opacity="0.55"/>
+<line y1="546" x1="0" y2="546" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="572.0" dominant-baseline="central" font-weight="600">11</text>
+<text class="cell-text" x="34" y="565.0" font-weight="500">MCP registry -&gt; docs/mcp.md</text>
+<text class="cell-mono" x="34" y="581.0">34 live tools</text>
+<text class="cell-mono" x="310" y="572.0" dominant-baseline="central">contract-test</text>
+<text class="cell-text" x="530" y="565.0">docs_surface_parity</text>
+<text class="cell-mono" x="530" y="581.0">enumerated, both ways</text>
+<text class="cell-text" x="830" y="572.0" dominant-baseline="central" fill="#0F6E56">test-failure</text>
+<rect x="980" y="564.0" width="34" height="16" rx="4" fill="#1D9E75"/>
+<text class="badge-text" x="997" y="572.0" text-anchor="middle" dominant-baseline="central">P3</text>
+<text class="cell-text" x="1060" y="572.0" dominant-baseline="central" fill="#04342C">LOW</text>
+<rect y="598" width="1260" height="52" fill="#E9F7F0" opacity="0.55"/>
+<line y1="598" x1="0" y2="598" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="624.0" dominant-baseline="central" font-weight="600">12</text>
+<text class="cell-text" x="34" y="617.0" font-weight="500">Route table -&gt; README / docs</text>
+<text class="cell-mono" x="34" y="633.0">templated /api paths</text>
+<text class="cell-mono" x="310" y="624.0" dominant-baseline="central">contract-test</text>
+<text class="cell-text" x="530" y="617.0">deployment + parity</text>
+<text class="cell-mono" x="530" y="633.0">enumerated</text>
+<text class="cell-text" x="830" y="624.0" dominant-baseline="central" fill="#0F6E56">test-failure</text>
+<rect x="980" y="616.0" width="34" height="16" rx="4" fill="#1D9E75"/>
+<text class="badge-text" x="997" y="624.0" text-anchor="middle" dominant-baseline="central">P3</text>
+<text class="cell-text" x="1060" y="624.0" dominant-baseline="central" fill="#04342C">LOW</text>
+<rect y="650" width="1260" height="52" fill="#E9F7F0" opacity="0.55"/>
+<line y1="650" x1="0" y2="650" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="676.0" dominant-baseline="central" font-weight="600">13</text>
+<text class="cell-text" x="34" y="669.0" font-weight="500">CaptureOutcome -&gt; README</text>
+<text class="cell-mono" x="34" y="685.0">6 members</text>
+<text class="cell-mono" x="310" y="676.0" dominant-baseline="central">contract-test</text>
+<text class="cell-text" x="530" y="669.0">enum_surface_parity</text>
+<text class="cell-mono" x="530" y="685.0">iterates enum members</text>
+<text class="cell-text" x="830" y="676.0" dominant-baseline="central" fill="#0F6E56">test-failure</text>
+<rect x="980" y="668.0" width="34" height="16" rx="4" fill="#1D9E75"/>
+<text class="badge-text" x="997" y="676.0" text-anchor="middle" dominant-baseline="central">P3</text>
+<text class="cell-text" x="1060" y="676.0" dominant-baseline="central" fill="#04342C">LOW</text>
+<rect y="702" width="1260" height="52" fill="#E9F7F0" opacity="0.55"/>
+<line y1="702" x1="0" y2="702" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+<text class="cell-text" x="10" y="728.0" dominant-baseline="central" font-weight="600">14</text>
+<text class="cell-text" x="34" y="721.0" font-weight="500">Queue topics -&gt; producers</text>
+<text class="cell-mono" x="34" y="737.0">3 topics, 6 sites</text>
+<text class="cell-mono" x="310" y="728.0" dominant-baseline="central">shared-import</text>
+<text class="cell-text" x="530" y="721.0">mypy + topology test</text>
+<text class="cell-mono" x="530" y="737.0">import-bound</text>
+<text class="cell-text" x="830" y="728.0" dominant-baseline="central" fill="#0F6E56">type-error</text>
+<rect x="980" y="720.0" width="34" height="16" rx="4" fill="#1D9E75"/>
+<text class="badge-text" x="997" y="728.0" text-anchor="middle" dominant-baseline="central">P3</text>
+<text class="cell-text" x="1060" y="728.0" dominant-baseline="central" fill="#04342C">LOW</text>
+<line y1="754" x1="0" y2="754" x2="1260" stroke="#e0ddd5" stroke-width="0.4"/>
+</g>
+<text class="section-title" x="70" y="1824">Top mitigations</text>
+<g transform="translate(70,1838)">
+<rect y="0" width="1260" height="40" rx="6" fill="#FDF6E9" stroke="#FAC775" stroke-width="0.4"/>
+<rect x="12" y="12" width="34" height="16" rx="4" fill="#BA7517"/>
+<text class="badge-text" x="29" y="20" text-anchor="middle" dominant-baseline="central">P1</text>
+<text class="fix-label" x="58" y="24">Generalize the backfill invariant</text>
+<text class="fix-text" x="291.79999999999995" y="24">Iterate every CREATE TABLE across src/db/*.py; assert late columns are a subset of the ADD COLUMN set. ~30 lines on an existing test.</text>
+<rect y="48" width="1260" height="40" rx="6" fill="#FDF6E9" stroke="#FAC775" stroke-width="0.4"/>
+<rect x="12" y="60" width="34" height="16" rx="4" fill="#BA7517"/>
+<text class="badge-text" x="29" y="68" text-anchor="middle" dominant-baseline="central">P1</text>
+<text class="fix-label" x="58" y="72">Assert url_for targets resolve</text>
+<text class="fix-text" x="272.0" y="72">Extract url_for('x') from templates; assert they are a subset of app.url_map endpoints. ~10 lines, closes the class.</text>
+<rect y="96" width="1260" height="40" rx="6" fill="#FDF6E9" stroke="#FAC775" stroke-width="0.4"/>
+<rect x="12" y="108" width="34" height="16" rx="4" fill="#BA7517"/>
+<text class="badge-text" x="29" y="116" text-anchor="middle" dominant-baseline="central">P1</text>
+<text class="fix-label" x="58" y="120">Replace SELECT * with explicit columns</text>
+<text class="fix-text" x="324.79999999999995" y="120">Add _CAPTURE_COLUMNS like the 4 satellite repos already use; positional -&gt; nominal.</text>
+<rect y="144" width="1260" height="40" rx="6" fill="#FDF6E9" stroke="#FAC775" stroke-width="0.4"/>
 <rect x="12" y="156" width="34" height="16" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="29" y="167" text-anchor="middle">P1</text>
-<text class="fix-label" x="56" y="162">Run the Postgres contract suite in CI</text>
-<text class="fix-text" x="56" y="176">Add a postgres service to ci.yml and set PG_CONTRACT_DSN — unskips 31 tests guarding the production backend.</text>
-<rect x="0" y="192" width="1260" height="40" rx="6" fill="#FDF6E9" stroke="#FAC775" stroke-width="0.4"/>
-<rect x="12" y="204" width="34" height="16" rx="4" fill="#BA7517"/>
-<text class="badge-text" x="29" y="215" text-anchor="middle">P1</text>
-<text class="fix-label" x="56" y="210">Generate doc endpoint tables</text>
-<text class="fix-text" x="56" y="224">Emit scheduler.md/mcp.md endpoint tables from openapi.json between markers, as README config already does.</text>
+<text class="badge-text" x="29" y="164" text-anchor="middle" dominant-baseline="central">P1</text>
+<text class="fix-label" x="58" y="168">Consolidate satellite migrations</text>
+<text class="fix-text" x="285.2" y="168">Route crawl/collection/sitemap DDL through apply_postgres_migrations for one auditable ladder.</text>
+<rect y="192" width="1260" height="40" rx="6" fill="#EDF4FC" stroke="#85B7EB" stroke-width="0.4"/>
+<rect x="12" y="204" width="34" height="16" rx="4" fill="#378ADD"/>
+<text class="badge-text" x="29" y="212" text-anchor="middle" dominant-baseline="central">P2</text>
+<text class="fix-label" x="58" y="216">Add field-count parity for from_record</text>
+<text class="fix-text" x="324.79999999999995" y="216">Introspect domain dataclass fields vs response model fields; flag silent omissions.</text>
 </g>
-<line x1="70" y1="2432" x2="1530" y2="2432" stroke="#e0ddd5" stroke-width="0.5"/>
-<text class="disclaimer" x="70" y="2449">Produced by static heuristic analysis of a snapshot under concurrent multi-agent modification. No finding is ground truth. Validate all CRITICAL and HIGH findings manually. Companion report: drift-risk-map.md</text>
+<line x1="70" y1="2102" x2="1330" y2="2102" stroke="#e0ddd5" stroke-width="0.5"/>
+<text class="disclaimer" x="70" y="2119">This diagram was produced by static heuristic analysis; findings #1, #2 and #4 were additionally mutation-verified. No finding should be taken as ground truth. Validate all CRITICAL and HIGH findings manually before acting on them.</text>
 </svg>

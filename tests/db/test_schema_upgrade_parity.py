@@ -73,6 +73,13 @@ _TABLE_BASELINES: dict[str, frozenset[str]] = {
             "updated_at",
         }
     ),
+    # Optional schema: created by the RAG repository's ``create_schema`` rather
+    # than ``PostgresDB.create_table``, so a deployment without pgvector never
+    # has it. That changes nothing here -- the invariant is about columns added
+    # *after* a table's first version, and it applies wherever the table lives.
+    "capture_chunks": frozenset(
+        {"id", "scrap_id", "ordinal", "text", "heading_trail", "embedding", "created_at"}
+    ),
     "capture_provenance": frozenset(
         {"capture_id", "source", "source_job_id", "source_url", "ingested_at"}
     ),
