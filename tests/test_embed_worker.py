@@ -286,9 +286,7 @@ class TestSweepLoop:
 
 
 class TestEmbedderConstruction:
-    def test_the_configured_model_and_url_are_used(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_the_configured_model_and_url_are_used(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from src.workers.embed_worker import build_embedder
 
         embedder = build_embedder()
