@@ -206,6 +206,15 @@ The durable workflow adds eight tables without deleting existing rows:
 - `schedule_runs`: append-only capture history for each recurring schedule.
 - `interaction_sessions`: non-secret lifecycle metadata linking one bounded manual attempt to a capture; viewer URLs and access tokens are intentionally absent.
 
+Retrieval is layered on that markdown. `embed_worker` sweeps captures that have
+markdown but no passages, splits each document on heading boundaries, embeds the
+passages through a local Ollama, and stores them in `capture_chunks` as
+pgvector `vector(768)` rows keyed by `scrap_id` with `ON DELETE CASCADE` — so a
+deleted capture drops its vectors in the same transaction and retrieval cannot
+cite a page that no longer exists. The sweep is a query over the data rather
+than a queue topic, so it converges from whatever state the database is in,
+including after a crash mid-backfill; see [Retrieval index](rag.md).
+
 The extraction worker stores two renderings of every accepted page. `text_content`
 is the flat, newline-joined visible text used for substring search. `markdown_content`
 keeps the document's structure — headings, lists, links, code fences — with page

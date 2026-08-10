@@ -20,9 +20,12 @@ from testcontainers.community.postgres import PostgresContainer
 
 from src.db.postgres_db import PostgresDB
 
-#: Image is pinned to the major version deployed by ``docker-compose.yml`` so
-#: the suite cannot pass against a different server than production runs.
-POSTGRES_IMAGE = "postgres:16"
+#: Image is pinned to the exact image deployed by ``docker-compose.yml`` so the
+#: suite cannot pass against a different server than production runs. It carries
+#: pgvector because the retrieval schema declares a ``vector`` column: on plain
+#: ``postgres:16`` every RAG test would fail at ``CREATE EXTENSION``, and pinning
+#: a different image here would let them pass against a server production is not.
+POSTGRES_IMAGE = "pgvector/pgvector:pg16"
 
 
 @pytest.fixture(scope="session")

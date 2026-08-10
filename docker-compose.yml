@@ -206,6 +206,33 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  embed_worker:
+    <<: *app-service
+    command: ["python", "-m", "src.workers.embed_worker"]
+    environment:
+      <<: *data-environment
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-25}
+      EMBEDDING_POLL_INTERVAL: ${EMBEDDING_POLL_INTERVAL:-15.0}
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+
+  # Local embeddings keep the credential-free posture the capture service was
+  # built around: no API key travels with a deployment, and no captured page
+  # content leaves the host. Pull the model once with:
+  #   docker compose exec ollama ollama pull nomic-embed-text
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+
   sitemap_worker:
     <<: *app-service
     command: ["python", "-m", "src.workers.sitemap_worker"]
@@ -246,7 +273,11 @@ services:
         condition: service_healthy
 
   db:
-    image: postgres:16
+    # pgvector's image is stock PostgreSQL 16 plus the vector extension, so the
+    # major version, data directory and every other service are unaffected. The
+    # retrieval schema declares a vector column; plain postgres:16 cannot create
+    # the extension it needs.
+    image: pgvector/pgvector:pg16
     restart: unless-stopped
     # Published on loopback only, so host-side tooling (notably the MCP server,
     # which runs outside compose) reads the SAME database the services write to
@@ -318,5 +349,6 @@ services:
     restart: "no"
 
 volumes:
+  ollama_models:
   postgres_data:
   minio_data:

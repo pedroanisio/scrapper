@@ -238,6 +238,48 @@ class Settings(BaseSettings):
     navigation_retry_delay: float = Field(
         default=1.0, ge=0, description="Delay between navigation retries in seconds"
     )
+    firecrawl_ingest_secret: SecretStr = Field(
+        default=SecretStr(""),
+        description=(
+            "Shared secret verifying the HMAC-SHA256 `X-Firecrawl-Signature` on "
+            "`POST /api/ingest/firecrawl`. Empty disables the endpoint, so a "
+            "deployment that never ingests exposes no unauthenticated write path"
+        ),
+        json_schema_extra={"env_example": ""},
+    )
+    firecrawl_ingest_max_bytes: int = Field(
+        default=10 * 1024 * 1024,
+        ge=1024,
+        description="Largest accepted Firecrawl webhook body in bytes",
+    )
+    ollama_base_url: AnyHttpUrl = Field(
+        default=AnyHttpUrl("http://ollama:11434"),
+        description=(
+            "Ollama server used for embeddings. Local by default so no API key "
+            "travels with a deployment and no captured content leaves the host"
+        ),
+    )
+    embedding_model: str = Field(
+        default="nomic-embed-text",
+        description=(
+            "Embedding model name. Its output width is baked into the "
+            "capture_chunks.embedding column, so changing this to a model of a "
+            "different width requires a migration and a full re-embed"
+        ),
+    )
+    embedding_request_timeout: float = Field(
+        default=120.0, gt=0, description="Timeout in seconds for one embedding request"
+    )
+    embedding_batch_size: int = Field(
+        default=25,
+        ge=1,
+        description="Captures embedded per sweep before the worker yields",
+    )
+    embedding_poll_interval: float = Field(
+        default=15.0,
+        gt=0,
+        description="Seconds between embedding sweeps when nothing is pending",
+    )
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
         default="INFO", description="Root log level for all processes"
     )

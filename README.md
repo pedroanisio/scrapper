@@ -30,6 +30,8 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - A screenshot of every failed capture, retained in object storage and served as a time-limited URL, so a discarded challenge body still leaves a record of what blocked it — see [Capture evidence](./docs/capture-evidence.md).
 - Shared per-registrable-domain crawl delay and concurrency leases for queued and scheduled captures, with crash recovery — see [Crawl politeness](./docs/crawl-politeness.md).
 - An operator maintenance desk that lists open interaction sessions, reaps the ones past their deadline, requeues captures abandoned by a dead worker, and prunes published outbox rows — see [Maintenance desk](./docs/maintenance.md).
+- Structured markdown beside the flat extracted text — headings, lists, links and code fences preserved, page furniture dropped — so a capture can be chunked, embedded or handed to a model without losing its shape; see [Markdown extraction](./docs/markdown.md).
+- A retrieval index over captured pages: markdown is chunked on heading boundaries, embedded locally through Ollama with no API key and no content leaving the host, and stored as pgvector vectors in the same transaction as the capture — so deleting a page drops its passages and retrieval can never cite what no longer exists; see [Retrieval index](./docs/rag.md).
 - Capture logs where a stack trace means a capture actually failed: recoverable navigation retries log one quiet line, and only the terminal failure keeps its traceback — see [Reading the logs](./docs/logging.md).
 - Persisted capture state and append-only transitions from submission through extraction.
 - Durable HTML storage in PostgreSQL.
@@ -58,6 +60,11 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
   and report an `awaiting_human` count so a blocked crawl is visibly waiting on
   an operator rather than silently stalled — see
   [Crawling](./docs/crawl.md).
+- Firecrawl webhook ingestion: pages rendered by an external crawler are stored
+  through the same HTML-plus-outbox transaction a capture uses, so extraction and
+  extractors run over them unchanged, while being permanently recorded as
+  externally sourced so they never pass for policy-validated captures — see
+  [Firecrawl ingestion](./docs/firecrawl-ingest.md).
 - Typed Python 3.12 code with Ruff, strict mypy, and a branch-aware 90% coverage gate.
 
 ## Architecture
@@ -183,7 +190,7 @@ PostgreSQL is the only supported database. Set the `POSTGRES_*` variables to poi
 | `POST` | `/api/interaction-sessions/{session_id}/resolve` | Reclassify the visible page and import it only when accepted |
 | `DELETE` | `/api/interaction-sessions/{session_id}` | Cancel an active interaction and fail the capture cleanly |
 | `GET` | `/api/search` | Search captures with pagination |
-| `GET` | `/api/text-content` | Retrieve extracted text by `url` or `content_id` |
+| `GET` | `/api/text-content` | Retrieve extracted text by `url` or `content_id`; `format=markdown` returns the structured rendering |
 | `POST` | `/api/extractors` | Define an HXL extractor for a URL/domain/pattern scope |
 | `GET` | `/api/extractors` | List extractor definitions |
 | `GET` | `/api/extractors/{extractor_id}` | Read one extractor definition |
@@ -226,6 +233,7 @@ PostgreSQL is the only supported database. Set the `POSTGRES_*` variables to poi
 | `POST` | `/api/collections/{collection_id}/members` | Pin a capture into a collection (`201 Created`) |
 | `POST` | `/api/collections/{collection_id}/exclusions` | Veto a capture, overriding rule and pin (`201 Created`) |
 | `DELETE` | `/api/collections/{collection_id}/members/{scrap_id}` | Clear a hand edit, restoring rule control |
+| `POST` | `/api/ingest/firecrawl` | Store pages from a signed Firecrawl webhook as externally sourced captures (`202 Accepted`) |
 `GET /health` performs bounded database, broker, and capture-service dependency readiness checks and returns `503` with sanitized dependency status when degraded. Runtime logs are structured JSON and propagate `capture_id` across API, outbox, worker, scheduler, and extraction boundaries. `GET /metrics` publishes aggregate `capture_render_seconds`, `crawl_delay_wait_seconds`, and `concurrency_slot_wait_seconds` measurements without capture content or secrets. Set `METRICS_DSN` to point every producer and the endpoint at a shared PostgreSQL aggregate store, so worker observations remain visible across process boundaries; unset, each process keeps its own in-memory aggregates.
 
 Accepted submission example (`202 Accepted`):
@@ -397,6 +405,13 @@ Copy `.env.example` to `.env`. The table below is generated from
 | `CAPTURE_ENGINE_TRACK` | `selenium` | Dual-track capture order: `selenium` tries Selenium then falls back to Playwright, `playwright` inverts it, and the `_only` tracks disable fallback |
 | `NAVIGATION_RETRIES` | `3` | Maximum page-load attempts |
 | `NAVIGATION_RETRY_DELAY` | `1.0` | Delay between navigation retries in seconds |
+| `FIRECRAWL_INGEST_SECRET` | `` | Shared secret verifying the HMAC-SHA256 `X-Firecrawl-Signature` on `POST /api/ingest/firecrawl`. Empty disables the endpoint, so a deployment that never ingests exposes no unauthenticated write path |
+| `FIRECRAWL_INGEST_MAX_BYTES` | `10485760` | Largest accepted Firecrawl webhook body in bytes |
+| `OLLAMA_BASE_URL` | `http://ollama:11434/` | Ollama server used for embeddings. Local by default so no API key travels with a deployment and no captured content leaves the host |
+| `EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model name. Its output width is baked into the capture_chunks.embedding column, so changing this to a model of a different width requires a migration and a full re-embed |
+| `EMBEDDING_REQUEST_TIMEOUT` | `120.0` | Timeout in seconds for one embedding request |
+| `EMBEDDING_BATCH_SIZE` | `25` | Captures embedded per sweep before the worker yields |
+| `EMBEDDING_POLL_INTERVAL` | `15.0` | Seconds between embedding sweeps when nothing is pending |
 | `LOG_LEVEL` | `INFO` | Root log level for all processes |
 <!-- config:end -->
 
