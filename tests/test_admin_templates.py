@@ -65,6 +65,7 @@ def test_primary_navigation_exposes_every_top_level_workflow() -> None:
         "Schedules",
         "Crawls",
         "Collections",
+        "Search",
         "Maintenance",
         "New capture",
     }

@@ -91,6 +91,8 @@ overridden.
 | `resolve_capture_interaction` | `session_id` | Resolved session, captured metadata, and `content_id` when the visible page is accepted |
 | `cancel_capture_interaction` | `session_id` | Cancelled interaction metadata and closed browser lifecycle |
 | `search_captures` | `url_contains?`, `page?`, `per_page?` | Paginated capture summaries (no content) |
+| `search_semantic` | `query`, `limit?`, `min_score?` | Search captured pages by **meaning**; returns citable passages with `content_id`, `url` and `heading_trail` |
+| `get_index_status` | — | Whether semantic search can answer: `enabled`, `embedder_available`, `embedded_chunks`, `pending_captures` |
 | `get_text_content` | `content_id`, `start?`, `max_chars?`, `format?` | Sliced extracted text in a provenance envelope. `format="markdown"` returns the structured rendering instead of the flat text |
 | `create_extractor` | `name`, `scope_kind`, `scope_value`, `rule_source` | Compile-validated persisted extractor definition |
 | `update_extractor` | `extractor_id`, `name?`, `scope_kind?`, `scope_value?`, `rule_source?`, `enabled?` | Updated definition with its stable id |
@@ -245,6 +247,17 @@ so a wrong guess narrows the search instead of restarting it.
    "format": "markdown", "returned_chars": 52, "truncated": false,
    "provenance": {"trust": "untrusted-web-content", …}}
 
+→ search_semantic {"query": "how do I rotate API credentials?", "limit": 3}
+← {"query": "how do I rotate API credentials?",
+   "results": [{"content_id": 18, "url": "https://example.com/docs/auth",
+                "section": "Authentication > Rotation", "heading_trail": ["Authentication", "Rotation"],
+                "text": "Rotate keys quarterly using openssl rand.", "score": 0.505}],
+   "provenance": {"trust": "untrusted-web-content", …}}
+
+→ get_index_status {}
+← {"enabled": true, "embedded_chunks": 14832, "pending_captures": 0,
+   "embedder_available": true, "is_ready": true}
+
 → get_extraction_results {"content_id": 15}
 ← {"results": [{"extractor_id": 3, "records": {…}, "errors": []}], …}
 
@@ -304,6 +317,8 @@ repository/service suites cover recurring execution.
 | Search | `GET /search` (returns content) | `search_captures` (summaries only) |
 | Extracted text | `GET /text-content` (whole document) | `get_text_content` (sliced, enveloped) |
 | Structured markdown | `GET /text-content?format=markdown` | `get_text_content` with `format="markdown"` |
+| Semantic search | `GET /search/semantic?q=…` | `search_semantic` |
+| Index readiness | — | `get_index_status` |
 | Extractors | `/extractors` CRUD + dry-run | matching CRUD, list, results, and dry-run tools |
 | Portability | `/extractors/export`, `/extractors/{id}/export`, `/extractors/import` | `export_extractors`, `export_extractor`, `import_extractors` |
 | Schedules | `/schedules` CRUD + run history | matching schedule tools |

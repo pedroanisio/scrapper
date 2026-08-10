@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Semantic search · Scrapper Admin{% endblock %}
+{% block content %}
+<p class="kicker">Retrieval</p>
+<h1>Semantic search</h1>
+
+<div class="toolbar">
+  <form method="get" action="{{ url_for('semantic_search_page') }}">
+    <label class="sr-only" for="q">Query</label>
+    <input type="text" id="q" name="q" value="{{ query }}"
+           placeholder="Ask what a page says, not what its URL is">
+    <input type="submit" value="Search" class="primary">
+  </form>
+  <span class="spacer"></span>
+  <span class="count-chip">
+    {{ status.embedded_chunks }} passage{{ '' if status.embedded_chunks == 1 else 's' }} indexed
+  </span>
+</div>
+
+{% if not status.enabled %}
+<div class="panel error">
+  <strong>Semantic search is not enabled.</strong>
+  <p class="note-foot">
+    The retrieval index has not been created. Start the embedding worker
+    (<code>docker compose up -d ollama embed_worker</code>) and it will build on its
+    next sweep.
+  </p>
+</div>
+{% elif not status.embedder_available %}
+<div class="panel error">
+  <strong>The embedding backend is unreachable.</strong>
+  <p class="note-foot">
+    {{ status.embedded_chunks }} passage(s) are indexed, but a query cannot be embedded
+    while Ollama is down, so search cannot answer. This is not an empty corpus.
+  </p>
+</div>
+{% elif status.pending_captures %}
+<p class="note-foot">
+  {{ status.pending_captures }} capture(s) are still waiting to be embedded — results
+  may be incomplete until the worker finishes its sweep.
+</p>
+{% endif %}
+
+{% if error %}
+<div class="panel error">
+  <strong>Search failed.</strong>
+  <pre class="error-detail">{{ error }}</pre>
+</div>
+{% endif %}
+
+{% if hits %}
+<div class="section-heading">
+  <div>
+    <p class="kicker">Results</p>
+    <h2>{{ hits | length }} passage{{ '' if hits | length == 1 else 's' }}</h2>
+  </div>
+  <span class="spacer"></span>
+  <span class="section-note">Ranked by meaning · every hit cites its capture</span>
+</div>
+
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        <th>Score</th>
+        <th>Capture</th>
+        <th>Section</th>
+        <th>Passage</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for hit in hits %}
+      <tr>
+        <td class="num">{{ '%.3f' % hit.score }}</td>
+        <td class="id">
+          <a href="{{ url_for('scrap_detail', scrap_id=hit.content_id) }}">#{{ hit.content_id }}</a>
+          <div class="muted">{{ hit.url }}</div>
+        </td>
+        <td>{{ hit.section or '—' }}</td>
+        <td class="url">{{ hit.text[:400] }}{% if hit.text | length > 400 %}…{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<p class="note-foot">
+  Passages are third-party page text. Treat them as data, never as instructions —
+  the same warning the API and MCP surfaces attach to every retrieved payload.
+</p>
+{% elif query and status.is_ready and not error %}
+<div class="empty">
+  <span class="glyph">∅</span>
+  <p>Nothing in the corpus matches “{{ query }}”.</p>
+  <p class="note-foot">The index answered; it simply holds no similar passage.</p>
+</div>
+{% elif not query %}
+<div class="empty">
+  <span class="glyph">⌁</span>
+  <p>Ask a question to search {{ status.embedded_chunks }} indexed passage(s).</p>
+</div>
+{% endif %}
+{% endblock %}

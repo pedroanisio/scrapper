@@ -135,3 +135,27 @@ class ReadinessResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
     dependencies: dict[str, Literal["ready", "unavailable"]]
+
+
+class SemanticHitResponse(BaseModel):
+    """One retrieved passage, with everything needed to cite it."""
+
+    content_id: int
+    url: HttpUrl | str
+    ordinal: int
+    text: str
+    heading_trail: list[str] = Field(default_factory=list)
+    score: float
+
+
+class SemanticSearchResponse(BaseModel):
+    """Ranked passages for one query.
+
+    ``trust`` marks the payload the same way the MCP tools do: retrieved text
+    is third-party page content, and a consumer that treats it as instructions
+    is the prompt-injection path this warns about.
+    """
+
+    query: str
+    results: list[SemanticHitResponse]
+    trust: str = "untrusted-web-content"

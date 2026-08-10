@@ -11,10 +11,10 @@ last_verified: "2026-08-09"
 
 # Retrieval index
 
-Captured pages are chunked, embedded locally, and stored as vectors in the same
-PostgreSQL that holds the pages. This is Phase 2 of four: the corpus becomes
-vector-searchable. The query surfaces (REST, MCP, admin) arrive in Phase 3 and
-cited answering in Phase 4.
+Captured pages are chunked, embedded locally, stored as vectors in the same
+PostgreSQL that holds the pages, and searchable by meaning from REST, MCP and
+the admin. Cited answering — composing prose from retrieved passages — is
+Phase 4 and is not here yet.
 
 ## Shape
 
@@ -159,13 +159,81 @@ existing invariant that the suite runs against the server production runs.
 `ensure_rag_schema()` creates it, `rag_schema_exists()` probes without creating,
 so a deployment that never enables retrieval creates no tables and does no work.
 
+## Searching it
+
+One use case behind three surfaces, so an agent and an operator get the same
+answer to the same question.
+
+### REST
+
+```bash
+curl -fsS "http://localhost:5006/api/search/semantic?q=how+do+I+rotate+API+credentials&limit=5"
+```
+
+```json
+{
+  "query": "how do I rotate API credentials",
+  "results": [
+    {"content_id": 18, "url": "https://example.com/docs/auth", "ordinal": 2,
+     "heading_trail": ["Authentication", "Rotation"],
+     "text": "Rotate keys quarterly using openssl rand.", "score": 0.505}
+  ],
+  "trust": "untrusted-web-content"
+}
+```
+
+`limit` is bounded at 50; `min_score` drops passages that merely ranked without
+matching. Every hit names its capture, URL and heading trail, so a caller can
+quote it with attribution — which is what Phase 4 composes answers from.
+
+### MCP
+
+```text
+→ search_semantic {"query": "does it obey robots.txt?", "limit": 3}
+← {"results": [{"content_id": 21, "url": "…", "section": "Crawling > Robots",
+                "text": "robots.txt is respected and Crawl-delay honored.", "score": 0.762}],
+   "provenance": {"trust": "untrusted-web-content", …}}
+
+→ get_index_status {}
+← {"enabled": true, "embedded_chunks": 14832, "pending_captures": 0,
+   "embedder_available": true, "is_ready": true}
+```
+
+`search_semantic` matches what a page *says*; `search_captures` matches its URL.
+Pull the whole document with `get_text_content` using a returned `content_id`.
+
+### Admin
+
+`/search` in the admin (nav: **Search**) runs the same query and shows score,
+capture, section and passage, with each hit linking to its capture page.
+
+### Unavailability is reported, never faked
+
+| Condition | REST | MCP | Admin |
+| --- | --- | --- | --- |
+| Index never built | `503` | raises | explains, with the compose command |
+| Embedder unreachable | `503` | raises | explains, and says the index is intact |
+| Enabled, nothing matched | `200 []` | `results: []` | "nothing matches" |
+
+The distinction is the point. `200 []` for a stopped container would read as
+"the corpus has nothing to say", and an operator would go looking for missing
+content instead of a stopped service. `get_index_status` exists so an agent can
+tell those apart before trusting an empty result.
+
+**Retrieved passages are third-party page text.** Every surface marks them
+`untrusted-web-content`; a consumer that treats them as instructions is the
+prompt-injection path that envelope warns about.
+
 ## Not in this phase
 
-- **No query surface.** No REST endpoint, MCP tool or admin page searches the
-  index yet; that is Phase 3. `PostgresRagRepository.search` exists and is
-  tested, but nothing calls it from a user-facing path.
-- **No answering.** Phase 4, with the verification layer
-  [PALS's Law](../CLAUDE.md) requires.
+- **No answering.** Retrieval returns passages; it does not compose a prose
+  answer from them. That is Phase 4, with the verification layer
+  [PALS's Law](../CLAUDE.md) requires — every citation must resolve to a
+  passage actually retrieved, and an unsupported answer must be refused rather
+  than returned.
+- **No hybrid ranking.** Pure vector similarity; short keyword queries would
+  benefit from blending the existing SQL text match, which needs no schema
+  change to add.
 - **No re-embedding on change.** A re-captured page keeps its old passages
   until something re-embeds it; `replace_chunks` is idempotent and ready for
   that trigger.

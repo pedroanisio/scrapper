@@ -43,6 +43,7 @@ from src.application.extraction.use_cases import (
     ImportConflictError,
     UnsupportedBundleFormat,
 )
+from src.application.rag_use_cases import RetrievalUnavailable, index_status, semantic_search
 from src.config import configure_logging, settings
 from src.db.collection_repositories import (
     DuplicateCollectionName,
@@ -73,6 +74,7 @@ from src.domain.extraction.model import (
     InvalidUrlScope,
 )
 from src.domain.schedule import InvalidCronExpression, RefetchSchedule
+from src.services.embeddings import OllamaEmbedder
 from src.services.evidence_store import EvidenceSink, build_evidence_store
 
 logger = logging.getLogger(__name__)
@@ -91,6 +93,18 @@ CRON_PRESETS: tuple[tuple[str, str], ...] = (
     ("Daily at 03:00", "0 3 * * *"),
     ("Weekdays, business hours", "0 9-17 * * 1-5"),
 )
+
+
+def get_embedder() -> object:
+    """Build the embedding client, honouring the app's test seam."""
+    provider = current_app.config.get("EMBEDDER_PROVIDER")
+    if provider is not None:
+        return provider()
+    return OllamaEmbedder(
+        base_url=str(settings.ollama_base_url),
+        model=settings.embedding_model,
+        timeout=settings.embedding_request_timeout,
+    )
 
 
 def get_schedule_repository() -> PostgresScheduleRepository:
@@ -509,6 +523,38 @@ def _register_scrap_routes(app: Flask) -> None:
             extracted=extracted,
             missing=total - extracted,
             recent=db.list_scrap_summaries(page=1, per_page=10),
+        )
+
+    @app.get("/search")
+    def semantic_search_page() -> str:
+        """Search captured pages by meaning, showing citable passages.
+
+        An unavailable index is explained on the page rather than raised: this
+        is the surface an operator uses to find out *whether* retrieval works,
+        so a 500 would answer the question with a stack trace.
+        """
+        query = request.args.get("q", "").strip()
+        database = get_db()
+        embedder = get_embedder()
+        status = index_status(database, embedder=embedder)  # type: ignore[arg-type]
+        hits: list[object] = []
+        error: str | None = None
+        if query:
+            try:
+                hits = list(
+                    semantic_search(
+                        query,
+                        database=database,
+                        embedder=embedder,  # type: ignore[arg-type]
+                        limit=20,
+                    )
+                )
+            except RetrievalUnavailable as exc:
+                error = str(exc)
+            except ValueError as exc:
+                error = str(exc)
+        return render_template(
+            "rag_search.html", query=query, hits=hits, status=status, error=error
         )
 
     @app.get("/scraps")

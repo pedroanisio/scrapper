@@ -32,6 +32,7 @@ In this lab scenario, we are **assessing alternatives** for acquiring authorized
 - An operator maintenance desk that lists open interaction sessions, reaps the ones past their deadline, requeues captures abandoned by a dead worker, and prunes published outbox rows — see [Maintenance desk](./docs/maintenance.md).
 - Structured markdown beside the flat extracted text — headings, lists, links and code fences preserved, page furniture dropped — so a capture can be chunked, embedded or handed to a model without losing its shape; see [Markdown extraction](./docs/markdown.md).
 - A retrieval index over captured pages: markdown is chunked on heading boundaries, embedded locally through Ollama with no API key and no content leaving the host, and stored as pgvector vectors in the same transaction as the capture — so deleting a page drops its passages and retrieval can never cite what no longer exists; see [Retrieval index](./docs/rag.md).
+- Semantic search over that index on REST, MCP and the admin — one use case behind all three, returning passages that cite their capture, URL and section, and reporting an unbuilt index or unreachable model as an error rather than as an empty result.
 - Capture logs where a stack trace means a capture actually failed: recoverable navigation retries log one quiet line, and only the terminal failure keeps its traceback — see [Reading the logs](./docs/logging.md).
 - Persisted capture state and append-only transitions from submission through extraction.
 - Durable HTML storage in PostgreSQL.
@@ -190,6 +191,7 @@ PostgreSQL is the only supported database. Set the `POSTGRES_*` variables to poi
 | `POST` | `/api/interaction-sessions/{session_id}/resolve` | Reclassify the visible page and import it only when accepted |
 | `DELETE` | `/api/interaction-sessions/{session_id}` | Cancel an active interaction and fail the capture cleanly |
 | `GET` | `/api/search` | Search captures with pagination |
+| `GET` | `/api/search/semantic` | Search captured pages by meaning; returns citable passages |
 | `GET` | `/api/text-content` | Retrieve extracted text by `url` or `content_id`; `format=markdown` returns the structured rendering |
 | `POST` | `/api/extractors` | Define an HXL extractor for a URL/domain/pattern scope |
 | `GET` | `/api/extractors` | List extractor definitions |

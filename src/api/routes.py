@@ -11,15 +11,19 @@ from src.api.schemas import (
     ScrapeAcceptedResponse,
     ScrapeRequest,
     SearchResponse,
+    SemanticHitResponse,
+    SemanticSearchResponse,
     StoredScrapeResponse,
     TextContentResponse,
     TextFormat,
 )
+from src.application.rag_use_cases import RetrievalUnavailable, semantic_search
 from src.config import settings
 from src.db.database import IDatabase, ScrapRow
 from src.db.factory import DatabaseFactory
 from src.db.markdown_repositories import build_markdown_repository
 from src.services.capture_client import CaptureGateway, build_capture_gateway
+from src.services.embeddings import OllamaEmbedder
 from src.services.evidence_store import EvidenceSink, build_evidence_store
 from src.services.network_policy import PublicNetworkPolicy, UnsafeDestination
 from src.services.telemetry import capture_context
@@ -39,6 +43,15 @@ def get_database() -> Iterator[IDatabase]:
         yield database
     finally:
         database.close()
+
+
+def get_embedder() -> OllamaEmbedder:
+    """Build the configured embedding client for query embedding."""
+    return OllamaEmbedder(
+        base_url=str(settings.ollama_base_url),
+        model=settings.embedding_model,
+        timeout=settings.embedding_request_timeout,
+    )
 
 
 def get_capture_gateway() -> CaptureGateway:
@@ -61,6 +74,7 @@ def get_evidence_store() -> EvidenceSink:
 DatabaseDependency = Annotated[IDatabase, Depends(get_database)]
 CaptureGatewayDependency = Annotated[CaptureGateway, Depends(get_capture_gateway)]
 EvidenceStoreDependency = Annotated[EvidenceSink, Depends(get_evidence_store)]
+EmbedderDependency = Annotated[OllamaEmbedder, Depends(get_embedder)]
 
 
 def validate_public_url(url: str) -> None:
@@ -201,3 +215,50 @@ async def get_text_content(
         )
         raise HTTPException(status_code=404, detail=detail)
     return TextContentResponse(url=response_url, text_content=text_content, format=format)
+
+
+@router.get("/search/semantic", response_model=SemanticSearchResponse, tags=["captures"])
+async def search_semantic(
+    database: DatabaseDependency,
+    embedder: EmbedderDependency,
+    q: Annotated[str, Query(min_length=1, description="Natural-language query")],
+    limit: Annotated[int, Query(gt=0, le=50)] = 8,
+    min_score: Annotated[float, Query(ge=0.0, le=1.0)] = 0.0,
+) -> SemanticSearchResponse:
+    """Search captured pages by meaning and return citable passages.
+
+    Each hit names the capture, its URL and the heading trail the passage came
+    from, so a caller can quote it with attribution.
+
+    Answers ``503`` rather than an empty list when the index does not exist or
+    the embedding backend is unreachable: ``200 []`` would read as "nothing
+    matched" and send an operator looking for missing content instead of a
+    stopped service.
+    """
+    try:
+        hits = await run_in_threadpool(
+            semantic_search,
+            q,
+            database=database,
+            embedder=embedder,
+            limit=limit,
+            min_score=min_score,
+        )
+    except RetrievalUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return SemanticSearchResponse(
+        query=q,
+        results=[
+            SemanticHitResponse(
+                content_id=hit.content_id,
+                url=hit.url,
+                ordinal=hit.ordinal,
+                text=hit.text,
+                heading_trail=list(hit.heading_trail),
+                score=hit.score,
+            )
+            for hit in hits
+        ],
+    )

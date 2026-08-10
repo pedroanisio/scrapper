@@ -8,6 +8,7 @@ from src.mcp_server.server import build_server
 EXPECTED_ADMIN_ROUTES = (
     (("GET",), "/static/<path:filename>", "static"),
     (("GET",), "/", "dashboard"),
+    (("GET",), "/search", "semantic_search_page"),
     (("GET",), "/scraps", "scraps"),
     (("GET",), "/scraps/<int:scrap_id>", "scrap_detail"),
     (("GET",), "/scraps/<int:scrap_id>/download/html", "download_html"),
@@ -111,6 +112,8 @@ EXPECTED_MCP_TOOLS = (
     "update_collection",
     "delete_collection",
     "update_collection_membership",
+    "search_semantic",
+    "get_index_status",
 )
 
 
