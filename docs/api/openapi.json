@@ -801,6 +801,13 @@
       "CrawlResponse": {
         "description": "A crawl's configuration and lifecycle state.",
         "properties": {
+          "awaiting_human": {
+            "default": 0,
+            "description": "Captures in this crawl parked on an anti-bot challenge or login, waiting for an operator. A running crawl with a non-zero count is blocked on a human, not on the workers: resolve the interaction sessions to let its frontier grow again.",
+            "minimum": 0.0,
+            "title": "Awaiting Human",
+            "type": "integer"
+          },
           "crawl_id": {
             "exclusiveMinimum": 0.0,
             "title": "Crawl Id",
@@ -1385,6 +1392,83 @@
           "action"
         ],
         "title": "ImportItemReport",
+        "type": "object"
+      },
+      "IngestAcceptedResponse": {
+        "description": "The result of one webhook delivery.\n\nReports per-page outcomes rather than a bare acknowledgement so an operator\ncan tell an ignored delivery from a stored one without querying afterwards.",
+        "properties": {
+          "accepted": {
+            "items": {
+              "$ref": "#/components/schemas/IngestedCaptureResponse"
+            },
+            "title": "Accepted",
+            "type": "array"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "skipped": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "source_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Job Id"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "title": "IngestAcceptedResponse",
+        "type": "object"
+      },
+      "IngestedCaptureResponse": {
+        "description": "One page accepted from an external source.",
+        "properties": {
+          "capture_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Capture Id",
+            "type": "integer"
+          },
+          "disposition": {
+            "description": "`ingested` stored a new document, `duplicate` matched content already stored, `replayed` matched an earlier delivery of the same webhook",
+            "enum": [
+              "ingested",
+              "duplicate",
+              "replayed"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "capture_id",
+          "state",
+          "disposition"
+        ],
+        "title": "IngestedCaptureResponse",
         "type": "object"
       },
       "InteractionMetadataResponse": {
@@ -2339,6 +2423,10 @@
       "TextContentResponse": {
         "description": "Text extracted asynchronously from a stored capture.",
         "properties": {
+          "format": {
+            "$ref": "#/components/schemas/TextFormat",
+            "default": "text"
+          },
           "text_content": {
             "title": "Text Content",
             "type": "string"
@@ -2357,6 +2445,15 @@
         ],
         "title": "TextContentResponse",
         "type": "object"
+      },
+      "TextFormat": {
+        "description": "Which rendering of a capture's text to return.\n\nTwo representations, not two formattings of one: ``text`` is the flat\nextraction used for substring search, ``markdown`` keeps the heading, list\nand code structure a chunker or an LLM needs.",
+        "enum": [
+          "text",
+          "markdown"
+        ],
+        "title": "TextFormat",
+        "type": "string"
       },
       "ValidationError": {
         "properties": {
@@ -3619,6 +3716,56 @@
         ]
       }
     },
+    "/api/ingest/firecrawl": {
+      "post": {
+        "description": "Accept a Firecrawl webhook and durably store each page it carries.\n\nPages arrive as ``crawl.page`` events and are stored as externally sourced\ncaptures \u2014 never as policy-validated ones. A delivery is idempotent per\n``(job id, URL)``, because Firecrawl retries on any non-2xx response.\n\nA page without HTML is skipped rather than stored: the crawl must request\n``rawHtml`` for extractors to have anything to read. A page whose URL is not\npublicly routable is skipped too, since accepting one would let a webhook\nwrite internal-network content into the corpus.",
+        "operationId": "ingest_firecrawl_webhook_api_ingest_firecrawl_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-firecrawl-signature",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Firecrawl-Signature"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestAcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Firecrawl Webhook",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
     "/api/interaction-sessions/{session_id}": {
       "delete": {
         "description": "Cancel an active session and terminate its capture workflow.",
@@ -4161,7 +4308,7 @@
     },
     "/api/text-content": {
       "get": {
-        "description": "Retrieve extracted text by original URL or capture identifier.",
+        "description": "Retrieve extracted text by original URL or capture identifier.\n\n``format=markdown`` returns the structured rendering \u2014 headings, lists,\nlinks and code fences preserved \u2014 which is what a chunker or an LLM should\nbe given. It is a distinct representation, not a formatting flag: a capture\nprocessed before markdown existed answers 404 rather than degrading to the\nflat text.",
         "operationId": "get_text_content_api_text_content_get",
         "parameters": [
           {
@@ -4198,6 +4345,17 @@
                 }
               ],
               "title": "Content Id"
+            }
+          },
+          {
+            "description": "`text` for flat extracted text, `markdown` for structured markdown",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TextFormat",
+              "default": "text",
+              "description": "`text` for flat extracted text, `markdown` for structured markdown"
             }
           }
         ],

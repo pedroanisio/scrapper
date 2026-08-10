@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from src.api.collection_routes import router as collection_router
 from src.api.crawl_routes import router as crawl_router
 from src.api.extractor_routes import router as extractor_router
+from src.api.ingest_routes import router as ingest_router
 from src.api.interaction_routes import get_interaction_settings
 from src.api.interaction_routes import router as interaction_router
 from src.api.routes import router
@@ -37,6 +38,7 @@ def create_app(
     application.include_router(schedule_router, prefix="/api")
     application.include_router(crawl_router, prefix="/api")
     application.include_router(collection_router, prefix="/api")
+    application.include_router(ingest_router, prefix="/api")
 
     async def interaction_settings_dependency() -> Settings:
         return settings

@@ -106,6 +106,10 @@ The persisted success path is `queued → navigating → captured → extracting
 
 Every transition is appended to `capture_transitions`. Invalid skipped, reversed, or unsupported edges fail before persistence. `GET /api/captures/{capture_id}` and the admin interface read the same current record; the admin also renders its transition history.
 
+A page ingested through `POST /api/ingest/firecrawl` (see [Firecrawl ingestion](./firecrawl-ingest.md)) enters this machine directly at `captured` via `complete_capture`, skipping `queued`, `navigating`, and challenge classification entirely — an external crawler already fetched and rendered the page, so there is nothing for this service to navigate or classify. The row it produces is otherwise an ordinary capture; its `capture_provenance` entry, not its state, is what marks it as not natively rendered.
+
+An ingested page (`POST /api/ingest/firecrawl`) enters this machine at `captured` via `complete_capture`, skipping `queued`, `navigating`, and challenge classification entirely — a different engine already fetched it, so there is nothing here for this service to navigate or classify. Its `capture_provenance` row, not a state, is what distinguishes it from a native capture; from `captured` onward it moves through `extracting`/`ready`/`failed` exactly like any other row. See [Firecrawl ingestion](./firecrawl-ingest.md).
+
 ## Transaction and delivery boundaries
 
 REST and MCP submission first commit a `queued` capture plus a versioned
