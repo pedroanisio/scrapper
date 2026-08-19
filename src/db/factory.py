@@ -23,8 +23,8 @@ class DatabaseFactory:
         """Execute a bounded read-only connectivity check without running migrations."""
         postgres = psycopg.connect(
             dbname=settings.postgres_db,
-            user=settings.postgres_user,
-            password=settings.postgres_password.get_secret_value(),
+            user=settings.postgres_runtime_user,
+            password=settings.postgres_runtime_password.get_secret_value(),
             host=settings.postgres_host,
             port=settings.postgres_port,
             connect_timeout=max(1, math.ceil(timeout_seconds)),
@@ -54,8 +54,8 @@ class DatabaseFactory:
         """Build the adapter described by ``settings``."""
         return PostgresDB(
             db_name=settings.postgres_db,
-            user=settings.postgres_user,
-            password=settings.postgres_password.get_secret_value(),
+            user=settings.postgres_runtime_user,
+            password=settings.postgres_runtime_password.get_secret_value(),
             host=settings.postgres_host,
             port=settings.postgres_port,
         )

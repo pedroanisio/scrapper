@@ -1,0 +1,70 @@
+{
+  "task_id": "task-1787160654387-a642",
+  "agent_id": "agent-codex-technical-strategy",
+  "objective": "Wire migrations ahead of every Compose runtime, provision a DDL-denied runtime PostgreSQL role, and align deployment/configuration tests with pre-migrated component schemas.",
+  "declared_files": [
+    "src/config.py",
+    "src/db/schema.py",
+    "src/db/migrate.py",
+    "src/db/factory.py",
+    "src/services/crawl_policy.py",
+    "docker-compose.yml",
+    "Makefile",
+    ".env.example",
+    "README.md",
+    "docs/public-docs.json",
+    "tests/test_config.py",
+    "tests/test_database_factory.py",
+    "tests/test_deployment.py",
+    "tests/db/test_schema_control_plane.py",
+    "tests/db/test_runtime_role.py",
+    "tests/db/test_sitemap_repository.py",
+    "tests/db/test_collection_repositories.py",
+    "tests/test_rag_repositories.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-19T17:30:54Z",
+  "updated_at": "2026-08-19T17:38:44Z",
+  "closed_at": "2026-08-19T17:38:44Z",
+  "result_summary": "Added an owner-only one-shot Compose migration phase, made all eight database consumers depend on its successful completion, provisioned a data-only runtime role with schema creation denied, and proved that role can write captures but PostgreSQL rejects DDL. Renamed runtime versus owner configuration explicitly, regenerated config docs, classified public versus internal docs, and aligned former lazy-schema tests. Focused suite: 112 passed; Compose config and generated-doc checks passed.",
+  "actual_files": [
+    ".env.example",
+    "Makefile",
+    "README.md",
+    "docker-compose.yml",
+    "docs/public-docs.json",
+    "src/config.py",
+    "src/db/factory.py",
+    "src/db/migrate.py",
+    "src/db/schema.py",
+    "src/services/crawl_policy.py",
+    "tests/db/test_collection_repositories.py",
+    "tests/db/test_runtime_role.py",
+    "tests/db/test_sitemap_repository.py",
+    "tests/test_config.py",
+    "tests/test_database_factory.py",
+    "tests/test_deployment.py",
+    "tests/test_rag_repositories.py"
+  ],
+  "scope_changes": [
+    {
+      "action": "added",
+      "file": "src/db/factory.py",
+      "reason": "Runtime credential fields now use explicit owner/runtime names across every connection factory.",
+      "timestamp": "2026-08-19T17:35:32Z"
+    },
+    {
+      "action": "added",
+      "file": "src/services/crawl_policy.py",
+      "reason": "The independent crawl-ledger connection must use the data-only runtime role.",
+      "timestamp": "2026-08-19T17:35:32Z"
+    },
+    {
+      "action": "added",
+      "file": "docs/public-docs.json",
+      "reason": "The documentation gate needs an explicit public versus internal classification instead of forcing operator directives into the README.",
+      "timestamp": "2026-08-19T17:37:23Z"
+    }
+  ],
+  "blocked_by": null
+}

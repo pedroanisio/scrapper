@@ -1,12 +1,24 @@
 {
+  "_comment": [
+    "Host-side MCP server. It runs OUTSIDE the compose network, so it must use the",
+    "PUBLISHED port, not the container-internal one.",
+    "",
+    "docker-compose.override.yml publishes this stack's Postgres on 127.0.0.1:5457,",
+    "because host port 5432 belongs to another project (problem-studio's db). The",
+    "previous default here was 5432, which pointed this server at the wrong database:",
+    "it fails to connect rather than reading foreign data, but it never worked.",
+    "",
+    "PostgreSQL is the only persistence backend. The MCP process reads the runtime",
+    "role credentials from .env; owner credentials are reserved for the explicit",
+    "migration phase. Only the host and published port differ from Compose."
+  ],
   "mcpServers": {
     "scrapper": {
       "command": ".venv/bin/scrapper-mcp",
       "args": [],
       "env": {
-        "DATABASE_TYPE": "postgres",
         "POSTGRES_HOST": "127.0.0.1",
-        "POSTGRES_PORT": "${POSTGRES_PORT:-5432}"
+        "POSTGRES_PORT": "${POSTGRES_PORT:-5457}"
       }
     }
   }

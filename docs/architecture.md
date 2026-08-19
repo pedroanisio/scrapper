@@ -5,9 +5,9 @@ disclaimer:
     Any statement or premise not backed by a real logical definition
     or verifiable reference may be invalid, erroneous, or a hallucination.
   generated_by: "OpenAI Codex (GPT-5)"
-  date: "2026-08-06"
-last_verified: "2026-08-06"
-release: "2.2.0"
+  date: "2026-08-19"
+last_verified: "2026-08-19"
+release: "2.3.0"
 ---
 
 # Scrapper architecture
@@ -56,15 +56,15 @@ awaiting_human capture ─► web API / MCP / admin ─► interaction_sessions
                                                 authorized operator
 ```
 
-The public `web` image contains no Chromium. The private capture service contains Chromium but receives no PostgreSQL or RabbitMQ credentials and exposes no host port. A separate credential-free interaction service contains the visible browser stack; it receives only an internal service token and exposes no database or broker credentials. Its noVNC port is published on host loopback only. The database is the source of truth for workflow state, recurring schedules, run history, interaction metadata, and pending work; RabbitMQ is a delivery mechanism, not the transaction boundary. `capture_worker` performs queue-driven captures, while exactly one `scheduler_worker` performs due recurring captures and settles crawls whose frontier can no longer progress.
+The public `web` image contains no Chromium. The private capture service contains Chromium but receives no PostgreSQL or RabbitMQ credentials and exposes no host port. A separate credential-free interaction service contains the visible browser stack; it receives only an internal service token and exposes no database or broker credentials. Its noVNC port is published on host loopback only. The database is the source of truth for workflow state, recurring schedules, run history, interaction metadata, and pending work; RabbitMQ is a delivery mechanism, not the transaction boundary. `capture_worker` performs queue-driven captures. Scheduler replicas atomically lease due rows with `FOR UPDATE SKIP LOCKED` and settle crawls whose frontier can no longer progress; Compose currently starts one replica, but correctness does not depend on that count.
 
 Both capture executors acquire the same per-registrable-domain controls before
 calling the isolated browser service. Atomic future-turn reservations enforce
 `CRAWL_DELAY_SECONDS`; expiring slot leases enforce
 `MAX_CONCURRENT_PER_DOMAIN` and recover capacity after a process crash. Compose
-mounts one `crawl_policy_data` SQLite ledger into both worker containers. This
-is cross-process on one Docker host; a multi-host deployment needs a
-distributed ledger.
+share one PostgreSQL ledger. Per-domain advisory transaction locks serialize
+each read-modify-write decision without blocking unrelated domains. The same
+contract works across processes and hosts that connect to the database.
 
 For a crawl that honors robots.txt, the extraction worker fetches each host's
 `/robots.txt` while expanding a page — a small text `GET`, validated through the
@@ -117,6 +117,12 @@ REST and MCP submission first commit a `queued` capture plus a versioned
 or `status: accepted` without waiting for a browser. Once `capture_worker`
 receives that event, it advances the capture to `navigating` and calls the
 isolated capture service.
+
+That first transition is an atomic delivery claim, not an unconditional state
+update. `claim_capture` changes `queued` to `navigating` only when the row is
+still queued and appends the transition in the same transaction. Concurrent or
+redelivered consumers therefore produce exactly one winner; every loser exits
+without launching a browser.
 
 An accepted browser observation is then committed by one adapter transaction:
 
@@ -175,7 +181,7 @@ profile.
 
 Manual admin requeue uses a second atomic state-plus-outbox transaction. The HTTP request does not contact RabbitMQ directly.
 
-Challenge classification instead advances the workflow to `awaiting_human` and persists no HTML. Starting a manual attempt creates one open `interaction_sessions` row, asks the isolated interaction controller to launch a visible browser, and then marks the session active. Only one requested/active session may exist for a capture. The viewer URL and its websockify token are returned once to the caller and never stored in PostgreSQL or SQLite.
+Challenge classification instead advances the workflow to `awaiting_human` and persists no HTML. Starting a manual attempt creates one open `interaction_sessions` row, asks the isolated interaction controller to launch a visible browser, and then marks the session active. Only one requested/active session may exist for a capture. The viewer URL and its websockify token are returned once to the caller and never stored in PostgreSQL.
 
 Resolution obtains a fresh classified snapshot from the interaction service. If a challenge remains, the session stays active and no content crosses the persistence boundary. If accepted, one adapter transaction inserts the new HTML, advances the capture to `captured`, appends both transitions, inserts the extraction outbox event, and resolves the session. A failure rolls all effects back. A timer revokes the websockify token and closes the browser at TTL even without a follow-up API call; resolution and cancellation perform the same cleanup immediately. A subsequent resolve reconciles expired session metadata and moves the capture to `failed` with sanitized evidence.
 
@@ -199,7 +205,8 @@ The policy distinguishes two failure modes that carry different risk. A destinat
 
 ## Persistence and upgrades
 
-The durable workflow adds eight tables without deleting existing rows:
+The release-owned migration control plane installs and upgrades the durable
+workflow without deleting existing rows. Core workflow tables include:
 
 - `capture_jobs`: current state plus sanitized capture evidence, the optional scrap ID, and `screenshot_key` — the object-storage key of a failed capture's screenshot. Only the key is stored: this row is read on every status poll, so the PNG lives in the bucket rather than in the row.
 - `capture_transitions`: append-only state history.
@@ -228,7 +235,15 @@ column `NULL` and the capture still reaches `ready` with its text. `NULL` is the
 "never converted" and drives a resumable backfill; see
 [Markdown extraction](markdown.md).
 
-Adapter initialization backfills one job and initial transition for each legacy scrap. Rows with extracted text become `ready`; other legacy scraps become `captured`. The operation is idempotent because each scrap can reference at most one capture job and backfill queries exclude already represented rows.
+The one-shot `migrate` service runs every ordered component migration under
+PostgreSQL advisory locks before any API or worker starts. It connects as the
+schema owner, provisions a separate data-only runtime role, and then exits.
+Runtime constructors and `ensure_*_schema` helpers only verify exact migration
+history and required tables; they never execute DDL. The core migration
+backfills one job and initial transition for each legacy scrap. Rows with
+extracted text become `ready`; other legacy scraps become `captured`. The
+operation is idempotent because each scrap can reference at most one capture
+job and backfill queries exclude already represented rows.
 
 ## API and client surfaces
 
@@ -236,7 +251,7 @@ REST/OpenAPI and MCP are the two programmatic submission surfaces, and both call
 
 The Flask admin reads the same repositories for state history, durable requeue, extractor management, enable/disable, deletion, and dry-run coverage previews. A scrap detail page also lists enabled extractors that currently match its URL, distinguishes stored from pending results, and exposes stored JSON for copy/download; producing a pending result still uses durable requeue. The admin does not define a separate data contract.
 
-The MCP server (`src/mcp_server/`) serves AI agents over stdio with twenty-one tools covering capture, human interaction, search, sliced text reads, extractor inspection, schedule CRUD/run history, and depth-bounded crawl start/read/cancel. Four interaction tools expose the same start/status/resolve/cancel lifecycle as REST; the start result labels the return-once URL with `viewer_url_sensitive: true`. Three contracts distinguish MCP content reads from REST: it never returns raw HTML (rendered pages routinely exceed a model's context window, so agents poll for a `content_id` and then request text); every web-derived payload carries an untrusted-content provenance envelope, because scraped pages are an indirect prompt-injection vector; and extractor mutation is deliberately absent, since changing extraction rules is an operator action rather than an agent one. See [MCP server](./mcp.md).
+The MCP server (`src/mcp_server/`) serves AI agents over stdio with thirty-six tools covering capture, human interaction, search, sliced text reads, extractor CRUD and portability, schedule CRUD/run history, crawl start/read/cancel, collections, and semantic retrieval. Four interaction tools expose the same start/status/resolve/cancel lifecycle as REST; the start result labels the return-once URL with `viewer_url_sensitive: true`. It never returns raw HTML (rendered pages routinely exceed a model's context window, so agents poll for a `content_id` and then request text), and every web-derived payload carries an untrusted-content provenance envelope because scraped pages are an indirect prompt-injection vector. Extractor mutation is intentionally explicit and shares REST's compile-validating service; MCP access is therefore a trusted-operator capability. See [MCP server](./mcp.md).
 
 The CLI remains read-only over stored content. No language SDK is shipped. A future client must consume the saved OpenAPI document and preserve the state and error enums rather than inventing a parallel contract.
 <!-- ANCHOR:runtime-observability -->
@@ -246,8 +261,8 @@ Every durable capture carries its numeric `capture_id` through API acceptance, o
 
 `GET /health` performs bounded database and RabbitMQ probes plus a capture-service health request when that isolated service is configured. It reports only `ready` or `unavailable` per dependency, returns `503` when any required dependency is unavailable, and never launches a browser as part of readiness. `GET /metrics` exposes dependency-free Prometheus text aggregates for `capture_render_seconds`, `crawl_delay_wait_seconds`, and `concurrency_slot_wait_seconds` at the blocking boundaries they measure. Aggregates stay process-local when `METRICS_DSN` is unset; setting it to a PostgreSQL DSN lets capture and scheduler worker observations reach the web endpoint.
 
-RabbitMQ remains the delivery mechanism and the database outbox remains the sole atomic write-side boundary. The accepted rationale, SQLite parity, and rejected LISTEN/NOTIFY alternative are recorded in [ADR 0001](adr/0001-retain-rabbitmq-transactional-outbox.md).
+RabbitMQ remains the delivery mechanism and the database outbox remains the sole atomic write-side boundary. The accepted durability/back-pressure rationale and rejected `LISTEN/NOTIFY` replacement are recorded in [ADR 0001](adr/0001-retain-rabbitmq-transactional-outbox.md).
 
 ## Validation boundaries
 
-The normal suite covers capture and interaction transition legality, adapter parity, atomic resolution rollback, session expiry/cancellation, timer-driven viewer-token revocation, public/internal authentication, REST/MCP/admin interaction paths, atomic cross-process crawl turns and leases, both outbox event types, capture-worker retry/idempotency, scheduler cadence/run history, legacy message compatibility, extractor behavior, user-agent fallback, both browser engines, OpenAPI shapes, and deployment contracts. `make test-final-image` separately builds the capture image and runs real Chromium through Selenium and Playwright against deterministic fixtures for JavaScript-rendered success, challenge classification, engine fallback, redirect-to-private blocking, and the hard process deadline under the exact container hardening profile.
+The normal suite covers capture and interaction transition legality, PostgreSQL repository contracts, fresh/upgrade migration paths, atomic capture claims and resolution rollback, runtime-role DDL denial, session expiry/cancellation, timer-driven viewer-token revocation, public/internal authentication, REST/MCP/admin interaction paths, atomic cross-process crawl turns and leases, both outbox event types, capture-worker retry/idempotency, scheduler cadence/run history, legacy message compatibility, extractor behavior, user-agent fallback, both browser engines, OpenAPI shapes, and deployment contracts. `make test-final-image` separately builds the capture image and runs real Chromium through Selenium and Playwright against deterministic fixtures for JavaScript-rendered success, challenge classification, engine fallback, redirect-to-private blocking, and the hard process deadline under the exact container hardening profile.

@@ -37,15 +37,23 @@ class Settings(BaseSettings):
         description="PostgreSQL database name",
         json_schema_extra={"env_example": "scraped_data"},
     )
-    postgres_user: str = Field(
-        default="user",
-        description="PostgreSQL role name",
-        json_schema_extra={"env_example": "scrapper"},
+    postgres_runtime_user: str = Field(
+        default="scrapper_runtime",
+        description="Data-only PostgreSQL runtime role name",
     )
-    postgres_password: SecretStr = Field(
+    postgres_runtime_password: SecretStr = Field(
         default=SecretStr("password"),
-        description="PostgreSQL role password",
+        description="Data-only PostgreSQL runtime role password",
         json_schema_extra={"env_example": "change-me"},
+    )
+    postgres_owner_user: str = Field(
+        default="scrapper_owner",
+        description="Migration-only PostgreSQL owner role name",
+    )
+    postgres_owner_password: SecretStr = Field(
+        default=SecretStr("password"),
+        description="Migration-only PostgreSQL owner role password",
+        json_schema_extra={"env_example": "change-owner-password"},
     )
     postgres_host: str = Field(default="db", description="PostgreSQL host name")
     postgres_port: int = Field(default=5432, ge=1, le=65535, description="PostgreSQL TCP port")

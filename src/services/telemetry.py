@@ -66,18 +66,10 @@ class MetricsRegistry:
         self._sum: dict[tuple[str, tuple[tuple[str, str], ...]], float] = defaultdict(float)
         self._dsn = dsn or None
         if self._dsn is not None:
-            with self._connect() as connection, connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS metric_aggregates (
-                        name TEXT NOT NULL,
-                        labels TEXT NOT NULL,
-                        observation_count BIGINT NOT NULL,
-                        observation_sum DOUBLE PRECISION NOT NULL,
-                        PRIMARY KEY (name, labels)
-                    )
-                    """
-                )
+            from src.db.schema import require_component_current
+
+            with self._connect() as connection:
+                require_component_current(connection, "operations")
 
     @contextmanager
     def _connect(self) -> Iterator[Any]:

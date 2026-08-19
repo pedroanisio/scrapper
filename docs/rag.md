@@ -155,9 +155,11 @@ Plain `postgres:16` cannot create the extension, so the retrieval schema simply
 does not exist there. `tests/conftest.py` pins the same image, keeping the
 existing invariant that the suite runs against the server production runs.
 
-`capture_chunks` is an optional schema like crawls and schedules:
-`ensure_rag_schema()` creates it, `rag_schema_exists()` probes without creating,
-so a deployment that never enables retrieval creates no tables and does no work.
+`capture_chunks` is installed by the ordered `rag` migration component in every
+deployment. `ensure_rag_schema()` fails closed unless that component is current;
+`rag_schema_exists()` remains a read-only availability probe. The `embed_worker`
+may be disabled, in which case the table remains empty and retrieval reports the
+index as unavailable rather than creating schema at runtime.
 
 ## Searching it
 

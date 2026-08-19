@@ -1,9 +1,8 @@
 """PostgreSQL persistence for depth-bounded crawls.
 
-Kept out of the core adapters for the same reason as the scheduler: a crawl is
-a self-contained subsystem, so a deployment that never crawls carries none of
-its schema or behavior, and the ``IDatabase`` protocol, both adapters, and the
-schema/protocol parity suites stay untouched.
+Kept out of the core adapter for the same reason as the scheduler: a crawl is a
+self-contained subsystem with focused repository and migration components, so
+the ``IDatabase`` protocol stays limited to shared capture behavior.
 
 This module owns two tables:
 
@@ -94,8 +93,10 @@ def build_crawl_repository(database: Any) -> PostgresCrawlRepository:
 
 
 def ensure_crawl_schema(database: Any) -> None:
-    """Create the crawl tables for the adapter's connection (idempotent)."""
-    build_crawl_repository(database).create_schema()
+    """Fail closed unless the crawl migration component is current."""
+    from .schema import require_component_current
+
+    require_component_current(database.connection, "crawl")
 
 
 def crawl_schema_exists(database: Any) -> bool:
@@ -119,47 +120,10 @@ class PostgresCrawlRepository:
         self.connection = connection
 
     def create_schema(self) -> None:
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS crawl_jobs (
-                    id SERIAL PRIMARY KEY,
-                    seed_url TEXT NOT NULL,
-                    max_depth INTEGER NOT NULL,
-                    scope_kind TEXT NOT NULL,
-                    scope_value TEXT NOT NULL,
-                    max_pages INTEGER NOT NULL,
-                    state TEXT NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL,
-                    respect_robots BOOLEAN NOT NULL DEFAULT TRUE
-                )
-                """
-            )
-            cursor.execute(
-                "ALTER TABLE crawl_jobs ADD COLUMN IF NOT EXISTS "
-                "respect_robots BOOLEAN NOT NULL DEFAULT TRUE"
-            )
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS crawl_urls (
-                    id SERIAL PRIMARY KEY,
-                    crawl_id INTEGER NOT NULL
-                        REFERENCES crawl_jobs(id) ON DELETE CASCADE,
-                    url TEXT NOT NULL,
-                    depth INTEGER NOT NULL,
-                    parent_capture_id INTEGER
-                        REFERENCES capture_jobs(id) ON DELETE SET NULL,
-                    capture_id INTEGER
-                        REFERENCES capture_jobs(id) ON DELETE SET NULL,
-                    created_at TIMESTAMPTZ NOT NULL,
-                    UNIQUE(crawl_id, url)
-                )
-                """
-            )
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_crawl_urls_capture ON crawl_urls(capture_id)"
-            )
+        """Run the explicit crawl migration component."""
+        from .schema import migrate_component
+
+        migrate_component(self.connection, "crawl")
 
     def add(
         self,
@@ -415,9 +379,8 @@ def _capture_row(row: tuple[Any, ...]) -> CrawlCaptureRow:
 def _stringify_timestamps(row: tuple[Any, ...]) -> tuple[Any, ...]:
     """Render Postgres ``TIMESTAMPTZ`` values as ISO strings for the row mapper.
 
-    ``CrawlJob`` stores timestamps as ``datetime | str``; the adapter
-    already yields ISO strings, so normalizing here keeps both adapters'
-    round-tripped values identical.
+    ``CrawlJob`` stores timestamps as ``datetime | str``; normalizing the
+    PostgreSQL values keeps its serialized contract stable.
     """
     values = list(row)
     for index in (7, 8):  # created_at, updated_at

@@ -214,7 +214,7 @@ class TestDelete:
     ) -> None:
         """The destructive consequence an agent now holds: results vanish with the rule.
 
-        extraction_results.extractor_id is ON DELETE CASCADE in both adapters,
+        extraction_results.extractor_id is ON DELETE CASCADE in PostgreSQL,
         so deleting an extractor discards every record it ever produced. This
         is why the operation is worth pinning rather than assuming.
         """

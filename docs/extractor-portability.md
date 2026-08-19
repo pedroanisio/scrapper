@@ -163,8 +163,9 @@ therefore importable as-is, taking the defaults.
 Conflict is determined **by `name`**, via the existing
 `ExtractorRepository.get_by_name` ([src/domain/extraction/ports.py](../src/domain/extraction/ports.py)).
 Name is the right key because it already carries a uniqueness constraint in
-both adapters (`DuplicateExtractorName` is raised from
-`sqlite3.IntegrityError` — [src/db/extractor_repositories.py](../src/db/extractor_repositories.py)).
+PostgreSQL (`DuplicateExtractorName` is raised from
+`psycopg.errors.UniqueViolation` in
+[src/db/extractor_repositories.py](../src/db/extractor_repositories.py)).
 
 | Policy | Behaviour on an existing name |
 | --- | --- |
@@ -174,9 +175,7 @@ both adapters (`DuplicateExtractorName` is raised from
 
 `replace` updates in place rather than delete-then-create **specifically to
 preserve `id`**: `extraction_results.extractor_id` is declared
-`REFERENCES extractors(id) ON DELETE CASCADE` in both adapters
-([sqlite_db.py:201](../src/db/sqlite_db.py#L201),
-[postgres_db.py:101](../src/db/postgres_db.py#L101)), so a delete/create cycle
+`REFERENCES extractors(id) ON DELETE CASCADE` in the PostgreSQL schema, so a delete/create cycle
 would silently destroy every stored result for that extractor. In-place update
 also matches the existing edit semantics (decision dec-3,
 `ExtractorDefinition.update`).
@@ -197,11 +196,9 @@ If any entry fails validation, the response is `422`, **nothing is persisted**,
 and every error is reported with its index so a large file can be fixed in one
 pass rather than one error per round-trip.
 
-> **Implementation constraint — read this before building.**
-> The current SQLite adapter commits per call: `add()` wraps its INSERT in
-> `with self.connection:`, which commits on success
-> ([src/db/extractor_repositories.py](../src/db/extractor_repositories.py)).
-> There is no transaction spanning multiple repository calls, and
+> **Implementation constraint — read this before changing import.**
+> Each PostgreSQL repository mutation opens its own transaction. There is no
+> transaction spanning the whole bundle, and
 > `ExtractorRepository` exposes no transaction primitive
 > ([src/domain/extraction/ports.py](../src/domain/extraction/ports.py)).
 >
@@ -209,8 +206,8 @@ pass rather than one error per round-trip.
 > failures, which is the realistic case (a bad rule in the file). It does
 > **not** protect against an infrastructure failure midway through phase 2 —
 > a disk error or lost connection on entry 7 of 10 leaves 6 committed.
-> Closing that hole requires widening the port with an explicit transaction
-> boundary honoured by both the SQLite and PostgreSQL adapters. That is a
+> Closing that hole requires widening the port with an explicit batch transaction
+> boundary honoured by the PostgreSQL repository. That is a
 > real change to a shared persistence contract and is **out of scope here**;
 > it is stated so the limitation is a known, decided trade-off rather than a
 > surprise found in production.
@@ -355,9 +352,9 @@ extractor count unchanged.
 
 **Dry run** — reports the same actions as a real run and persists nothing.
 
-**Adapter parity** — the conflict and atomicity suites must run against both
-SQLite and PostgreSQL, matching how the existing repository tests are
-structured (`tests/db/`).
+**PostgreSQL contract** — the conflict, validation, and partial-infrastructure
+failure behavior must run against an isolated real PostgreSQL schema, matching
+the production persistence path.
 
 ---
 

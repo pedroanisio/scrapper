@@ -1,0 +1,28 @@
+{
+  "task_id": "task-1787159454621-092b",
+  "agent_id": "agent-codex-technical-strategy",
+  "objective": "Make capture delivery ownership atomic by claiming QUEUED jobs as NAVIGATING exactly once and prove the invariant with two independent PostgreSQL connections.",
+  "declared_files": [
+    "src/db/database.py",
+    "src/db/postgres_db.py",
+    "src/workers/capture_worker.py",
+    "src/application/capture_use_cases.py",
+    "tests/test_capture_worker.py",
+    "tests/db/test_capture_claim.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-19T17:10:54Z",
+  "updated_at": "2026-08-19T17:14:48Z",
+  "closed_at": "2026-08-19T17:14:48Z",
+  "result_summary": "Added a conditional PostgreSQL QUEUED-to-NAVIGATING claim whose state transition commits atomically, routed the capture worker through that ownership boundary, taught the shared use case to accept an already-claimed record, and proved exactly one winner with two independent real PostgreSQL connections. Focused suite: 38 passed; ruff and production mypy clean.",
+  "actual_files": [
+    "src/db/database.py",
+    "src/db/postgres_db.py",
+    "src/workers/capture_worker.py",
+    "src/application/capture_use_cases.py",
+    "tests/test_capture_worker.py",
+    "tests/db/test_capture_claim.py"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

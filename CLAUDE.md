@@ -12,9 +12,9 @@
 
 ## Project Overview
 
-**Scrapper** — captures rendered web pages with Selenium, stores their HTML
-(SQLite or PostgreSQL), and extracts searchable text asynchronously through a
-RabbitMQ worker. A FastAPI service (port 5006) exposes the capture/search API;
+**Scrapper** — captures rendered web pages with Selenium or Playwright, stores
+their HTML in PostgreSQL, and extracts searchable text asynchronously through
+RabbitMQ workers. A FastAPI service (port 5006) exposes the capture/search API;
 a Flask admin interface (port 5007) browses and manages captures.
 
 Coordination note: this repository is edited concurrently by multiple AI

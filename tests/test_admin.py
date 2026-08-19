@@ -13,7 +13,7 @@ from flask.testing import FlaskClient
 import src.admin.app as admin_module
 from src.db.postgres_db import PostgresDB
 from src.domain.capture_job import CaptureState
-from src.services.capture import CaptureOutcome
+from src.services.capture import CaptureObservation, CaptureOutcome
 
 
 @pytest.fixture
@@ -36,10 +36,31 @@ def seeded_ids(
     new_database: Callable[[], PostgresDB], tmp_path: Path, app: Flask
 ) -> tuple[int, int]:
     database = new_database()
-    first = database.store_scrap("https://example.com/a", "<h1>A</h1>")
-    second = database.store_scrap("https://other.test/b", "<h1>B</h1>")
-    assert first is not None and second is not None
-    database.store_extracted_text(first, "extracted text a")
+
+    def capture(url: str, content: str) -> int:
+        queued, _ = database.enqueue_capture(url)
+        claimed = database.claim_capture(queued.id)
+        assert claimed is not None
+        stored = database.complete_capture(
+            claimed.id,
+            CaptureObservation(
+                requested_url=url,
+                final_url=url,
+                outcome=CaptureOutcome.CAPTURED,
+                content=content,
+                content_sha256=database.generate_content_hash(content),
+            ),
+        )
+        assert stored is not None
+        return stored.content_id
+
+    first = capture("https://example.com/a", "<h1>A</h1>")
+    second = capture("https://other.test/b", "<h1>B</h1>")
+    database.begin_extraction(first)
+    database.complete_extraction(first, "extracted text a")
+    for event in database.list_pending_outbox_events(100):
+        database.mark_outbox_published(event.id)
+    database.delete_published_outbox_events()
     database.close()
     return first, second
 

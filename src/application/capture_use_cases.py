@@ -56,8 +56,11 @@ def capture_and_store(
     sink: EvidenceSink = evidence_store if evidence_store is not None else NullEvidenceStore()
     if capture is None:
         capture = database.create_capture(url)
+    if capture.state is CaptureState.QUEUED:
+        capture = database.transition_capture(capture.id, CaptureState.NAVIGATING)
+    elif capture.state is not CaptureState.NAVIGATING:
+        raise ValueError(f"Capture {capture.id} is not renderable from state {capture.state}")
     with capture_context(capture.id):
-        database.transition_capture(capture.id, CaptureState.NAVIGATING)
         observation = gateway.capture(url, capture_id=capture.id)
         metrics.observe(
             "capture_render_seconds",

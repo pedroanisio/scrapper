@@ -38,6 +38,11 @@ CORPUS = {
 }
 
 
+def _drop_rag_index(database: PostgresDB) -> None:
+    """Simulate an incomplete deployment whose installed RAG table is absent."""
+    database.connection.execute("DROP TABLE capture_chunks")
+
+
 class FakeEmbedder:
     """Maps text to a direction so nearness is predictable in tests."""
 
@@ -111,7 +116,10 @@ def api_client(
 def api_client_without_index(
     new_database: Callable[[], PostgresDB], monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
-    """Same router over a database where retrieval was never enabled."""
+    """Same router over an incomplete deployment missing its retrieval table."""
+    database = new_database()
+    _drop_rag_index(database)
+    database.close()
     yield from _api_client(new_database, monkeypatch)
 
 
@@ -150,6 +158,9 @@ def admin_client(indexed: Callable[[], PostgresDB]) -> FlaskClient:
 
 @pytest.fixture
 def admin_client_without_index(new_database: Callable[[], PostgresDB]) -> FlaskClient:
+    database = new_database()
+    _drop_rag_index(database)
+    database.close()
     return _admin_client(new_database)
 
 
@@ -255,7 +266,8 @@ class TestHonestUnavailability:
     def test_a_missing_index_is_reported_not_silently_empty(
         self, new_database: Callable[[], PostgresDB]
     ) -> None:
-        database = new_database()  # no ensure_rag_schema: retrieval never enabled
+        database = new_database()
+        _drop_rag_index(database)
 
         with pytest.raises(RetrievalUnavailable, match="not enabled"):
             semantic_search("q", database=database, embedder=FakeEmbedder(), limit=5)
@@ -305,6 +317,7 @@ class TestIndexStatus:
         from src.application.rag_use_cases import index_status
 
         database = new_database()
+        _drop_rag_index(database)
 
         status = index_status(database, embedder=FakeEmbedder())
 

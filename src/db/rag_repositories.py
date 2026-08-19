@@ -8,10 +8,9 @@ separate store would reintroduce exactly the dual-write drift that removing the
 second database adapter deleted — and this codebase already carries two orphan
 classes (screenshots, capture_jobs) it has not closed.
 
-Schema creation follows the optional-schema idiom used by crawls, schedules and
-collections: ``ensure_rag_schema`` creates, ``rag_schema_exists`` probes without
-creating, so a worker running against a deployment that never enabled retrieval
-does no work and creates no tables.
+The release-owned ``rag`` migration component creates the table and index.
+``ensure_rag_schema`` only verifies the recorded migration and required tables;
+``rag_schema_exists`` is a read-only availability probe.
 """
 
 from __future__ import annotations
@@ -19,8 +18,6 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from typing import Any
-
-from src.services.embeddings import EMBEDDING_DIMENSIONS
 
 #: Lists per chunk row: text, heading trail, ordinal, embedding.
 type ChunkInput = tuple[str, tuple[str, ...], int, list[float]]
@@ -60,34 +57,10 @@ class PostgresRagRepository:
         self.connection = connection
 
     def create_schema(self) -> None:
-        """Create the extension, table and index (idempotent)."""
-        with self.connection.transaction(), self.connection.cursor() as cursor:
-            cursor.execute("CREATE EXTENSION IF NOT EXISTS vector")
-            cursor.execute(
-                f"""
-                CREATE TABLE IF NOT EXISTS capture_chunks (
-                    id SERIAL PRIMARY KEY,
-                    scrap_id INTEGER NOT NULL
-                        REFERENCES scraps(id) ON DELETE CASCADE,
-                    ordinal INTEGER NOT NULL,
-                    text TEXT NOT NULL,
-                    heading_trail JSONB NOT NULL DEFAULT '[]'::jsonb,
-                    embedding vector({EMBEDDING_DIMENSIONS}) NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    UNIQUE(scrap_id, ordinal)
-                )
-                """  # noqa: S608 - dimension is a module constant, not caller input
-            )
-            # HNSW over cosine distance: builds without a training step, unlike
-            # ivfflat, which needs representative data present before it is
-            # useful. A backfilled corpus arrives all at once, so an index that
-            # is correct from the first row matters more than build speed.
-            cursor.execute(
-                """
-                CREATE INDEX IF NOT EXISTS capture_chunks_embedding_idx
-                ON capture_chunks USING hnsw (embedding vector_cosine_ops)
-                """
-            )
+        """Run the explicit retrieval migration component."""
+        from .schema import migrate_component
+
+        migrate_component(self.connection, "rag")
 
     def replace_chunks(self, content_id: int, chunks: list[ChunkInput]) -> None:
         """Replace every passage for one capture, atomically.
@@ -103,7 +76,7 @@ class PostgresRagRepository:
                     """
                     INSERT INTO capture_chunks
                         (scrap_id, ordinal, text, heading_trail, embedding)
-                    VALUES (%s, %s, %s, %s::jsonb, %s::vector)
+                    VALUES (%s, %s, %s, %s::jsonb, %s::public.vector)
                     """,
                     (content_id, ordinal, text, json.dumps(list(trail)), _vector_literal(vector)),
                 )
@@ -139,10 +112,12 @@ class PostgresRagRepository:
             cursor.execute(
                 """
                 SELECT c.scrap_id, s.url, c.ordinal, c.text, c.heading_trail,
-                       1 - (c.embedding <=> %s::vector) AS score
+                       1 - (
+                           c.embedding OPERATOR(public.<=>) %s::public.vector
+                       ) AS score
                 FROM capture_chunks AS c
                 JOIN scraps AS s ON s.id = c.scrap_id
-                ORDER BY c.embedding <=> %s::vector
+                ORDER BY c.embedding OPERATOR(public.<=>) %s::public.vector
                 LIMIT %s
                 """,
                 (_vector_literal(query), _vector_literal(query), limit),
@@ -212,8 +187,10 @@ def build_rag_repository(database: Any) -> PostgresRagRepository:
 
 
 def ensure_rag_schema(database: Any) -> None:
-    """Create the retrieval tables for the adapter's connection (idempotent)."""
-    build_rag_repository(database).create_schema()
+    """Fail closed unless the retrieval migration component is current."""
+    from .schema import require_component_current
+
+    require_component_current(database.connection, "rag")
 
 
 def rag_schema_exists(database: Any) -> bool:

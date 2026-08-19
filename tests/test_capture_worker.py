@@ -58,6 +58,13 @@ class FakeDatabase:
             return self.capture
         return None
 
+    def claim_capture(self, capture_id: int) -> CaptureRecord | None:
+        """Claim the fake queued row with the same one-winner contract as PostgreSQL."""
+        capture = self.get_capture(capture_id)
+        if capture is None or capture.state is not CaptureState.QUEUED:
+            return None
+        return self.transition_capture(capture_id, CaptureState.NAVIGATING)
+
     def transition_capture(
         self, capture_id: int, state: CaptureState, **fields: object
     ) -> CaptureRecord:

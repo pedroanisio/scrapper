@@ -1,0 +1,26 @@
+{
+  "task_id": "task-1787164630660-92ec",
+  "agent_id": "agent-codex-gpt5-strategy",
+  "objective": "Add deterministic 2.3.0 release-artifact tooling with commit-bound package and source checksums plus Docker image identities.",
+  "declared_files": [
+    "Makefile",
+    "scripts/build_release_artifacts.py",
+    "tests/test_release_artifacts.py",
+    "README.md",
+    "docs/releases/2.3.0.md"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-19T18:37:10Z",
+  "updated_at": "2026-08-19T18:40:37Z",
+  "closed_at": "2026-08-19T18:40:37Z",
+  "result_summary": "Added release-check and release-artifacts targets plus a tested builder that refuses tracked dirt or a mismatched tag, builds wheel/sdist/source archives and final/capture/interaction Docker targets, and writes deterministic SHA256SUMS and a commit-bound JSON manifest with Docker image IDs. Documented the operator sequence. All 63 release/deployment/config/documentation tests pass; ruff, format, mypy, and generated-doc checks are clean.",
+  "actual_files": [
+    "Makefile",
+    "scripts/build_release_artifacts.py",
+    "tests/test_release_artifacts.py",
+    "README.md",
+    "docs/releases/2.3.0.md"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

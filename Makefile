@@ -3,7 +3,7 @@ PYTHON := .venv/bin/python
 RUFF := .venv/bin/ruff
 MYPY := .venv/bin/mypy
 
-.PHONY: help install lint format-check typecheck test test-final-image docs-gen docs-check check run worker admin compose-up
+.PHONY: help install lint format-check typecheck test test-final-image docs-gen docs-check check release-check release-artifacts migrate run worker admin compose-up
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "%-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -36,6 +36,14 @@ docs-check: ## Fail when generated config docs drift from src/config.py
 	$(PYTHON) scripts/gen_openapi.py --check
 
 check: lint format-check typecheck test docs-check ## Run the same quality gates as CI
+
+release-check: check test-final-image ## Run source and hardened real-browser release gates
+
+release-artifacts: ## Build tagged source, Python, and Docker release identities
+	$(PYTHON) scripts/build_release_artifacts.py
+
+migrate: ## Apply every PostgreSQL component migration and provision the runtime role
+	$(PYTHON) -m src.db.migrate
 
 run: ## Start the FastAPI service on port 5006
 	$(PYTHON) -m uvicorn src.app:app --host 0.0.0.0 --port 5006 --reload

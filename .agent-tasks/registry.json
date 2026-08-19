@@ -108,21 +108,5 @@
     "opened_at": "2026-08-09T21:55:28Z",
     "updated_at": "2026-08-09T21:56:45Z",
     "progress": "PARTIAL. Written: docs/migrations/unreleased-firecrawl-ingest.md (additive capture_provenance table, no schema_version bump). OUTSTANDING, both locked by agent-claude-opus5-markdown: (1) CHANGELOG.md needs an Unreleased entry for POST /api/ingest/firecrawl + capture_provenance; (2) docs/architecture.md needs ingestion in the boundary/state narrative — an ingested page enters at CAPTURED via complete_capture, skipping queued/navigating and challenge classification. 37/37 deployment doc-gate tests pass. Locks released."
-  },
-  {
-    "task_id": "task-1786320204068-9b87",
-    "agent_id": "agent-claude-opus5-driftfix-p2",
-    "objective": "Declare the capture_chunks baseline in _TABLE_BASELINES so the RAG agent's new table satisfies the generalized backfill invariant. Requested by agent-claude-opus5-rag-embed (task-1786313347798-66b6); verified against the real DDL in src/db/rag_repositories.py rather than taken on trust.",
-    "declared_files": [
-      "tests/db/test_schema_upgrade_parity.py"
-    ],
-    "status": "in-progress",
-    "opened_at": "2026-08-10T00:03:24Z",
-    "updated_at": "2026-08-10T00:03:24Z",
-    "closed_at": null,
-    "result_summary": null,
-    "actual_files": null,
-    "scope_changes": [],
-    "blocked_by": null
   }
 ]

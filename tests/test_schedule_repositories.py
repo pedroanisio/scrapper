@@ -1,8 +1,8 @@
-"""Contract tests for the schedule repositories and refetch capture linking.
+"""PostgreSQL tests for schedule repositories and refetch capture linking.
 
-The behavioral suite runs against real SQLite always, and against real
-Postgres when PG_CONTRACT_DSN is set. Both adapters must agree: shared
-HTML bodies, independent capture rows, and append-only run history.
+The behavioral suite uses isolated real PostgreSQL schemas: shared HTML bodies,
+independent capture rows, and append-only run history are database-backed
+invariants rather than adapter-parity assertions.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -57,7 +57,7 @@ def observation(
 
 
 class ScheduleRepositoryContract:
-    """Behavioral contract both schedule adapters satisfy identically."""
+    """Behavioral contract the PostgreSQL schedule repository must satisfy."""
 
     @pytest.fixture
     def repo(self) -> object:  # pragma: no cover - overridden by bindings
@@ -243,7 +243,7 @@ class ScheduleRepositoryContract:
 
 
 # ---------------------------------------------------------------------------
-# SQLite binding — plus the capture-linking tests that need a real adapter
+# Real PostgreSQL binding and capture-linking tests
 # ---------------------------------------------------------------------------
 
 
@@ -282,24 +282,17 @@ class TestPostgresScheduleRepository(ScheduleRepositoryContract):
             (3, "expiring schedule claims"),
         ]
 
-    def test_recreated_tables_match_latest_schema_when_history_remains(
+    def test_missing_tables_fail_closed_when_history_remains(
         self, schedule_database: PostgresDB
     ) -> None:
-        """Bootstrap DDL must stay current when migration history survives a restore."""
+        """Runtime readiness rejects history that no longer matches physical tables."""
         connection = schedule_database.connection
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE schedule_runs")
             cursor.execute("DROP TABLE refetch_schedules")
 
-        PostgresScheduleRepository(connection).create_schema()
-
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_name = 'refetch_schedules' AND table_schema = current_schema()"
-            )
-            columns = {str(row[0]) for row in cursor.fetchall()}
-        assert {"claim_token", "claimed_until"} <= columns
+        with pytest.raises(RuntimeError, match="not current"):
+            ensure_schedule_schema(schedule_database)
 
 
 class TestRefetchLinking:
@@ -611,7 +604,7 @@ def test_postgres_create_schema_drops_the_legacy_unique_constraint() -> None:
     assert "DROP CONSTRAINT IF EXISTS capture_jobs_scrap_id_key" in statements
 
 
-def test_postgres_create_schema_tolerates_a_missing_capture_table() -> None:
+def test_scheduler_migration_requires_the_core_component_first() -> None:
     import psycopg
 
     connection, cursor = make_mocks()
@@ -621,8 +614,8 @@ def test_postgres_create_schema_tolerates_a_missing_capture_table() -> None:
             raise psycopg.errors.UndefinedTable("no capture_jobs yet")
 
     cursor.execute.side_effect = fail_on_alter
-    # Must not raise: capture_jobs is owned by PostgresDB and may not exist yet.
-    PostgresScheduleRepository(connection).create_schema()
+    with pytest.raises(psycopg.errors.UndefinedTable):
+        PostgresScheduleRepository(connection).create_schema()
 
 
 def test_postgres_find_content_by_hash_scopes_on_url_and_digest() -> None:
@@ -682,6 +675,8 @@ def test_build_schedule_repository_selects_the_postgres_adapter() -> None:
 def test_ensure_schedule_schema_binds_postgres_operations() -> None:
     adapter = MagicMock()
     adapter.connection = MagicMock()
-    ensure_schedule_schema(adapter)
+    with patch("src.db.schedule_repositories.require_component_current") as require_current:
+        ensure_schedule_schema(adapter)
+    require_current.assert_called_once_with(adapter.connection, "scheduler")
     assert callable(adapter.find_content_by_hash)
     assert callable(adapter.attach_capture_content)

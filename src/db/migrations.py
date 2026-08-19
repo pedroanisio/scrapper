@@ -13,6 +13,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from src.domain.capture_job import CaptureState
+from src.domain.interaction_session import InteractionState
+
 
 class SqlExecutor(Protocol):
     """Cursor subset used by a PostgreSQL migration callback."""
@@ -30,8 +33,146 @@ class PostgresMigration:
     apply: PostgresMigrationStep
 
 
-def _noop_postgres(_cursor: SqlExecutor) -> None:
-    """Mark a bootstrap or already-adopted historical shape."""
+def _execute(cursor: SqlExecutor, *statements: str) -> None:
+    """Execute a fixed sequence of migration statements."""
+    for statement in statements:
+        cursor.execute(statement)
+
+
+def _postgres_bootstrap(cursor: SqlExecutor) -> None:
+    """Create the 2.2 core tables and adopt pre-workflow scraps."""
+    _execute(
+        cursor,
+        """
+        CREATE TABLE IF NOT EXISTS scraps (
+            id SERIAL PRIMARY KEY,
+            url TEXT NOT NULL,
+            content TEXT NOT NULL,
+            timestamp TIMESTAMPTZ NOT NULL,
+            size INTEGER NOT NULL,
+            md5_hash TEXT NOT NULL,
+            UNIQUE(url, md5_hash)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS extracted_texts (
+            id SERIAL PRIMARY KEY,
+            scrap_id INTEGER NOT NULL UNIQUE REFERENCES scraps(id) ON DELETE CASCADE,
+            text_content TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS extractors (
+            id SERIAL PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            scope_kind TEXT NOT NULL,
+            scope_value TEXT NOT NULL,
+            rule_source TEXT NOT NULL,
+            enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS extraction_results (
+            id SERIAL PRIMARY KEY,
+            scrap_id INTEGER NOT NULL REFERENCES scraps(id) ON DELETE CASCADE,
+            extractor_id INTEGER NOT NULL REFERENCES extractors(id) ON DELETE CASCADE,
+            rule_hash TEXT NOT NULL,
+            records JSONB,
+            errors JSONB NOT NULL,
+            dropped INTEGER NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            UNIQUE(scrap_id, extractor_id)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS capture_jobs (
+            id SERIAL PRIMARY KEY,
+            requested_url TEXT NOT NULL,
+            final_url TEXT,
+            state TEXT NOT NULL,
+            outcome TEXT,
+            title TEXT NOT NULL DEFAULT '',
+            elapsed_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+            content_sha256 TEXT,
+            error_code TEXT,
+            message TEXT,
+            scrap_id INTEGER UNIQUE REFERENCES scraps(id) ON DELETE SET NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS capture_transitions (
+            id SERIAL PRIMARY KEY,
+            capture_id INTEGER NOT NULL REFERENCES capture_jobs(id) ON DELETE CASCADE,
+            from_state TEXT,
+            to_state TEXT NOT NULL,
+            occurred_at TIMESTAMPTZ NOT NULL,
+            error_code TEXT,
+            message TEXT
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS outbox_events (
+            id SERIAL PRIMARY KEY,
+            topic TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL,
+            published_at TIMESTAMPTZ,
+            last_error TEXT
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS interaction_sessions (
+            id TEXT PRIMARY KEY,
+            capture_id INTEGER NOT NULL REFERENCES capture_jobs(id) ON DELETE CASCADE,
+            state TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            closed_at TIMESTAMPTZ,
+            error_code TEXT,
+            message TEXT
+        )
+        """,
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS one_open_interaction_per_capture
+        ON interaction_sessions(capture_id) WHERE state IN ('requested', 'active')
+        """,
+        """
+        INSERT INTO capture_jobs (
+            requested_url, final_url, state, outcome, content_sha256,
+            scrap_id, created_at, updated_at
+        )
+        SELECT
+            scraps.url,
+            scraps.url,
+            CASE WHEN EXISTS (
+                SELECT 1 FROM extracted_texts WHERE extracted_texts.scrap_id = scraps.id
+            ) THEN 'ready' ELSE 'captured' END,
+            'captured',
+            scraps.md5_hash,
+            scraps.id,
+            scraps.timestamp,
+            scraps.timestamp
+        FROM scraps
+        WHERE NOT EXISTS (
+            SELECT 1 FROM capture_jobs WHERE capture_jobs.scrap_id = scraps.id
+        )
+        """,
+        """
+        INSERT INTO capture_transitions (capture_id, from_state, to_state, occurred_at)
+        SELECT capture_jobs.id, NULL, capture_jobs.state, capture_jobs.created_at
+        FROM capture_jobs
+        WHERE NOT EXISTS (
+            SELECT 1 FROM capture_transitions
+            WHERE capture_transitions.capture_id = capture_jobs.id
+        )
+        """,
+    )
 
 
 def _postgres_add_unresolved_resources(cursor: SqlExecutor) -> None:
@@ -78,12 +219,44 @@ def _postgres_add_markdown_content(cursor: SqlExecutor) -> None:
     )
 
 
+def _state_check_sql(table: str, column: str, values: list[str], *, nullable: bool = False) -> str:
+    """Return idempotent DDL constraining one state column to its domain enum."""
+    allowed = ", ".join(f"'{value}'" for value in values)
+    null_branch = f"{column} IS NULL OR " if nullable else ""
+    name = f"{table}_{column}_is_a_known_state"
+    return (
+        f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}; "
+        f"ALTER TABLE {table} ADD CONSTRAINT {name} "
+        f"CHECK ({null_branch}{column} IN ({allowed}))"
+    )
+
+
+def _postgres_constrain_states(cursor: SqlExecutor) -> None:
+    """Pin workflow states to the enum set shipped by this release."""
+    constraints = (
+        ("capture_jobs", "state", CaptureState, False),
+        ("capture_transitions", "from_state", CaptureState, True),
+        ("capture_transitions", "to_state", CaptureState, False),
+        ("interaction_sessions", "state", InteractionState, False),
+    )
+    for table, column, enum_type, nullable in constraints:
+        cursor.execute(
+            _state_check_sql(
+                table,
+                column,
+                [member.value for member in enum_type],
+                nullable=nullable,
+            )
+        )
+
+
 CORE_POSTGRES_MIGRATIONS: tuple[PostgresMigration, ...] = (
-    PostgresMigration(1, "bootstrap", _noop_postgres),
+    PostgresMigration(1, "bootstrap", _postgres_bootstrap),
     PostgresMigration(2, "capture unresolved resources", _postgres_add_unresolved_resources),
     PostgresMigration(3, "capture HTTP validators", _postgres_add_http_validators),
     PostgresMigration(4, "capture screenshot evidence key", _postgres_add_screenshot_key),
     PostgresMigration(5, "extracted markdown content", _postgres_add_markdown_content),
+    PostgresMigration(6, "workflow state constraints", _postgres_constrain_states),
 )
 
 

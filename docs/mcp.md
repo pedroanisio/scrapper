@@ -169,7 +169,9 @@ overridden.
   export a bundle before deleting a rule that may need recovery.
 - **Schedule parity.** Schedule create/read/list/update/delete and run history
   use the same schemas and repositories as REST. Scheduled refetches take the
-  same cross-process crawl gates as queued MCP captures. PostgreSQL supports multiple scheduler workers through leased `FOR UPDATE SKIP LOCKED` claims; SQLite requires exactly one `scheduler_worker`. See [Scheduler](scheduler.md) and [Crawl politeness](crawl-politeness.md).
+  same cross-process crawl gates as queued MCP captures. Multiple scheduler
+  workers are safe because due rows use leased `FOR UPDATE SKIP LOCKED` claims.
+  See [Scheduler](scheduler.md) and [Crawl politeness](crawl-politeness.md).
 - **Security scope.** The survey citation about a bare-minimum MCP client is contextual guidance, not authoritative server-side hardening. This MCP server is deployed locally over stdio; its browser, database, import, and interaction tools remain powerful capabilities. Operators must enforce trusted client access, process isolation, credential hygiene, and transport controls outside this server.
 
 ## Resources
@@ -299,8 +301,9 @@ Moving an extractor to another instance — export, preview, then apply:
 
 ## Testing
 
-`tests/test_mcp_server.py` and `tests/test_mcp_extractor_crud.py` exercise all thirty-four tools through
-`FastMCP.call_tool` against a temporary SQLite database. Capture submission
+`tests/test_mcp_server.py` and `tests/test_mcp_extractor_crud.py` exercise all
+thirty-six tools through `FastMCP.call_tool` against an isolated real PostgreSQL
+schema. Capture submission
 also asserts that an injected legacy synchronous gateway is never called.
 Interaction tests cover start/status/resolve/cancel parity, return-once viewer
 credentials, challenge-still-present behavior, and atomic import. The capture

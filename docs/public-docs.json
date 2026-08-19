@@ -1,0 +1,23 @@
+{
+  "public": [
+    "architecture.md",
+    "capture-evidence.md",
+    "crawl-politeness.md",
+    "crawl.md",
+    "dual-track-capture.md",
+    "extractor-portability.md",
+    "extractors.md",
+    "firecrawl-ingest.md",
+    "logging.md",
+    "maintenance.md",
+    "markdown.md",
+    "mcp.md",
+    "network-policy.md",
+    "novnc.md",
+    "rag.md",
+    "scheduler.md"
+  ],
+  "internal": [
+    "goal-repo.md"
+  ]
+}

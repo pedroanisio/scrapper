@@ -5,9 +5,9 @@ disclaimer:
     Any statement or premise not backed by a real logical definition
     or verifiable reference may be invalid, erroneous, or a hallucination.
   generated_by: "OpenAI Codex (GPT-5)"
-  date: "2026-08-06"
-last_verified: "2026-08-06"
-release: "2.2.0"
+  date: "2026-08-19"
+last_verified: "2026-08-19"
+release: "2.3.0"
 ---
 
 # Human interaction over noVNC

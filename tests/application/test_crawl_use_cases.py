@@ -1,4 +1,4 @@
-"""Tests for start_crawl and expand_crawl over a real SQLite pipeline."""
+"""Tests for start_crawl and expand_crawl over a real PostgreSQL pipeline."""
 
 from __future__ import annotations
 

@@ -62,41 +62,10 @@ class PostgresCollectionRepository:
     # -- schema ---------------------------------------------------------------
 
     def create_schema(self) -> None:
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS collections (
-                    id SERIAL PRIMARY KEY,
-                    name TEXT NOT NULL UNIQUE,
-                    description TEXT,
-                    scope_kind TEXT,
-                    scope_value TEXT,
-                    created_at TIMESTAMPTZ NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL
-                )
-                """
-            )
-            # One row per hand edit. `excluded` distinguishes a pin from a veto,
-            # so a single table carries both axes and a capture cannot be
-            # simultaneously pinned and excluded.
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS collection_members (
-                    id SERIAL PRIMARY KEY,
-                    collection_id INTEGER NOT NULL
-                        REFERENCES collections(id) ON DELETE CASCADE,
-                    scrap_id INTEGER NOT NULL
-                        REFERENCES scraps(id) ON DELETE CASCADE,
-                    excluded BOOLEAN NOT NULL DEFAULT FALSE,
-                    added_at TIMESTAMPTZ NOT NULL,
-                    UNIQUE(collection_id, scrap_id)
-                )
-                """
-            )
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_collection_members_scrap "
-                "ON collection_members(scrap_id)"
-            )
+        """Run the explicit collections migration component."""
+        from .schema import migrate_component
+
+        migrate_component(self.connection, "collections")
 
     # -- definitions ----------------------------------------------------------
 
@@ -353,8 +322,10 @@ def build_collection_repository(database: Any) -> PostgresCollectionRepository:
 
 
 def ensure_collection_schema(database: Any) -> None:
-    """Create the collection tables for the adapter's connection (idempotent)."""
-    build_collection_repository(database).create_schema()
+    """Fail closed unless the collections migration component is current."""
+    from .schema import require_component_current
+
+    require_component_current(database.connection, "collections")
 
 
 def collection_schema_exists(database: Any) -> bool:

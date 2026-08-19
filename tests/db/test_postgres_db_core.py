@@ -1,11 +1,12 @@
 import json
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import psycopg
 import pytest
 
 from src.db.postgres_db import PostgresDB
+from src.db.schema import migrate_all
 from src.domain.capture_job import CAPTURE_QUEUE_TOPIC, SCRAPE_QUEUE_TOPIC, CaptureState
 from src.domain.interaction_session import InteractionState
 from src.services.capture import CaptureObservation, CaptureOutcome
@@ -190,6 +191,7 @@ def test_postgres_records_the_complete_core_migration_history(postgres_db: Postg
         (3, "capture HTTP validators"),
         (4, "capture screenshot evidence key"),
         (5, "extracted markdown content"),
+        (6, "workflow state constraints"),
     ]
 
 
@@ -500,17 +502,51 @@ def test_postgres_requeue_state_and_outbox_roll_back_together(postgres_db: Postg
 
 
 def test_postgres_schema_upgrade_backfills_legacy_scraps_with_truthful_state(
-    new_database: Callable[[], PostgresDB],
+    postgres_connection_kwargs: dict[str, object],
+    postgres_schema: str,
 ) -> None:
-    legacy = new_database()
-    captured_id = legacy.store_scrap("https://example.com/pending", "pending")
-    ready_id = legacy.store_scrap("https://example.com/ready", "ready")
-    assert captured_id is not None and ready_id is not None
-    legacy.store_extracted_text(ready_id, "ready")
-    legacy.close()
-
-    upgraded = new_database()
+    connection = _reset_to_empty_schema(postgres_connection_kwargs, postgres_schema)
     try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                CREATE TABLE scraps (
+                    id SERIAL PRIMARY KEY, url TEXT NOT NULL, content TEXT NOT NULL,
+                    timestamp TIMESTAMPTZ NOT NULL, size INTEGER NOT NULL,
+                    md5_hash TEXT NOT NULL, UNIQUE(url, md5_hash)
+                )
+                """
+            )
+            cursor.execute(
+                """
+                CREATE TABLE extracted_texts (
+                    id SERIAL PRIMARY KEY,
+                    scrap_id INTEGER NOT NULL UNIQUE REFERENCES scraps(id) ON DELETE CASCADE,
+                    text_content TEXT NOT NULL
+                )
+                """
+            )
+            cursor.execute(
+                "INSERT INTO scraps (url, content, timestamp, size, md5_hash) "
+                "VALUES ('https://example.com/pending', 'pending', now(), 7, 'pending') "
+                "RETURNING id"
+            )
+            captured_row = cursor.fetchone()
+            cursor.execute(
+                "INSERT INTO scraps (url, content, timestamp, size, md5_hash) "
+                "VALUES ('https://example.com/ready', 'ready', now(), 5, 'ready') "
+                "RETURNING id"
+            )
+            ready_row = cursor.fetchone()
+            assert captured_row is not None and ready_row is not None
+            captured_id, ready_id = int(captured_row[0]), int(ready_row[0])
+            cursor.execute(
+                "INSERT INTO extracted_texts (scrap_id, text_content) VALUES (%s, 'ready')",
+                (ready_id,),
+            )
+
+        migrate_all(connection)
+        upgraded = PostgresDB(connection=connection)
         captured = upgraded.get_capture_for_scrap(captured_id)
         ready = upgraded.get_capture_for_scrap(ready_id)
         assert captured is not None and captured.state is CaptureState.CAPTURED
@@ -519,11 +555,10 @@ def test_postgres_schema_upgrade_backfills_legacy_scraps_with_truthful_state(
             CaptureState.READY
         ]
     finally:
-        upgraded.close()
+        connection.close()
 
 
 def test_postgres_schema_upgrade_adds_unresolved_resources_to_existing_capture_jobs(
-    new_database: Callable[[], PostgresDB],
     postgres_connection_kwargs: dict[str, object],
     postgres_schema: str,
 ) -> None:
@@ -534,17 +569,9 @@ def test_postgres_schema_upgrade_adds_unresolved_resources_to_existing_capture_j
     ADD COLUMN migration. This builds the pre-migration shape by hand, then opens
     the adapter over it and asserts the column arrived.
     """
-    connection = psycopg.connect(
-        dbname=postgres_connection_kwargs["db_name"],
-        user=postgres_connection_kwargs["user"],
-        password=postgres_connection_kwargs["password"],
-        host=postgres_connection_kwargs["host"],
-        port=postgres_connection_kwargs["port"],
-        autocommit=True,
-    )
+    connection = _reset_to_empty_schema(postgres_connection_kwargs, postgres_schema)
     try:
         with connection.cursor() as cursor:
-            cursor.execute(f'SET search_path TO "{postgres_schema}"')
             cursor.execute(
                 """
                 CREATE TABLE capture_jobs (
@@ -564,17 +591,36 @@ def test_postgres_schema_upgrade_adds_unresolved_resources_to_existing_capture_j
                 )
                 """
             )
+        migrate_all(connection)
+        upgraded = PostgresDB(connection=connection)
+        capture = upgraded.create_capture("https://example.com/evidence")
+
+        columns = _columns_of(upgraded, "capture_jobs")
+        assert "unresolved_resources" in columns, (
+            "the ADD COLUMN migration did not reach a database created before the column"
+        )
+        assert capture.unresolved_resources == ()
     finally:
         connection.close()
 
-    upgraded = new_database()
-    capture = upgraded.create_capture("https://example.com/evidence")
 
-    columns = _columns_of(upgraded, "capture_jobs")
-    assert "unresolved_resources" in columns, (
-        "the ADD COLUMN migration did not reach a database created before the column"
+def _reset_to_empty_schema(
+    connection_kwargs: dict[str, object], schema: str
+) -> psycopg.Connection[Any]:
+    """Return an owner connection to a deliberately unmigrated test schema."""
+    connection = psycopg.connect(
+        dbname=connection_kwargs["db_name"],
+        user=connection_kwargs["user"],
+        password=connection_kwargs["password"],
+        host=connection_kwargs["host"],
+        port=connection_kwargs["port"],
+        autocommit=True,
     )
-    assert capture.unresolved_resources == ()
+    with connection.cursor() as cursor:
+        cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        cursor.execute(f'CREATE SCHEMA "{schema}"')
+        cursor.execute(f'SET search_path TO "{schema}"')
+    return connection
 
 
 def _awaiting_human_capture(database: PostgresDB) -> int:

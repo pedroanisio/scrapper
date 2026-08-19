@@ -21,7 +21,7 @@ async def run_outbox_worker(
     poll_interval: float,
     batch_size: int,
 ) -> None:
-    """Dispatch batches until stopped, then close both adapters."""
+    """Dispatch batches until stopped, then close the database and publisher."""
     stop_task = asyncio.ensure_future(stop) if stop is not None else None
     dispatcher = OutboxDispatcher(database, publisher)
     try:

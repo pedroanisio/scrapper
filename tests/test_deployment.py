@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_VERSION = "2.2.0"
+EXPECTED_VERSION = "2.3.0"
 
 
 def test_compose_uses_environment_secrets_and_readiness_checks() -> None:
@@ -14,9 +14,41 @@ def test_compose_uses_environment_secrets_and_readiness_checks() -> None:
 
     assert "aYCbTjrq9SvcLy" not in compose
     assert "version:" not in compose
-    assert "${POSTGRES_PASSWORD" in compose
+    assert "${POSTGRES_OWNER_PASSWORD" in compose
+    assert "${POSTGRES_RUNTIME_PASSWORD" in compose
     assert "healthcheck:" in compose
     assert "condition: service_healthy" in compose
+
+
+def test_database_users_wait_for_one_successful_migration_phase() -> None:
+    """Every database consumer starts after the owner-only migration container exits."""
+    document = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    services = document["services"]
+    migration = services["migrate"]
+
+    assert migration["command"] == ["python", "-m", "src.db.migrate"]
+    assert migration["restart"] == "no"
+    assert migration["depends_on"]["db"]["condition"] == "service_healthy"
+    assert "POSTGRES_OWNER_PASSWORD" in migration["environment"]
+
+    for name in (
+        "web",
+        "capture_worker",
+        "scheduler_worker",
+        "scraper_worker",
+        "embed_worker",
+        "sitemap_worker",
+        "outbox_worker",
+        "admin",
+    ):
+        assert services[name]["depends_on"]["migrate"] == {
+            "condition": "service_completed_successfully"
+        }
+
+    assert (
+        "POSTGRES_RUNTIME_PASSWORD" in document["x-data-environment"]["POSTGRES_RUNTIME_PASSWORD"]
+    )
+    assert "POSTGRES_OWNER_PASSWORD" in services["db"]["environment"]["POSTGRES_PASSWORD"]
 
 
 def test_container_installs_release_package_as_non_root() -> None:
@@ -196,7 +228,7 @@ def test_readme_documents_lab_posture_outcomes_and_client_surfaces() -> None:
     ):
         assert f"`{outcome}`" in readme
     assert "[CHANGELOG.md](./CHANGELOG.md)" in readme
-    assert "[2.2.0 migration guide](./docs/migrations/2.2.0-durable-capture.md)" in readme
+    assert "[2.3.0 migration guide](./docs/migrations/2.3.0-runtime-integrity.md)" in readme
     # An MCP server IS shipped; the README must name it and the surfaces it
     # keeps in step, and must not resurrect the old "no MCP" claim.
     assert "No SDK or MCP server is shipped" not in readme
@@ -304,7 +336,7 @@ def test_metrics_aggregates_are_not_file_backed() -> None:
     assert "crawl_policy_data" not in compose
 
 
-def test_saved_openapi_exposes_capture_status_and_2_2_0_contract() -> None:
+def test_saved_openapi_exposes_capture_status_and_current_contract() -> None:
     document = json.loads((ROOT / "docs/api/openapi.json").read_text())
 
     assert document["info"]["version"] == EXPECTED_VERSION
@@ -337,26 +369,22 @@ def test_docs_gate_covers_config_and_saved_openapi() -> None:
 
 def test_release_records_have_disclaimer_metadata_and_migration_contract() -> None:
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    migration = (ROOT / "docs/migrations/2.2.0-durable-capture.md").read_text()
+    migration = (ROOT / "docs/migrations/2.3.0-runtime-integrity.md").read_text()
+    release = (ROOT / "docs/releases/2.3.0.md").read_text()
     architecture = (ROOT / "docs/architecture.md").read_text()
 
-    for document in (changelog, migration, architecture):
+    for document in (changelog, migration, release, architecture):
         assert document.startswith("---\ndisclaimer:")
         assert "generated_by:" in document
-    assert "## [2.2.0] - 2026-08-06" in changelog
+    assert "## [2.3.0] - 2026-08-19" in changelog
     for term in (
-        "capture_jobs",
-        "capture_transitions",
-        "outbox_events",
-        "interaction_sessions",
-        "GET /api/captures/{capture_id}",
-        "CAPTURE_SERVICE_URL",
-        "INTERACTION_SERVICE_URL",
-        "INTERACTION_OPERATOR_TOKEN",
-        "awaiting_human",
-        "noVNC",
-        "No language SDK is shipped",
-        "MCP",
+        "PostgreSQL",
+        "POSTGRES_OWNER_PASSWORD",
+        "POSTGRES_RUNTIME_PASSWORD",
+        "docker compose run --rm migrate",
+        "schema_version",
+        "Rollback",
+        "2.2.0",
     ):
         assert term in migration
     assert "queued → navigating → captured" in architecture
@@ -365,6 +393,26 @@ def test_release_records_have_disclaimer_metadata_and_migration_contract() -> No
     assert "interaction_sessions" in architecture
     assert "awaiting_human" in architecture
     assert "chroot" in architecture and "clone3" in architecture
+
+
+def test_project_purpose_is_concise_and_declares_non_goals() -> None:
+    purpose = (ROOT / "PURPOSE.md").read_text()
+
+    assert purpose.startswith("---\ndisclaimer:")
+    for heading in ("## Why", "## How", "## What", "## Who", "## Non-goals"):
+        assert heading in purpose
+    for boundary in ("authorized", "does not solve or bypass CAPTCHAs", "No language SDK"):
+        assert boundary in purpose
+    assert len(purpose.split()) < 500
+
+
+def test_2_3_release_retires_unreleased_migration_drafts() -> None:
+    drafts = list((ROOT / "docs/migrations").glob("unreleased-*.md"))
+
+    assert drafts == []
+    release = (ROOT / "docs/releases/2.3.0.md").read_text()
+    for term in ("atomic", "migration", "runtime role", "500 lines", "RabbitMQ"):
+        assert term in release
 
 
 def test_readme_documents_end_to_end_human_interaction_flow() -> None:
@@ -417,7 +465,7 @@ def test_mcp_reference_exposes_all_human_interaction_tools() -> None:
         assert tool in mcp
     for tool in ("start_crawl", "get_crawl", "list_crawl_captures", "cancel_crawl"):
         assert tool in mcp
-    assert "thirty-four tools" in mcp
+    assert "thirty-six tools" in mcp
     assert "viewer_url_sensitive" in mcp
 
 
@@ -433,24 +481,22 @@ def test_project_mcp_config_uses_the_packaged_console_entrypoint() -> None:
 def test_project_mcp_config_targets_the_same_database_as_the_stack() -> None:
     """The MCP server runs OUTSIDE compose, so it must be pointed at the stack's DB.
 
-    Regression guard. With an empty `env` the server fell back to `.env`
-    (DATABASE_TYPE=sqlite) and silently read a host-local scrapper.db while
-    every service wrote to PostgreSQL: `list_extractors` returned nothing and
-    `dry_run_extractor` could not see any capture. The failure is invisible --
-    both databases answer queries -- so it is pinned here rather than left to
-    manual discovery.
+    PostgreSQL is the only backend. This file overrides only the network
+    coordinates that differ outside Compose; pydantic-settings reads the
+    data-only runtime credentials from `.env`.
 
     `POSTGRES_HOST` must be a loopback literal, not the compose service name
     `db`, which only resolves inside the Docker network.
     """
     env = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]["scrapper"]["env"]
 
-    assert env["DATABASE_TYPE"] == "postgres"
+    assert "DATABASE_TYPE" not in env
     assert env["POSTGRES_HOST"] in ("127.0.0.1", "localhost")
     # Credentials are deliberately NOT injected here: unset host variables would
     # expand to the literal "${POSTGRES_PASSWORD}". pydantic-settings reads them
     # from .env, and real env vars take precedence over it.
-    assert "POSTGRES_PASSWORD" not in env
+    assert "POSTGRES_RUNTIME_PASSWORD" not in env
+    assert "POSTGRES_OWNER_PASSWORD" not in env
 
 
 def test_compose_publishes_postgres_on_loopback_for_host_tooling() -> None:
@@ -484,12 +530,17 @@ def test_mcp_tool_table_documents_every_registered_tool() -> None:
 
 
 def test_readme_links_every_document_under_docs() -> None:
-    """R3: a doc the README never links is a doc nobody finds."""
+    """Every public doc is discoverable; internal directives stay out of user docs."""
     readme = (ROOT / "README.md").read_text()
+    manifest = json.loads((ROOT / "docs/public-docs.json").read_text())
+    public = set(manifest["public"])
+    internal = set(manifest["internal"])
+    documents = {path.name for path in (ROOT / "docs").glob("*.md")}
 
-    unlinked = sorted(
-        path.name for path in (ROOT / "docs").glob("*.md") if f"./docs/{path.name}" not in readme
-    )
+    assert not public & internal
+    assert public | internal == documents
+    assert "goal-repo.md" in internal
+    unlinked = sorted(name for name in public if f"./docs/{name}" not in readme)
     assert not unlinked, f"docs/ files not linked from README.md: {unlinked}"
 
 

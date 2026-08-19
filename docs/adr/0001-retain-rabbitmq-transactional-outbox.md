@@ -16,19 +16,19 @@ Date: 2026-08-07
 
 ## Context
 
-Scrapper supports SQLite and PostgreSQL. A capture request changes durable
-workflow state and emits work for a later process. Those effects must not split:
+Scrapper persists workflow state in PostgreSQL. A capture request changes
+durable workflow state and emits work for a later process. Those effects must not split:
 a queued capture without a dispatch event is stranded, while an event without
-its capture row is invalid. Both database adapters therefore commit the state
-change and an `outbox_events` row in one database transaction. A separate
+its capture row is invalid. The database adapter therefore commits the state
+change and an `outbox_events` row in one transaction. A separate
 dispatcher publishes committed rows to RabbitMQ with at-least-once delivery.
 
 PostgreSQL could instead wake consumers through `LISTEN/NOTIFY`, or use a
-database-backed queue extension. Neither option is available to SQLite.
-`LISTEN/NOTIFY` is also a transient notification channel rather than durable
+database-backed queue extension. `LISTEN/NOTIFY` is a transient notification channel rather than durable
 work storage, so it would still need a table and polling/recovery logic. A
-PostgreSQL-only queue extension would create different delivery semantics for
-the two supported adapters.
+queue extension would add an operational dependency without removing the need
+for explicit routing, consumer back-pressure, and recovery contracts already
+implemented through RabbitMQ.
 
 ## Decision
 
@@ -44,27 +44,27 @@ creation:
 - PostgreSQL `LISTEN/NOTIFY` may later be used only as a wake-up optimization
   for polling the durable outbox, not as a replacement for stored events.
 
-RabbitMQ earns its operational cost by giving all supported database backends
-the same durable routing, consumer back-pressure, reconnect, and queue
-ownership model. The database owns atomic creation; RabbitMQ owns delivery.
+RabbitMQ earns its operational cost through durable routing, consumer
+back-pressure, reconnect behavior, and queue ownership. PostgreSQL owns atomic
+work creation; RabbitMQ owns delivery.
 
 ## Consequences
 
-The deployment continues to operate PostgreSQL or SQLite, RabbitMQ, and an
-outbox worker. A broker outage does not roll back accepted captures: pending
+The deployment continues to operate PostgreSQL, RabbitMQ, and an outbox worker.
+A broker outage does not roll back accepted captures: pending
 outbox rows remain available for retry. Duplicate deliveries remain possible
 and consumers must keep their existing terminal-state/idempotency checks.
 
 The architecture test forbids direct broker publication from database,
-application, and API write paths and requires both adapters to create outbox
-rows. Replacing RabbitMQ later requires a new ADR and must preserve the same
-atomic state-plus-event property for both backends or explicitly retire SQLite.
+application, and API write paths and requires the PostgreSQL boundary to create
+outbox rows. Replacing RabbitMQ later requires a new ADR and must preserve the
+same atomic state-plus-event property.
 
 ## Rejected alternatives
 
 - Replace RabbitMQ with `LISTEN/NOTIFY`: rejected because notifications are not
-  durable work records and SQLite cannot participate.
+  durable work records and provide no consumer back-pressure.
 - Adopt a PostgreSQL queue extension now: rejected because it adds a production
-  dependency and splits the dual-backend contract without demonstrated need.
+  dependency without a demonstrated benefit over the existing outbox and broker.
 - Publish from request handlers after committing: rejected because a crash
   between commit and publish strands accepted work.

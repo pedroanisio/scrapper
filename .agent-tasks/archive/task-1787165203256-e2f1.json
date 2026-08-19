@@ -1,0 +1,24 @@
+{
+  "task_id": "task-1787165203256-e2f1",
+  "agent_id": "agent-codex-gpt5-strategy",
+  "objective": "Make pgvector migrations robust under restricted search paths and realign decomposition-aware structural tests.",
+  "declared_files": [
+    "src/db/schema.py",
+    "tests/db/test_schema_control_plane.py",
+    "tests/test_enum_surface_parity.py",
+    "tests/test_queue_topology.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-19T18:47:19Z",
+  "updated_at": "2026-08-19T18:50:35Z",
+  "closed_at": "2026-08-19T18:50:35Z",
+  "result_summary": "Added a red-to-green regression for a database-wide pgvector extension hidden by a tenant-only search path, centralized the extension in public, schema-qualified its type and HNSW operator class, and redirected structural assertions to the focused modules that own those behaviors after decomposition. The 79-test migration, portability, enum, and queue topology slice passes with one expected skip; ruff, format, strict mypy, and diff checks pass.",
+  "actual_files": [
+    "src/db/schema.py",
+    "tests/db/test_schema_control_plane.py",
+    "tests/test_enum_surface_parity.py",
+    "tests/test_queue_topology.py"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

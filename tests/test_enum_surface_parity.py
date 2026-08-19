@@ -143,10 +143,10 @@ def test_every_state_column_is_constrained_at_the_database_level() -> None:
 
     The previous version of this test asserted that ``state TEXT NOT NULL`` was
     still unconstrained, deliberately failing once someone fixed it. That day
-    arrived: ``PostgresDB._enforce_state_constraints`` now adds a ``CHECK`` per
-    state column, generated from the enum, so a string the domain does not define
-    is unstorable by *any* path -- including a direct SQL write, an import, or a
-    new adapter method that never calls ``validate_transition``.
+    arrived: the ordered core migration now adds a ``CHECK`` per state column,
+    generated from the enum, so a string the domain does not define is
+    unstorable by *any* path -- including a direct SQL write, an import, or a new
+    adapter method that never calls ``validate_transition``.
 
     Asserted here against the declaration table rather than a live database so
     the coupling is checked even without a container; the behavioural proof (an
@@ -167,7 +167,7 @@ def test_every_state_column_is_constrained_at_the_database_level() -> None:
 
     # The allowed set must be derived, not transcribed: a hardcoded member list
     # would silently reject a state added to the enum later.
-    source = Path("src/db/postgres_db.py").read_text(encoding="utf-8")
+    source = Path("src/db/migrations.py").read_text(encoding="utf-8")
     assert "member.value for member in enum" in source, (
         "the CHECK constraint no longer generates its allowed values from the "
         "enum; a transcribed list would reject a newly added state"

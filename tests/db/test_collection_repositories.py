@@ -38,9 +38,11 @@ class TestSchema:
         ensure_collection_schema(postgres_db)
         assert collection_schema_exists(postgres_db) is True
 
-    def test_existence_check_does_not_create_tables(self, postgres_db: PostgresDB) -> None:
-        """Callers on hot paths must be able to no-op cheaply."""
-        assert collection_schema_exists(postgres_db) is False
+    def test_existence_check_observes_the_preinstalled_schema(
+        self, postgres_db: PostgresDB
+    ) -> None:
+        """The runtime probe observes migration output without mutating it."""
+        assert collection_schema_exists(postgres_db) is True
 
 
 class TestCrud:

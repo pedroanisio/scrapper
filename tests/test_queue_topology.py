@@ -26,7 +26,7 @@ class TestCaptureQueueProducers:
 
     def test_rest_and_mcp_submit_through_the_queue(self) -> None:
         assert "database.enqueue_capture" in _source("src/api/routes.py")
-        assert "database.enqueue_capture" in _source("src/mcp_server/server.py")
+        assert "database.enqueue_capture" in _source("src/mcp_server/capture_tools.py")
 
     def test_crawl_seed_and_children_use_the_same_boundary(self) -> None:
         crawl = _source("src/application/crawl/use_cases.py")
@@ -41,7 +41,7 @@ class TestCaptureQueueProducers:
         assert "gateway.capture(" in scheduler
 
     def test_admin_requeue_targets_extraction_not_capture(self) -> None:
-        admin = _source("src/admin/app.py")
+        admin = _source("src/admin/scrap_routes.py")
         assert "enqueue_extraction" in admin
         assert "enqueue_capture" not in admin
 
@@ -53,7 +53,7 @@ class TestScrapeQueueIsTheUniversalJoin:
         assert "enqueue_extraction" in _source("src/services/scheduler.py")
 
     def test_interaction_resolution_rejoins_in_the_same_transaction(self) -> None:
-        for adapter in ("src/db/postgres_db.py",):
+        for adapter in ("src/db/postgres_interactions.py",):
             assert "complete_interaction_session" in _source(adapter)
 
 
@@ -74,7 +74,9 @@ class TestEveryQueueTopicIsANamedDomainConstant:
 
     #: Every module that names the extraction topic, producer or consumer.
     SCRAPE_TOPIC_MODULES = (
-        "src/db/postgres_db.py",
+        "src/db/postgres_captures.py",
+        "src/db/postgres_events.py",
+        "src/db/postgres_interactions.py",
         "src/workers/scrape_worker.py",
     )
 
@@ -176,7 +178,7 @@ class TestRobotsAppliesOnlyToDiscoveredLinks:
         assert "can_fetch" in _source("src/application/crawl/use_cases.py")
         for direct in (
             "src/api/routes.py",
-            "src/mcp_server/server.py",
+            "src/mcp_server/capture_tools.py",
             "src/services/scheduler.py",
             "src/application/capture_use_cases.py",
         ):

@@ -1,21 +1,12 @@
-"""Completeness guard for the ``IDatabase`` protocol implementations.
+"""Completeness guard for the PostgreSQL IDatabase implementation.
 
-Closes drift-risk-map finding #2 (CRITICAL). ``IDatabase`` is a
-:class:`typing.Protocol`, and listing it as a base class does **not** make
-Python or ``mypy`` reject an incomplete implementation the way an ABC would: a
-missing method surfaces only if the type checker happens to see a call site
-that needs it. ``DatabaseFactory`` returns the declared type ``IDatabase``,
-erasing which concrete adapter is in play, and the test suite defaults to
-SQLite. A method added to the protocol and implemented in one adapter only
-therefore passes CI and raises ``AttributeError`` in production.
+IDatabase is a typing.Protocol, and listing it as a base class does not make
+Python reject an incomplete implementation the way an ABC would. A missing
+member can otherwise survive until a production call reaches it.
 
-This test reflects over the protocol's declared members and asserts both
-adapters actually provide each one, so the gap becomes a test failure at
-introduction time.
-
-Signature compatibility is intentionally not asserted here — that is ``mypy``'s
-job and it does run in CI. What ``mypy`` cannot do is notice a member that no
-typed call site exercises, which is exactly the hole this closes.
+These tests reflect over every protocol member and require the sole production
+adapter to expose a callable implementation. Signature compatibility remains
+mypy's responsibility.
 """
 
 from __future__ import annotations
@@ -23,21 +14,12 @@ from __future__ import annotations
 import inspect
 from typing import Protocol, get_type_hints
 
-import pytest
-
 from src.db.database import IDatabase
 from src.db.postgres_db import PostgresDB
 
-ADAPTERS = (PostgresDB, PostgresDB)
-
 
 def _protocol_members(protocol: type) -> list[str]:
-    """Return the public members ``protocol`` declares.
-
-    ``__protocol_attrs__`` is a CPython implementation detail, so fall back to
-    walking the class body when it is absent — a silently empty member list
-    would make every assertion below vacuous.
-    """
+    """Return the public members the protocol declares."""
     attrs: set[str] = set(getattr(protocol, "__protocol_attrs__", set()))
     if not attrs:
         for name, value in vars(protocol).items():
@@ -54,55 +36,25 @@ PROTOCOL_MEMBERS = _protocol_members(IDatabase)
 
 
 def test_protocol_member_discovery_is_not_vacuous() -> None:
-    """Guard the guard: an empty member list would make the parity tests pass trivially."""
-    assert PROTOCOL_MEMBERS, "no members discovered on IDatabase; the reflection helper is broken"
-    # Anchor on methods that must exist for the service to function at all.
+    """Guard the guard: an empty member list would make completeness vacuous."""
+    assert PROTOCOL_MEMBERS, "no members discovered on IDatabase"
     for expected in ("store_scrap", "get_scrap_by_url", "close"):
-        assert expected in PROTOCOL_MEMBERS, (
-            f"expected {expected} among discovered members, got {PROTOCOL_MEMBERS}"
-        )
+        assert expected in PROTOCOL_MEMBERS
 
 
-@pytest.mark.parametrize("adapter", ADAPTERS, ids=lambda cls: cls.__name__)
-def test_adapter_implements_every_protocol_member(adapter: type) -> None:
-    """Both adapters must provide every member ``IDatabase`` declares."""
-    missing = [name for name in PROTOCOL_MEMBERS if getattr(adapter, name, None) is None]
-    assert not missing, f"{adapter.__name__} is missing IDatabase members: {missing}"
+def test_postgres_implements_every_protocol_member() -> None:
+    """PostgreSQL must provide every member IDatabase declares."""
+    missing = [name for name in PROTOCOL_MEMBERS if getattr(PostgresDB, name, None) is None]
+    assert not missing, f"PostgresDB is missing IDatabase members: {missing}"
 
 
-@pytest.mark.parametrize("adapter", ADAPTERS, ids=lambda cls: cls.__name__)
-def test_adapter_protocol_members_are_callable(adapter: type) -> None:
-    """Declared methods must be callable, not shadowed by a non-callable attribute."""
+def test_postgres_protocol_members_are_callable() -> None:
+    """Declared methods must not be shadowed by non-callable attributes."""
     not_callable = [
         name
         for name in PROTOCOL_MEMBERS
-        if (attribute := getattr(adapter, name, None)) is not None
+        if (attribute := getattr(PostgresDB, name, None)) is not None
         and not callable(attribute)
         and not isinstance(attribute, property)
     ]
-    assert not not_callable, (
-        f"{adapter.__name__} has non-callable IDatabase members: {not_callable}"
-    )
-
-
-def test_adapters_expose_the_same_public_database_surface() -> None:
-    """Neither adapter may grow a public data-access method the other lacks.
-
-    The drift-risk map flagged an unexplained method-count asymmetry between the
-    adapters. Any public method present on one adapter and absent from the other
-    is a divergence that callers holding an ``IDatabase`` cannot rely on, so it
-    must be declared on the protocol (making it a parity requirement) or made
-    private.
-    """
-
-    def public_methods(adapter: type) -> set[str]:
-        return {
-            name
-            for name, value in inspect.getmembers(adapter, callable)
-            if not name.startswith("_")
-        }
-
-    sqlite_only = sorted(public_methods(PostgresDB) - public_methods(PostgresDB))
-    postgres_only = sorted(public_methods(PostgresDB) - public_methods(PostgresDB))
-    assert not sqlite_only, f"public methods only on PostgresDB: {sqlite_only}"
-    assert not postgres_only, f"public methods only on PostgresDB: {postgres_only}"
+    assert not not_callable, f"PostgresDB has non-callable members: {not_callable}"

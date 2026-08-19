@@ -5,7 +5,7 @@ disclaimer:
     Any statement or premise not backed by a real logical definition
     or verifiable reference may be invalid, erroneous, or a hallucination.
   generated_by: "OpenAI Codex (GPT-5)"
-  date: "2026-08-06"
+  date: "2026-08-19"
 ---
 
 # Scrapper
@@ -16,6 +16,9 @@ This work is subject to the methodological caveats and commitments described in 
 > No statement or premise not backed by a real logical definition or verifiable reference should be taken for granted.
 
 Scrapper captures rendered web pages, stores accepted HTML, and extracts searchable text through a RabbitMQ worker. It includes a FastAPI service, a PostgreSQL persistence adapter, and a small Flask admin interface for inspecting and managing captures.
+
+The project boundary and explicit non-goals are defined in
+[PURPOSE.md](./PURPOSE.md).
 
 ## Lab posture
 
@@ -134,7 +137,7 @@ Prerequisites: Docker with Compose support.
 
 ```bash
 cp .env.example .env
-# Replace POSTGRES_PASSWORD, ADMIN_SECRET_KEY, and both INTERACTION_*_TOKEN secrets.
+# Replace both POSTGRES_*_PASSWORD values, ADMIN_SECRET_KEY, and both INTERACTION_*_TOKEN secrets.
 docker compose up --build
 ```
 
@@ -342,7 +345,10 @@ failed attempt and retries the retained event on a later poll.
 - The CLI reads already stored content and is unaffected by capture submission changes.
 - No language SDK is shipped by this repository; REST and MCP are the two supported client surfaces and are kept in step.
 
-See [CHANGELOG.md](./CHANGELOG.md), the [2.2.0 migration guide](./docs/migrations/2.2.0-durable-capture.md), and the [unreleased HTTP revalidation and scheduler-lease migration guide](./docs/migrations/unreleased-http-revalidation-and-leases.md) before upgrading an existing client or database.
+See [CHANGELOG.md](./CHANGELOG.md), the
+[2.3.0 migration guide](./docs/migrations/2.3.0-runtime-integrity.md), and the
+[2.3.0 release notes](./docs/releases/2.3.0.md) before upgrading an existing
+client or database.
 
 ## Operational CLI
 
@@ -362,10 +368,12 @@ Copy `.env.example` to `.env`. The table below is generated from
 | Variable | Default | Description |
 | --- | --- | --- |
 | `APP_NAME` | `Scrapper API` | Service title shown in API docs |
-| `APP_VERSION` | `2.2.0` | Reported service version; defaults to the installed package version |
+| `APP_VERSION` | `2.3.0` | Reported service version; defaults to the installed package version |
 | `POSTGRES_DB` | `database` | PostgreSQL database name |
-| `POSTGRES_USER` | `user` | PostgreSQL role name |
-| `POSTGRES_PASSWORD` | `password` | PostgreSQL role password |
+| `POSTGRES_RUNTIME_USER` | `scrapper_runtime` | Data-only PostgreSQL runtime role name |
+| `POSTGRES_RUNTIME_PASSWORD` | `password` | Data-only PostgreSQL runtime role password |
+| `POSTGRES_OWNER_USER` | `scrapper_owner` | Migration-only PostgreSQL owner role name |
+| `POSTGRES_OWNER_PASSWORD` | `password` | Migration-only PostgreSQL owner role password |
 | `POSTGRES_HOST` | `db` | PostgreSQL host name |
 | `POSTGRES_PORT` | `5432` | PostgreSQL TCP port |
 | `RABBITMQ_URL` | `amqp://guest:guest@rabbitmq/` | AMQP connection URL |
@@ -434,6 +442,12 @@ make test-final-image
 ```
 
 Pytest measures all of `src`, including branches, and fails below 90% total coverage. `make docs-check` verifies both generated configuration documentation and the saved OpenAPI document. `make test-final-image` separately builds the real capture image and runs deterministic JavaScript-render, challenge, unsafe-redirect, and hard-deadline scenarios under the deployed container controls.
+
+For a tagged release, run `make release-check`, create the version tag on the
+validated commit, then run `make release-artifacts`. The latter refuses tracked
+worktree changes or a tag that does not point at `HEAD`, builds the source,
+wheel, sdist, and three Docker targets, and writes `SHA256SUMS` plus a
+commit-bound `release-manifest.json` under `artifacts/release/`.
 
 ## Project layout
 

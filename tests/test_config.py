@@ -12,7 +12,7 @@ def test_settings_defaults_are_safe_for_local_development() -> None:
     settings = Settings(_env_file=None)
 
     assert settings.app_name == "Scrapper API"
-    assert settings.app_version == "2.2.0"
+    assert settings.app_version == "2.3.0"
     assert settings.browser_headless is True
     assert settings.browser_capture_timeout == 90
     assert settings.navigation_retries == 3
@@ -34,7 +34,8 @@ def test_settings_defaults_are_safe_for_local_development() -> None:
 
 
 def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("POSTGRES_PASSWORD", "not-a-real-secret")
+    monkeypatch.setenv("POSTGRES_RUNTIME_PASSWORD", "not-a-real-secret")
+    monkeypatch.setenv("POSTGRES_OWNER_PASSWORD", "owner-secret")
     monkeypatch.setenv("POSTGRES_PORT", "6432")
     monkeypatch.setenv("BROWSER_HEADLESS", "false")
     monkeypatch.setenv("BROWSER_CAPTURE_TIMEOUT", "45")
@@ -57,8 +58,9 @@ def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
 
     settings = Settings(_env_file=None)
 
-    assert isinstance(settings.postgres_password, SecretStr)
-    assert settings.postgres_password.get_secret_value() == "not-a-real-secret"
+    assert isinstance(settings.postgres_runtime_password, SecretStr)
+    assert settings.postgres_runtime_password.get_secret_value() == "not-a-real-secret"
+    assert settings.postgres_owner_password.get_secret_value() == "owner-secret"
     assert settings.postgres_port == 6432
     assert settings.browser_headless is False
     assert settings.browser_capture_timeout == 45

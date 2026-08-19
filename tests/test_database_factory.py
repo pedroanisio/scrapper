@@ -27,8 +27,8 @@ def test_factory_creates_postgres_from_settings(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr("src.db.factory.PostgresDB", postgres_cls)
     settings = Settings(
         postgres_db="scraps",
-        postgres_user="api",
-        postgres_password="secret",
+        postgres_runtime_user="api",
+        postgres_runtime_password="secret",
         postgres_host="postgres",
         postgres_port=5433,
         _env_file=None,
@@ -49,8 +49,8 @@ def test_factory_creates_postgres_from_settings(monkeypatch: pytest.MonkeyPatch)
 def test_readiness_probe_bounds_postgres_connection_without_running_adapter() -> None:
     settings = Settings(
         postgres_db="scraps",
-        postgres_user="api",
-        postgres_password="secret",
+        postgres_runtime_user="api",
+        postgres_runtime_password="secret",
         postgres_host="postgres",
         postgres_port=5433,
         _env_file=None,

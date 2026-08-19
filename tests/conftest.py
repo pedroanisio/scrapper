@@ -19,6 +19,7 @@ import pytest
 from testcontainers.community.postgres import PostgresContainer
 
 from src.db.postgres_db import PostgresDB
+from src.db.schema import migrate_all
 
 #: Image is pinned to the exact image deployed by ``docker-compose.yml`` so the
 #: suite cannot pass against a different server than production runs. It carries
@@ -74,6 +75,8 @@ def postgres_schema(
         with connection.cursor() as cursor:
             cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             cursor.execute(f'CREATE SCHEMA "{schema}"')
+            cursor.execute(f'SET search_path TO "{schema}"')
+        migrate_all(connection)
         yield schema
         with connection.cursor() as cursor:
             cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
@@ -93,6 +96,20 @@ def new_database(
     closed at teardown.
     """
     opened: list[PostgresDB] = []
+    migration_connection = psycopg.connect(
+        dbname=postgres_connection_kwargs["db_name"],
+        user=postgres_connection_kwargs["user"],
+        password=postgres_connection_kwargs["password"],
+        host=postgres_connection_kwargs["host"],
+        port=postgres_connection_kwargs["port"],
+        autocommit=True,
+    )
+    try:
+        with migration_connection.cursor() as cursor:
+            cursor.execute(f'SET search_path TO "{postgres_schema}"')
+        migrate_all(migration_connection)
+    finally:
+        migration_connection.close()
 
     def build() -> PostgresDB:
         database = PostgresDB(**postgres_connection_kwargs, schema=postgres_schema)
@@ -137,6 +154,8 @@ def other_database(
         with admin.cursor() as cursor:
             cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             cursor.execute(f'CREATE SCHEMA "{schema}"')
+            cursor.execute(f'SET search_path TO "{schema}"')
+        migrate_all(admin)
 
         def build() -> PostgresDB:
             database = PostgresDB(**postgres_connection_kwargs, schema=schema)

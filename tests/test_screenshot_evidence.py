@@ -185,9 +185,15 @@ class TestMigration:
                     CREATE TABLE capture_jobs (
                         id SERIAL PRIMARY KEY,
                         requested_url TEXT NOT NULL,
+                        final_url TEXT,
                         state TEXT NOT NULL,
+                        outcome TEXT,
                         title TEXT NOT NULL DEFAULT '',
                         elapsed_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+                        content_sha256 TEXT,
+                        error_code TEXT,
+                        message TEXT,
+                        scrap_id INTEGER,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
                     )

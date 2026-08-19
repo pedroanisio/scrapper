@@ -1,8 +1,8 @@
-"""Adapter-agnostic contract tests for the extraction repository ports.
+"""Behavioral contract tests for the extraction repository ports.
 
-Every adapter binding (SQLite, Postgres, in-memory fakes) subclasses
-ExtractorRepositoryContract and provides a `harness` fixture; the same
-behavioral suite then runs against each implementation.
+The PostgreSQL binding subclasses ``ExtractorRepositoryContract`` and provides
+an isolated real-database harness, so each operation proves actual JSONB,
+constraint, conflict, and cascade behavior.
 """
 
 from collections.abc import Callable
@@ -45,7 +45,7 @@ def make_definition(
 
 
 class ExtractorRepositoryContract:
-    """Behavioral contract both adapters must satisfy identically."""
+    """Behavioral contract the PostgreSQL repositories must satisfy."""
 
     # -- ExtractorRepository ------------------------------------------------
 

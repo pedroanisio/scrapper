@@ -32,9 +32,11 @@ def build_sitemap_repository(database: Any) -> PostgresSitemapRepository:
 
 
 def ensure_sitemap_schema(database: Any) -> None:
-    """Create the optional sitemap tables on first use."""
+    """Fail closed unless the sitemap migration component is current."""
+    from .schema import require_component_current
+
     ensure_crawl_schema(database)
-    build_sitemap_repository(database).create_schema()
+    require_component_current(database.connection, "sitemap")
 
 
 def sitemap_schema_exists(database: Any) -> bool:
@@ -52,51 +54,11 @@ class PostgresSitemapRepository:
         self.connection = connection
 
     def create_schema(self) -> None:
-        with self.connection.transaction(), self.connection.cursor() as cursor:
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS sitemap_crawls (
-                    crawl_id INTEGER PRIMARY KEY
-                        REFERENCES crawl_jobs(id) ON DELETE CASCADE,
-                    max_documents INTEGER NOT NULL CHECK (max_documents > 0),
-                    max_entries_per_document INTEGER NOT NULL
-                        CHECK (max_entries_per_document > 0),
-                    max_document_bytes INTEGER NOT NULL CHECK (max_document_bytes > 0),
-                    created_at TIMESTAMPTZ NOT NULL
-                )
-                """
-            )
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS sitemap_documents (
-                    id SERIAL PRIMARY KEY,
-                    crawl_id INTEGER NOT NULL
-                        REFERENCES sitemap_crawls(crawl_id) ON DELETE CASCADE,
-                    url TEXT NOT NULL,
-                    parent_document_id INTEGER
-                        REFERENCES sitemap_documents(id) ON DELETE SET NULL,
-                    depth INTEGER NOT NULL CHECK (depth >= 0),
-                    kind TEXT,
-                    state TEXT NOT NULL,
-                    locations_discovered INTEGER NOT NULL DEFAULT 0,
-                    documents_enqueued INTEGER NOT NULL DEFAULT 0,
-                    pages_enqueued INTEGER NOT NULL DEFAULT 0,
-                    duplicates INTEGER NOT NULL DEFAULT 0,
-                    rejected INTEGER NOT NULL DEFAULT 0,
-                    robots_blocked INTEGER NOT NULL DEFAULT 0,
-                    truncated BOOLEAN NOT NULL DEFAULT FALSE,
-                    error_code TEXT,
-                    message TEXT,
-                    created_at TIMESTAMPTZ NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL,
-                    UNIQUE(crawl_id, url)
-                )
-                """
-            )
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_sitemap_documents_state "
-                "ON sitemap_documents(crawl_id, state)"
-            )
+        """Run the explicit sitemap migration component."""
+        from .schema import migrate_component
+
+        migrate_component(self.connection, "crawl")
+        migrate_component(self.connection, "sitemap")
 
     def configure_crawl(
         self,

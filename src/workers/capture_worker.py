@@ -149,20 +149,21 @@ def _process_capture_job(
     - Admin requeue re-runs extraction over already-stored HTML, so it targets
       ``scrape_queue``; it performs no network fetch and needs no gate.
     """
-    capture = database.get_capture(capture_id)
+    capture = database.claim_capture(capture_id)
     if capture is None:
-        logger.warning("Capture %s no longer exists; dropping job", capture_id)
-        return
-    if capture.state is not CaptureState.QUEUED:
-        # A redelivery of an already-processed job. Re-rendering would create a
-        # duplicate capture attempt, so treat the terminal state as authoritative.
+        current = database.get_capture(capture_id)
+        if current is None:
+            logger.warning("Capture %s no longer exists; dropping job", capture_id)
+            return
+        # A concurrent worker or an earlier delivery owns this job. Re-rendering
+        # would create a duplicate attempt, so the durable state is authoritative.
         logger.info(
-            "Capture %s is already %s; skipping duplicate delivery", capture_id, capture.state
+            "Capture %s is already %s; skipping duplicate delivery", capture_id, current.state
         )
         return
 
-    # Gates are taken only once the job is confirmed renderable: a skipped or
-    # deleted job never reaches the network and must not consume a crawl turn.
+    # Gates are taken only by the atomic claim winner: a skipped or deleted job
+    # never reaches the network and must not consume a crawl turn.
     with ExitStack() as stack:
         if limiter is not None:
             slot_started = time.monotonic()

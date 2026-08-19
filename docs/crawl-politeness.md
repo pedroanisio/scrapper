@@ -97,16 +97,17 @@ cron ─────► scheduler worker ─────────────
 
 ## The ledger is shared, deliberately
 
-`PostgresCrawlLedger` persists `last_fetched_at` per domain in PostgreSQL. Capture
-workers are separate processes; an in-memory timestamp would pace one worker
-while the fleet as a whole ignored the limit. The ledger is opened per
-operation with `IMMEDIATE` isolation so concurrent workers serialise on it.
+`PostgresCrawlLedger` persists `last_fetched_at` per domain in PostgreSQL.
+Capture workers are separate processes; an in-memory timestamp would pace one
+worker while the fleet as a whole ignored the limit. Each read-modify-write
+operation takes `pg_advisory_xact_lock` keyed by registrable domain, so callers
+for one domain serialize without blocking unrelated domains.
 
 The same PostgreSQL ledger also stores expiring per-domain slot leases. Slot
-acquisition uses an immediate transaction, so separate capture and scheduler
-processes cannot admit more than the configured domain limit. A worker crash
-cannot strand capacity forever: its lease is reclaimed after the configured
-TTL. Compose mounts one `crawl_policy_data` volume into both processes.
+acquisition uses the same domain advisory lock, so separate capture and
+scheduler processes cannot admit more than the configured domain limit. A
+worker crash cannot strand capacity forever: its lease is reclaimed after the
+configured TTL. No shared filesystem volume is involved.
 
 ## Usage
 
@@ -145,10 +146,9 @@ which keeps existing callers working unchanged. A `default_delay` of `0` or a
 ### Site-specific delays
 
 `CrawlPolicy` accepts a `delay_for_domain` callback that overrides the default
-per domain. This is the seam a `robots.txt` `Crawl-delay` directive will plug
-into when issue #2 (robots.txt handling) is implemented — the corpus treats
-robots.txt as the source that *supplies* the crawl delay, so the two features
-are designed to compose.
+per domain. Crawl expansion stores a validated `robots.txt` `Crawl-delay` as a
+domain directive, and both queued and scheduled captures use
+`max(site Crawl-delay, configured delay)`.
 
 ```python
 policy = CrawlPolicy(
@@ -170,9 +170,8 @@ production entrypoints and share the Compose ledger volume.
 | — | — | Turns and expiring slot leases live in the configured PostgreSQL database; there is no separate ledger setting |
 | `CRAWL_SLOT_LEASE_SECONDS` | `120.0` | Crash-recovery lifetime for a slot lease |
 
-The named volume path is created for the non-root `app` user in the runtime
-image. Horizontally scaled workers must mount the same volume on the same host;
-a multi-host fleet would require a distributed ledger instead of SQLite.
+Horizontally scaled workers need only connect to the same PostgreSQL database;
+the advisory locks, turns, directives, and leases are shared across hosts.
 
 ## Testing
 
@@ -188,4 +187,4 @@ a multi-host fleet would require a distributed ledger instead of SQLite.
 ## See also
 
 - [Network policy (SSRF guard)](./network-policy.md) — destination validation.
-- Issue #2, robots.txt handling, is the intended companion to the crawl delay.
+- [Crawling](./crawl.md) — robots policy, canonicalization, and frontier rules.

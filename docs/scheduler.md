@@ -80,13 +80,11 @@ You get a complete, gap-free fetch history; storage tracks *change*, not
 were one-to-one. Scheduled refetching makes that many-to-one, so the constraint
 had to go — otherwise **every unchanged refetch would fail on insert**.
 
-`ensure_schedule_schema()` performs that migration idempotently on both
-backends, preserving all existing rows:
-
-| Backend | Migration |
-|---|---|
-| SQLite | Rebuilds `capture_jobs` without the column constraint (SQLite cannot drop one in place), then re-adds an index on `scrap_id` |
-| PostgreSQL | `ALTER TABLE capture_jobs DROP CONSTRAINT IF EXISTS capture_jobs_scrap_id_key`, then `CREATE INDEX IF NOT EXISTS` |
+The ordered `scheduler` migration component performs this change with
+`ALTER TABLE capture_jobs DROP CONSTRAINT IF EXISTS
+capture_jobs_scrap_id_key`, then creates the non-unique `scrap_id` index. The
+release migration phase runs before workers; `ensure_schedule_schema()` only
+verifies that the exact migration history and tables are present.
 
 ### Relationship to `POST /api/scrape`
 
@@ -308,7 +306,9 @@ schedule_runs      id, schedule_id -> refetch_schedules(id) ON DELETE CASCADE,
 
 These are real constraints of the current implementation, not planned features:
 
-- **SQLite single-worker only.** PostgreSQL coordinates concurrent replicas with leased row claims; SQLite deployments must run exactly one scheduler worker.
+- **One claim per due occurrence.** Concurrent scheduler replicas are safe, but
+  adding replicas does not make one schedule run more frequently; leased row
+  claims allow only one worker to own a due occurrence.
 - **UTC only.** No per-schedule timezone; DST-aligned local cadences are not
   expressible.
 - **No cron extensions.** `@daily`, `L`, `W`, `#`, and seconds-resolution

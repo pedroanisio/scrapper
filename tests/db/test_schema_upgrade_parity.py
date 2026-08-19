@@ -86,6 +86,8 @@ _TABLE_BASELINES: dict[str, frozenset[str]] = {
     "capture_transitions": frozenset(
         {"id", "capture_id", "from_state", "to_state", "occurred_at", "error_code", "message"}
     ),
+    "crawl_leases": frozenset({"domain", "lease_id", "expires_at"}),
+    "crawl_ledger": frozenset({"domain", "last_fetched_at"}),
     "collection_members": frozenset({"id", "collection_id", "scrap_id", "excluded", "added_at"}),
     "collections": frozenset(
         {"id", "name", "description", "scope_kind", "scope_value", "created_at", "updated_at"}
@@ -107,6 +109,7 @@ _TABLE_BASELINES: dict[str, frozenset[str]] = {
     "crawl_urls": frozenset(
         {"id", "crawl_id", "url", "depth", "parent_capture_id", "capture_id", "created_at"}
     ),
+    "domain_directives": frozenset({"domain", "crawl_delay", "updated_at"}),
     "extracted_texts": frozenset({"id", "scrap_id", "text_content"}),
     "extraction_results": frozenset(
         {
@@ -145,6 +148,7 @@ _TABLE_BASELINES: dict[str, frozenset[str]] = {
             "message",
         }
     ),
+    "metric_aggregates": frozenset({"name", "labels", "observation_count", "observation_sum"}),
     "outbox_events": frozenset(
         {"id", "topic", "payload", "attempts", "created_at", "published_at", "last_error"}
     ),
@@ -435,7 +439,9 @@ def test_core_migration_ladder_is_recorded_on_a_fresh_database(
     """A fresh database must record the full ladder, in order."""
     database = new_database()
     with database.connection.cursor() as cursor:
-        cursor.execute("SELECT version, name FROM schema_version ORDER BY version")
+        cursor.execute(
+            "SELECT version, name FROM schema_version WHERE component = 'core' ORDER BY version"
+        )
         applied = [(int(row[0]), str(row[1])) for row in cursor.fetchall()]
 
     expected = [(m.version, m.name) for m in CORE_POSTGRES_MIGRATIONS]

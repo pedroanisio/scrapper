@@ -1,16 +1,16 @@
-"""Postgres binding of the extraction repository contract suite.
+"""PostgreSQL extraction repository contract suite.
 
 Two layers:
 - Plumbing tests with mocked connections (always run): SQL shape, parameter
   passing, error translation.
-- The full behavioral contract against a REAL Postgres (run when
-  PG_CONTRACT_DSN is set): JSONB round-trips, ON CONFLICT semantics,
+- The full behavioral contract against the fixture's real PostgreSQL server:
+  JSONB round-trips, ON CONFLICT semantics,
   FK cascades — things mocks cannot prove.
 """
 
 import itertools
-import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import psycopg
@@ -126,23 +126,15 @@ RULE_SOURCE = make_definition().rule.source
 
 
 # ---------------------------------------------------------------------------
-# Behavioral contract (real Postgres, opt-in)
+# Behavioral contract (real PostgreSQL, mandatory)
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture
-def harness() -> Iterator[RepoHarness]:
-    dsn = os.environ.get("PG_CONTRACT_DSN")
-    if not dsn:
-        pytest.skip("PG_CONTRACT_DSN not set; live Postgres contract run skipped")
-
-    connection = psycopg.connect(dsn, autocommit=True)
-    db = PostgresDB(connection=connection)
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "TRUNCATE extraction_results, extractors, extracted_texts, scraps "
-            "RESTART IDENTITY CASCADE"
-        )
+def harness(new_database: Callable[[], PostgresDB], tmp_path: Path) -> Iterator[RepoHarness]:
+    """Bind the shared contract to an isolated migrated PostgreSQL schema."""
+    del tmp_path
+    db = new_database()
     counter = itertools.count()
 
     def make_scrap() -> int:
@@ -155,8 +147,8 @@ def harness() -> Iterator[RepoHarness]:
         assert db.delete_scrap(scrap_id)
 
     yield RepoHarness(
-        extractors=PostgresExtractorRepository(connection),
-        results=PostgresExtractionResultRepository(connection),
+        extractors=PostgresExtractorRepository(db.connection),
+        results=PostgresExtractionResultRepository(db.connection),
         make_scrap=make_scrap,
         delete_scrap=delete_scrap,
     )
@@ -164,4 +156,4 @@ def harness() -> Iterator[RepoHarness]:
 
 
 class TestPostgresExtractorRepositoryLive(ExtractorRepositoryContract):
-    """Runs the shared contract against a real Postgres when PG_CONTRACT_DSN is set."""
+    """Runs every behavioral contract case against real PostgreSQL."""

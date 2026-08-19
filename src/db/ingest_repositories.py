@@ -36,29 +36,10 @@ class IngestProvenanceRepository:
         self.connection = connection
 
     def create_schema(self) -> None:
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS capture_provenance (
-                    capture_id INTEGER PRIMARY KEY
-                        REFERENCES capture_jobs(id) ON DELETE CASCADE,
-                    source TEXT NOT NULL,
-                    source_job_id TEXT,
-                    source_url TEXT NOT NULL,
-                    ingested_at TIMESTAMPTZ NOT NULL
-                )
-                """
-            )
-            # Idempotency key for webhook redelivery. Partial, because a manual
-            # ingest without an upstream job id has nothing to deduplicate on and
-            # must not collide with other such ingests of the same URL.
-            cursor.execute(
-                """
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_capture_provenance_source_job
-                ON capture_provenance(source, source_job_id, source_url)
-                WHERE source_job_id IS NOT NULL
-                """
-            )
+        """Run the explicit ingestion migration component."""
+        from .schema import migrate_component
+
+        migrate_component(self.connection, "ingest")
 
     def record(
         self,
@@ -121,5 +102,7 @@ def build_ingest_repository(database: Any) -> IngestProvenanceRepository:
 
 
 def ensure_ingest_schema(database: Any) -> None:
-    """Create the provenance table for the adapter's connection (idempotent)."""
-    build_ingest_repository(database).create_schema()
+    """Fail closed unless the ingestion migration component is current."""
+    from .schema import require_component_current
+
+    require_component_current(database.connection, "ingest")

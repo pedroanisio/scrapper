@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scrapper"
-version = "2.2.0"
-description = "A queue-backed web scraping API with pluggable persistence."
+version = "2.3.0"
+description = "A queue-backed web scraping API with PostgreSQL persistence."
 requires-python = ">=3.12"
 dependencies = [
   "aio-pika>=9.4,<10",

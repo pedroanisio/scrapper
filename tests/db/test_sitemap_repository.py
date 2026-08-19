@@ -35,8 +35,10 @@ def _crawl(database: PostgresDB) -> int:
     )
 
 
-def test_sitemap_schema_is_explicit_and_idempotent(postgres_db: PostgresDB) -> None:
-    assert sitemap_schema_exists(postgres_db) is False
+def test_sitemap_schema_is_preinstalled_and_runtime_checks_are_idempotent(
+    postgres_db: PostgresDB,
+) -> None:
+    assert sitemap_schema_exists(postgres_db) is True
     ensure_sitemap_schema(postgres_db)
     ensure_sitemap_schema(postgres_db)
     assert sitemap_schema_exists(postgres_db) is True

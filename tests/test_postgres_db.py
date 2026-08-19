@@ -17,11 +17,11 @@ def make_database() -> tuple[PostgresDB, MagicMock, MagicMock]:
     return database, connection, cursor
 
 
-def test_postgres_connects_and_creates_schema() -> None:
+def test_postgres_connects_without_running_schema_ddl() -> None:
     connection = MagicMock()
     cursor = connection.cursor.return_value.__enter__.return_value
 
-    with patch("src.db.postgres_db.psycopg.connect", return_value=connection) as connect:
+    with patch("src.db.postgres_connection.psycopg.connect", return_value=connection) as connect:
         PostgresDB(
             db_name="scraps",
             user="api",
@@ -38,14 +38,7 @@ def test_postgres_connects_and_creates_schema() -> None:
         port=5433,
         autocommit=True,
     )
-    statements = [call.args[0] for call in cursor.execute.call_args_list]
-    assert any("CREATE TABLE IF NOT EXISTS capture_jobs" in sql for sql in statements)
-    assert any("CREATE TABLE IF NOT EXISTS capture_transitions" in sql for sql in statements)
-    assert any("CREATE TABLE IF NOT EXISTS outbox_events" in sql for sql in statements)
-    assert any("CREATE TABLE IF NOT EXISTS interaction_sessions" in sql for sql in statements)
-    assert any("one_open_interaction_per_capture" in sql for sql in statements)
-    assert any("INSERT INTO capture_jobs" in sql and "SELECT" in sql for sql in statements)
-    assert any("ADD COLUMN IF NOT EXISTS unresolved_resources" in sql for sql in statements)
+    cursor.execute.assert_not_called()
 
 
 def test_postgres_store_scrap_returns_id_or_none() -> None:

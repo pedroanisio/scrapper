@@ -1,7 +1,7 @@
 x-data-environment: &data-environment
   POSTGRES_DB: ${POSTGRES_DB:-scraped_data}
-  POSTGRES_USER: ${POSTGRES_USER:-scrapper}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+  POSTGRES_RUNTIME_USER: ${POSTGRES_RUNTIME_USER:-scrapper_runtime}
+  POSTGRES_RUNTIME_PASSWORD: ${POSTGRES_RUNTIME_PASSWORD:?POSTGRES_RUNTIME_PASSWORD must be set}
   POSTGRES_HOST: db
   POSTGRES_PORT: 5432
   RABBITMQ_URL: amqp://guest:guest@rabbitmq/
@@ -140,6 +140,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       interaction:
         condition: service_healthy
     healthcheck:
@@ -174,6 +176,8 @@ services:
         condition: service_healthy
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
 
@@ -192,6 +196,8 @@ services:
         condition: service_healthy
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
 
@@ -203,6 +209,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
 
@@ -218,6 +226,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       ollama:
         condition: service_started
 
@@ -244,6 +254,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
 
@@ -253,6 +265,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
 
@@ -271,6 +285,26 @@ services:
         condition: service_healthy
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    build:
+      context: .
+      target: final
+    command: ["python", "-m", "src.db.migrate"]
+    restart: "no"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-scraped_data}
+      POSTGRES_RUNTIME_USER: ${POSTGRES_RUNTIME_USER:-scrapper_runtime}
+      POSTGRES_RUNTIME_PASSWORD: ${POSTGRES_RUNTIME_PASSWORD:?POSTGRES_RUNTIME_PASSWORD must be set}
+      POSTGRES_OWNER_USER: ${POSTGRES_OWNER_USER:-scrapper_owner}
+      POSTGRES_OWNER_PASSWORD: ${POSTGRES_OWNER_PASSWORD:?POSTGRES_OWNER_PASSWORD must be set}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+    depends_on:
+      db:
+        condition: service_healthy
 
   db:
     # pgvector's image is stock PostgreSQL 16 plus the vector extension, so the
@@ -286,8 +320,8 @@ services:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-scraped_data}
-      POSTGRES_USER: ${POSTGRES_USER:-scrapper}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_USER: ${POSTGRES_OWNER_USER:-scrapper_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:?POSTGRES_OWNER_PASSWORD must be set}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

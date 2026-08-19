@@ -31,14 +31,14 @@ def test_scheduler_guide_documents_revalidation_and_worker_safety() -> None:
         "304 Not Modified",
         "FOR UPDATE SKIP LOCKED",
         "SCHEDULER_CLAIM_LEASE_SECONDS",
-        "exactly one scheduler worker",
+        "Multiple scheduler workers are supported",
         "max(site Crawl-delay, configured delay)",
     ):
         assert term in scheduler
 
 
 def test_upgrade_note_documents_forward_only_schema_and_rollback() -> None:
-    migration = _read("docs/migrations/unreleased-http-revalidation-and-leases.md")
+    migration = _read("docs/migrations/2.3.0-runtime-integrity.md")
 
     for term in (
         "schema_version",
@@ -48,7 +48,7 @@ def test_upgrade_note_documents_forward_only_schema_and_rollback() -> None:
         "claim_token",
         "claimed_until",
         "PostgreSQL",
-        "SQLite",
+        "POSTGRES_RUNTIME_PASSWORD",
         "Rollback",
     ):
         assert term in migration
@@ -72,7 +72,7 @@ def test_readme_aligns_usage_configuration_and_upgrade_guidance() -> None:
         "dependency readiness",
         "JSON",
         "SCHEDULER_CLAIM_LEASE_SECONDS",
-        "unreleased-http-revalidation-and-leases.md",
+        "2.3.0-runtime-integrity.md",
     ):
         assert term in readme
     assert "in the separate single-replica scheduler worker" not in readme
@@ -90,8 +90,8 @@ def test_mcp_guide_documents_validator_metadata_and_security_scope() -> None:
         "http_status",
         "etag",
         "last_modified",
-        "PostgreSQL supports multiple scheduler workers",
-        "SQLite",
+        "Multiple scheduler",
+        "FOR UPDATE SKIP LOCKED",
         "server-side hardening",
         "contextual",
     ):
@@ -105,7 +105,7 @@ def test_mcp_guide_documents_extractor_mutation_parity_and_consequences() -> Non
         "create_extractor",
         "update_extractor",
         "delete_extractor",
-        "thirty-four tools",
+        "thirty-six tools",
         "cascade",
     ):
         assert term in guide

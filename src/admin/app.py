@@ -10,43 +10,27 @@ from typing import Any
 
 from flask import (
     Flask,
-    abort,
     current_app,
-    flash,
     g,
-    redirect,
-    render_template,
     request,
-    url_for,
 )
 from flask import (
     Response as FlaskResponse,
 )
-from werkzeug.wrappers import Response
 
+from src.admin.capture_routes import register_capture_routes
+from src.admin.collection_routes import register_collection_routes
+from src.admin.crawl_routes import register_crawl_routes
+from src.admin.extractor_routes import register_extractor_routes
 from src.admin.maintenance import register_maintenance_routes
-from src.application.collection import (
-    CollectionNotFound,
-    add_capture_to_collection,
-    exclude_capture_from_collection,
-    remove_capture_from_collection,
-    resolve_collection_request,
-)
-from src.application.crawl import resolve_crawl_request, start_crawl
+from src.admin.schedule_routes import register_schedule_routes
+from src.admin.scrap_routes import register_scrap_routes
 from src.application.extraction import (
-    CaptureNotFound,
     DatabaseCaptureReader,
     ExtractionService,
-    ExtractorNotFound,
 )
-from src.application.extraction.use_cases import (
-    ImportConflictError,
-    UnsupportedBundleFormat,
-)
-from src.application.rag_use_cases import RetrievalUnavailable, index_status, semantic_search
 from src.config import configure_logging, settings
 from src.db.collection_repositories import (
-    DuplicateCollectionName,
     PostgresCollectionRepository,
     build_collection_repository,
     ensure_collection_schema,
@@ -58,22 +42,16 @@ from src.db.crawl_repositories import (
 )
 from src.db.database import IDatabase
 from src.db.factory import DatabaseFactory
-from src.db.markdown_repositories import build_markdown_repository
 from src.db.schedule_repositories import (
-    DuplicateSchedule,
     PostgresScheduleRepository,
     build_schedule_repository,
     ensure_schedule_schema,
 )
 from src.domain.capture_job import CaptureState
-from src.domain.collection import InvalidCollection
-from src.domain.crawl_job import CrawlJob, CrawlState, InvalidCrawlTransition
+from src.domain.crawl_job import CrawlJob, CrawlState
 from src.domain.extraction.model import (
     DuplicateExtractorName,
-    InvalidHxlRule,
-    InvalidUrlScope,
 )
-from src.domain.schedule import InvalidCronExpression, RefetchSchedule
 from src.services.embeddings import OllamaEmbedder
 from src.services.evidence_store import EvidenceSink, build_evidence_store
 
@@ -126,130 +104,6 @@ def get_collection_repository() -> PostgresCollectionRepository:
     database = get_db()
     ensure_collection_schema(database)
     return build_collection_repository(database)
-
-
-def _register_collection_routes(app: Flask) -> None:
-    """Register collection browsing and membership-edit routes."""
-
-    def _scrap_id_from_form() -> int:
-        raw = request.form.get("scrap_id", "").strip()
-        if not raw.isdigit():
-            raise ValueError("scrap_id must be numeric")
-        return int(raw)
-
-    @app.get("/collections")
-    def collections_list() -> str:
-        repository = get_collection_repository()
-        rows = []
-        for collection in repository.list_all():
-            assert collection.id is not None
-            rows.append(
-                {
-                    "collection": collection,
-                    "kind": repository.membership_kind(collection.id),
-                    "member_count": repository.count_members(collection.id),
-                }
-            )
-        return render_template("collections.html", rows=rows)
-
-    @app.route("/collections/new", methods=["GET", "POST"])
-    def collection_new() -> str | Response:
-        if request.method == "POST":
-            name = request.form.get("name", "")
-            description = request.form.get("description", "").strip() or None
-            scope_kind = request.form.get("scope_kind", "").strip() or None
-            scope_value = request.form.get("scope_value", "").strip() or None
-            values = {
-                "name": name,
-                "description": description or "",
-                "scope_kind": scope_kind or "",
-                "scope_value": scope_value or "",
-            }
-            try:
-                scope = resolve_collection_request(scope_kind=scope_kind, scope_value=scope_value)
-                created = get_collection_repository().add(
-                    name=name, description=description, scope=scope
-                )
-            except DuplicateCollectionName as exc:
-                return render_template(
-                    "collection_form.html",
-                    error=f"collection name already in use: {exc}",
-                    values=values,
-                )
-            except (InvalidCollection, ValueError) as exc:
-                return render_template("collection_form.html", error=str(exc), values=values)
-            flash(f"Collection '{created.name}' created.", "success")
-            return redirect(url_for("collection_detail", collection_id=created.id))
-        return render_template("collection_form.html", error=None, values={})
-
-    @app.get("/collections/<int:collection_id>")
-    def collection_detail(collection_id: int) -> str:
-        repository = get_collection_repository()
-        collection = repository.get(collection_id)
-        if collection is None:
-            abort(404)
-        return render_template(
-            "collection_detail.html",
-            collection=collection,
-            kind=repository.membership_kind(collection_id),
-            members=repository.list_members(collection_id),
-        )
-
-    @app.post("/collections/<int:collection_id>/pin")
-    def collection_pin(collection_id: int) -> Response:
-        repository = get_collection_repository()
-        try:
-            add_capture_to_collection(
-                collection_id,
-                _scrap_id_from_form(),
-                store=repository,
-                captures=get_db(),
-            )
-            flash("Capture pinned.", "success")
-        except CollectionNotFound:
-            abort(404)
-        except ValueError as exc:
-            flash(str(exc), "error")
-        return redirect(url_for("collection_detail", collection_id=collection_id))
-
-    @app.post("/collections/<int:collection_id>/exclude")
-    def collection_exclude(collection_id: int) -> Response:
-        repository = get_collection_repository()
-        try:
-            exclude_capture_from_collection(
-                collection_id,
-                _scrap_id_from_form(),
-                store=repository,
-                captures=get_db(),
-            )
-            flash("Capture excluded.", "success")
-        except CollectionNotFound:
-            abort(404)
-        except ValueError as exc:
-            flash(str(exc), "error")
-        return redirect(url_for("collection_detail", collection_id=collection_id))
-
-    @app.post("/collections/<int:collection_id>/clear")
-    def collection_clear(collection_id: int) -> Response:
-        repository = get_collection_repository()
-        try:
-            cleared = remove_capture_from_collection(
-                collection_id, _scrap_id_from_form(), store=repository
-            )
-        except CollectionNotFound:
-            abort(404)
-        except ValueError as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("collection_detail", collection_id=collection_id))
-        flash("Edit cleared." if cleared else "No hand edit to clear.", "success")
-        return redirect(url_for("collection_detail", collection_id=collection_id))
-
-    @app.post("/collections/<int:collection_id>/delete")
-    def collection_delete(collection_id: int) -> Response:
-        if not get_collection_repository().delete(collection_id):
-            abort(404)
-        flash("Collection deleted.", "success")
-        return redirect(url_for("collections_list"))
 
 
 CRAWL_CAPTURE_PAGE_SIZE = 200
@@ -503,652 +357,6 @@ def _scrap_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def _register_scrap_routes(app: Flask) -> None:
-    """Register database lifecycle, dashboard, and stored-capture routes."""
-
-    @app.teardown_appcontext
-    def close_db(exception: BaseException | None) -> None:
-        db = g.pop("db", None)
-        if db is not None:
-            db.close()
-
-    @app.get("/")
-    def dashboard() -> str:
-        db = get_db()
-        total = db.count_scraps()
-        extracted = db.count_extracted_texts()
-        return render_template(
-            "dashboard.html",
-            total=total,
-            extracted=extracted,
-            missing=total - extracted,
-            recent=db.list_scrap_summaries(page=1, per_page=10),
-        )
-
-    @app.get("/search")
-    def semantic_search_page() -> str:
-        """Search captured pages by meaning, showing citable passages.
-
-        An unavailable index is explained on the page rather than raised: this
-        is the surface an operator uses to find out *whether* retrieval works,
-        so a 500 would answer the question with a stack trace.
-        """
-        query = request.args.get("q", "").strip()
-        database = get_db()
-        embedder = get_embedder()
-        status = index_status(database, embedder=embedder)  # type: ignore[arg-type]
-        hits: list[object] = []
-        error: str | None = None
-        if query:
-            try:
-                hits = list(
-                    semantic_search(
-                        query,
-                        database=database,
-                        embedder=embedder,  # type: ignore[arg-type]
-                        limit=20,
-                    )
-                )
-            except RetrievalUnavailable as exc:
-                error = str(exc)
-            except ValueError as exc:
-                error = str(exc)
-        return render_template(
-            "rag_search.html", query=query, hits=hits, status=status, error=error
-        )
-
-    @app.get("/scraps")
-    def scraps() -> str:
-        query = request.args.get("q", "").strip() or None
-        page = max(request.args.get("page", 1, type=int) or 1, 1)
-        per_page = 20
-        db = get_db()
-        total = db.count_scraps(query)
-        return render_template(
-            "scraps.html",
-            rows=db.list_scrap_summaries(page=page, per_page=per_page, url_contains=query),
-            total=total,
-            page=page,
-            pages=max(-(-total // per_page), 1),
-            query=query or "",
-        )
-
-    @app.get("/scraps/<int:scrap_id>")
-    def scrap_detail(scrap_id: int) -> str:
-        db = get_db()
-        row = db.get_scrap_by_id(scrap_id)
-        if row is None:
-            abort(404)
-        scrap = _scrap_to_dict(row)
-        scrap["content_preview"] = scrap["content"][:CONTENT_PREVIEW_CHARS]
-        scrap["content_truncated"] = len(scrap["content"]) > CONTENT_PREVIEW_CHARS
-        capture = db.get_capture_for_scrap(scrap_id)
-        service = get_extraction_service()
-        results = {
-            result.extractor_id: result for result in service.list_results_for_capture(scrap_id)
-        }
-        extractor_rows = [
-            {"extractor": definition, "result": results.get(definition.id or 0)}
-            for definition in service.list_matching_extractors(scrap["url"])
-        ]
-        return render_template(
-            "scrap_detail.html",
-            scrap=scrap,
-            text=db.get_extracted_text(scrap_id),
-            markdown=build_markdown_repository(db).get(scrap_id),
-            capture=capture,
-            transitions=db.get_capture_transitions(capture.id) if capture else [],
-            extractor_rows=extractor_rows,
-            screenshot_url=get_evidence_store().presigned_url(
-                capture.screenshot_key if capture else None
-            ),
-        )
-
-    @app.get("/scraps/<int:scrap_id>/download/html")
-    def download_html(scrap_id: int) -> FlaskResponse:
-        content = get_db().get_html_content(scrap_id)
-        if content is None:
-            abort(404)
-        return FlaskResponse(
-            content,
-            mimetype="text/html",
-            headers={"Content-Disposition": f"attachment; filename=scrap-{scrap_id}.html"},
-        )
-
-    @app.get("/scraps/<int:scrap_id>/download/text")
-    def download_text(scrap_id: int) -> FlaskResponse:
-        text = get_db().get_extracted_text(scrap_id)
-        if text is None:
-            abort(404)
-        return FlaskResponse(
-            text,
-            mimetype="text/plain",
-            headers={"Content-Disposition": f"attachment; filename=scrap-{scrap_id}.txt"},
-        )
-
-    @app.get("/scraps/<int:scrap_id>/download/markdown")
-    def download_markdown(scrap_id: int) -> FlaskResponse:
-        """Serve the structured rendering, or 404 when it was never generated."""
-        markdown = build_markdown_repository(get_db()).get(scrap_id)
-        if markdown is None:
-            abort(404)
-        return FlaskResponse(
-            markdown,
-            mimetype="text/markdown",
-            headers={"Content-Disposition": f"attachment; filename=scrap-{scrap_id}.md"},
-        )
-
-    @app.get("/scraps/<int:scrap_id>/extractions/<int:extractor_id>/download")
-    def download_extraction(scrap_id: int, extractor_id: int) -> FlaskResponse:
-        service = get_extraction_service()
-        stored = service.list_results_for_capture(scrap_id)
-        result = next((r for r in stored if r.extractor_id == extractor_id), None)
-        if result is None:
-            abort(404)
-        try:
-            extractor_name = service.get_extractor(extractor_id).name
-        except ExtractorNotFound:
-            extractor_name = None
-        payload = {
-            "scrap_id": result.scrap_id,
-            "extractor_id": result.extractor_id,
-            "extractor_name": extractor_name,
-            "rule_hash": result.rule_hash,
-            "created_at": str(result.created_at) if result.created_at else None,
-            "records": result.records,
-            "errors": result.errors,
-            "dropped": result.dropped,
-        }
-        return FlaskResponse(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            mimetype="application/json",
-            headers={
-                "Content-Disposition": (
-                    f"attachment; filename=scrap-{scrap_id}-extractor-{extractor_id}.json"
-                )
-            },
-        )
-
-    @app.post("/scraps/<int:scrap_id>/delete")
-    def delete_scrap(scrap_id: int) -> Response:
-        if get_db().delete_scrap(scrap_id):
-            flash(f"Scrap {scrap_id} and its extracted text were deleted.", "success")
-        else:
-            flash(f"Scrap {scrap_id} was not found.", "error")
-        return redirect(url_for("scraps"))
-
-    @app.post("/scraps/<int:scrap_id>/requeue")
-    def requeue_scrap(scrap_id: int) -> Response:
-        db = get_db()
-        if db.get_scrap_by_id(scrap_id) is None:
-            abort(404)
-        try:
-            event_id = db.enqueue_extraction(scrap_id)
-            if event_id is None:
-                raise LookupError("Capture record is missing")
-            flash(
-                f"Scrap {scrap_id} durably queued for text extraction (outbox #{event_id}).",
-                "success",
-            )
-        except Exception:
-            logger.exception("Failed to persist extraction request for scrap %s", scrap_id)
-            flash("Could not persist the extraction request — nothing was queued.", "error")
-        return redirect(url_for("scrap_detail", scrap_id=scrap_id))
-
-
-def _register_extractor_routes(app: Flask) -> None:
-    """Register extractor CRUD, portability, result, and dry-run routes."""
-
-    @app.get("/extractors")
-    def extractors_list() -> str:
-        return render_template(
-            "extractors.html", extractors=get_extraction_service().list_extractors()
-        )
-
-    @app.get("/extractors/export")
-    def extractors_export() -> FlaskResponse:
-        bundle = get_extraction_service().export_all_extractors()
-        stamp = str(bundle.get("exported_at", ""))[:10].replace("-", "")
-        return _bundle_download(bundle, f"scrapper-extractors-{stamp}.json")
-
-    @app.get("/extractors/<int:extractor_id>/export")
-    def extractor_export(extractor_id: int) -> FlaskResponse | Response:
-        try:
-            bundle = get_extraction_service().export_extractor(extractor_id)
-        except ExtractorNotFound:
-            abort(404)
-        name = bundle["extractors"][0]["name"]
-        return _bundle_download(bundle, f"scrapper-extractor-{name}.json")
-
-    @app.route("/extractors/import", methods=["GET", "POST"])
-    def extractors_import() -> str | Response:
-        if request.method == "GET":
-            return render_template("extractor_import.html", report=None, error=None)
-        upload = request.files.get("bundle")
-        if upload is None or not upload.filename:
-            return render_template(
-                "extractor_import.html", report=None, error="Choose a bundle file to import."
-            )
-        on_conflict = request.form.get("on_conflict", "skip")
-        dry_run = request.form.get("dry_run") == "on"
-        try:
-            bundle = json.loads(upload.read().decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            return render_template(
-                "extractor_import.html", report=None, error=f"Not valid JSON: {exc}"
-            )
-        try:
-            report = get_extraction_service().import_extractors(
-                bundle, on_conflict=on_conflict, dry_run=dry_run
-            )
-        except (
-            UnsupportedBundleFormat,
-            ImportConflictError,
-            InvalidHxlRule,
-            InvalidUrlScope,
-            DuplicateExtractorName,
-            ValueError,
-        ) as exc:
-            return render_template("extractor_import.html", report=None, error=_form_error(exc))
-        if not dry_run:
-            flash(
-                f"Imported: {report['created']} created, {report['replaced']} replaced, "
-                f"{report['skipped']} skipped.",
-                "success",
-            )
-        return render_template("extractor_import.html", report=report, error=None)
-
-    @app.route("/extractors/new", methods=["GET", "POST"])
-    def extractor_new() -> str | Response:
-        if request.method == "GET":
-            return render_template("extractor_form.html", definition=None, values={}, error=None)
-        values = _extractor_form_values()
-        try:
-            definition = get_extraction_service().create_extractor(
-                name=values["name"],
-                scope_kind=values["scope_kind"],
-                scope_value=values["scope_value"],
-                rule_source=values["rule_source"],
-            )
-        except (InvalidHxlRule, InvalidUrlScope, DuplicateExtractorName, ValueError) as exc:
-            return render_template(
-                "extractor_form.html", definition=None, values=values, error=_form_error(exc)
-            )
-        flash(f"Extractor “{definition.name}” created.", "success")
-        return redirect(url_for("extractors_list"))
-
-    @app.route("/extractors/<int:extractor_id>/edit", methods=["GET", "POST"])
-    def extractor_edit(extractor_id: int) -> str | Response:
-        service = get_extraction_service()
-        try:
-            definition = service.get_extractor(extractor_id)
-        except ExtractorNotFound:
-            abort(404)
-        if request.method == "GET":
-            values = {
-                "name": definition.name,
-                "scope_kind": definition.scope.kind.value,
-                "scope_value": definition.scope.value,
-                "rule_source": definition.rule.source,
-            }
-            return render_template(
-                "extractor_form.html", definition=definition, values=values, error=None
-            )
-        values = _extractor_form_values()
-        try:
-            service.update_extractor(
-                extractor_id,
-                name=values["name"],
-                scope_kind=values["scope_kind"],
-                scope_value=values["scope_value"],
-                rule_source=values["rule_source"],
-            )
-        except (InvalidHxlRule, InvalidUrlScope, DuplicateExtractorName, ValueError) as exc:
-            return render_template(
-                "extractor_form.html",
-                definition=definition,
-                values=values,
-                error=_form_error(exc),
-            )
-        flash(f"Extractor “{values['name']}” updated.", "success")
-        return redirect(url_for("extractors_list"))
-
-    @app.post("/extractors/<int:extractor_id>/toggle")
-    def extractor_toggle(extractor_id: int) -> Response:
-        service = get_extraction_service()
-        try:
-            definition = service.get_extractor(extractor_id)
-            service.update_extractor(extractor_id, enabled=not definition.enabled)
-        except ExtractorNotFound:
-            abort(404)
-        state = "disabled" if definition.enabled else "enabled"
-        flash(f"Extractor “{definition.name}” {state}.", "success")
-        return redirect(url_for("extractors_list"))
-
-    @app.post("/extractors/<int:extractor_id>/delete")
-    def extractor_delete(extractor_id: int) -> Response:
-        service = get_extraction_service()
-        try:
-            service.delete_extractor(extractor_id)
-        except ExtractorNotFound:
-            abort(404)
-        flash(f"Extractor #{extractor_id} and its stored results were deleted.", "success")
-        return redirect(url_for("extractors_list"))
-
-    @app.route("/extractors/<int:extractor_id>/test", methods=["GET", "POST"])
-    def extractor_test(extractor_id: int) -> str:
-        service = get_extraction_service()
-        try:
-            definition = service.get_extractor(extractor_id)
-        except ExtractorNotFound:
-            abort(404)
-        outcome, error, records_json = None, None, None
-        content_id = request.form.get("content_id", type=int)
-        if request.method == "POST":
-            if content_id is None:
-                error = "capture not found: a numeric content_id is required"
-            else:
-                try:
-                    outcome = service.test_extractor(extractor_id, content_id=content_id)
-                    records_json = json.dumps(outcome.records, ensure_ascii=False, indent=2)
-                except CaptureNotFound as exc:
-                    error = str(exc)
-        return render_template(
-            "extractor_test.html",
-            definition=definition,
-            recent=get_db().list_scrap_summaries(page=1, per_page=15),
-            outcome=outcome,
-            records_json=records_json,
-            error=error,
-            content_id=content_id,
-        )
-
-
-def _register_capture_workflow_routes(app: Flask) -> None:
-    """Register capture submission, status, and human-interaction routes."""
-
-    @app.route("/scrape", methods=["GET", "POST"])
-    def scrape_new() -> str | Response:
-        if request.method == "POST":
-            url = request.form.get("url", "").strip()
-            if not url:
-                flash("A URL is required.", "error")
-            else:
-                status, detail, capture_id = submit_scrape(url)
-                if status < 300:
-                    flash(detail, "success")
-                    if capture_id is not None:
-                        return redirect(url_for("capture_status", capture_id=capture_id))
-                    return redirect(url_for("scraps"))
-                flash(f"[{status}] {detail}", "error")
-            return redirect(url_for("scrape_new"))
-        return render_template("scrape_new.html")
-
-    @app.get("/captures/<int:capture_id>")
-    def capture_status(capture_id: int) -> str:
-        """Show queue progress and operator actions for one capture workflow."""
-        capture = get_db().get_capture(capture_id)
-        if capture is None:
-            abort(404)
-        interaction = get_db().get_open_interaction_session(capture_id)
-        return render_template(
-            "capture_status.html",
-            capture=capture,
-            interaction=interaction,
-            viewer_url=None,
-            screenshot_url=get_evidence_store().presigned_url(capture.screenshot_key),
-        )
-
-    @app.post("/captures/<int:capture_id>/interaction")
-    def capture_interaction_start(capture_id: int) -> str | Response:
-        """Provision noVNC and show its viewer URL exactly once."""
-        capture = get_db().get_capture(capture_id)
-        if capture is None:
-            abort(404)
-        status_code, payload = request_capture_interaction(capture_id)
-        if status_code >= 300:
-            flash(f"[{status_code}] {_api_detail(payload.get('detail'))}", "error")
-            return redirect(url_for("capture_status", capture_id=capture_id))
-        interaction = get_db().get_interaction_session(str(payload.get("session_id", "")))
-        return render_template(
-            "capture_status.html",
-            capture=get_db().get_capture(capture_id) or capture,
-            interaction=interaction or payload,
-            viewer_url=payload.get("viewer_url"),
-        )
-
-    @app.post("/captures/<int:capture_id>/interaction/<session_id>/resolve")
-    def capture_interaction_resolve(capture_id: int, session_id: str) -> Response:
-        status_code, payload = resolve_capture_interaction(session_id)
-        if status_code >= 300:
-            flash(f"[{status_code}] {_api_detail(payload.get('detail'))}", "error")
-            return redirect(url_for("capture_status", capture_id=capture_id))
-        flash("Visible page imported; extraction is queued.", "success")
-        content_id = payload.get("content_id")
-        if isinstance(content_id, int):
-            return redirect(url_for("scrap_detail", scrap_id=content_id))
-        return redirect(url_for("capture_status", capture_id=capture_id))
-
-    @app.post("/captures/<int:capture_id>/interaction/<session_id>/cancel")
-    def capture_interaction_cancel(capture_id: int, session_id: str) -> Response:
-        status_code, payload = cancel_capture_interaction(session_id)
-        category = "success" if status_code < 300 else "error"
-        detail = (
-            "Interaction cancelled." if status_code < 300 else _api_detail(payload.get("detail"))
-        )
-        flash(detail, category)
-        return redirect(url_for("capture_status", capture_id=capture_id))
-
-
-def _register_schedule_routes(app: Flask) -> None:
-    """Register recurring-refetch schedule routes."""
-
-    @app.get("/schedules")
-    def schedules_list() -> str:
-        repository = get_schedule_repository()
-        return render_template("schedules.html", schedules=repository.list_all())
-
-    @app.route("/schedules/new", methods=["GET", "POST"])
-    def schedule_new() -> str | Response:
-        if request.method == "POST":
-            url = request.form.get("url", "").strip()
-            cron = request.form.get("cron", "").strip()
-            try:
-                schedule = RefetchSchedule.create(url=url, cron=cron, now=datetime.now(UTC))
-            except (InvalidCronExpression, ValueError) as exc:
-                # Re-render with the submitted values so nothing is retyped.
-                return render_template(
-                    "schedule_form.html",
-                    presets=CRON_PRESETS,
-                    error=str(exc),
-                    values={"url": url, "cron": cron},
-                )
-            try:
-                get_schedule_repository().add(schedule)
-            except DuplicateSchedule as exc:
-                flash(str(exc), "error")
-                return redirect(url_for("schedule_new"))
-            flash(f"Scheduled {schedule.url} — next run {schedule.next_run_at}.", "success")
-            return redirect(url_for("schedules_list"))
-        return render_template("schedule_form.html", presets=CRON_PRESETS, values={})
-
-    @app.route("/schedules/<int:schedule_id>/edit", methods=["GET", "POST"])
-    def schedule_edit(schedule_id: int) -> str | Response:
-        repository = get_schedule_repository()
-        schedule = repository.get(schedule_id)
-        if schedule is None:
-            abort(404)
-
-        error: str | None = None
-        if request.method == "POST":
-            cron = request.form.get("cron", "").strip()
-            try:
-                updated = schedule.with_cron(cron, now=datetime.now(UTC))
-            except (InvalidCronExpression, ValueError) as exc:
-                error = str(exc)
-            else:
-                repository.save(updated)
-                flash(f"Cadence updated to “{cron}”.", "success")
-                return redirect(url_for("schedules_list"))
-
-        return render_template(
-            "schedule_form.html",
-            presets=CRON_PRESETS,
-            schedule=schedule,
-            error=error,
-            values={"url": schedule.url, "cron": str(schedule.cron)},
-            runs=repository.list_runs(schedule_id, SCHEDULE_RUN_HISTORY_LIMIT),
-        )
-
-    @app.post("/schedules/<int:schedule_id>/toggle")
-    def schedule_toggle(schedule_id: int) -> Response:
-        repository = get_schedule_repository()
-        schedule = repository.get(schedule_id)
-        if schedule is None:
-            abort(404)
-        # Resuming re-arms from now, so a long pause never fires a backlog.
-        updated = schedule.disable() if schedule.enabled else schedule.enable(now=datetime.now(UTC))
-        repository.save(updated)
-        flash(
-            f"Schedule #{schedule_id} {'paused' if schedule.enabled else 'resumed'}.",
-            "success",
-        )
-        return redirect(url_for("schedules_list"))
-
-    @app.post("/schedules/<int:schedule_id>/delete")
-    def schedule_delete(schedule_id: int) -> Response:
-        repository = get_schedule_repository()
-        if not repository.delete(schedule_id):
-            abort(404)
-        flash(f"Schedule #{schedule_id} and its run history were deleted.", "success")
-        return redirect(url_for("schedules_list"))
-
-
-def _register_crawl_routes(app: Flask) -> None:
-    """Register depth-bounded crawl routes."""
-
-    @app.get("/crawls")
-    def crawls_list() -> str:
-        repository = get_crawl_repository()
-        # A running crawl parked on a challenge looks identical to a healthy
-        # one from the index; the count is what makes it actionable here
-        # instead of only on the detail page.
-        return render_template(
-            "crawls.html",
-            crawls=repository.list_all(),
-            awaiting_human=repository.awaiting_human_counts(),
-        )
-
-    @app.route("/crawls/new", methods=["GET", "POST"])
-    def crawl_new() -> str | Response:
-        limits = {
-            "max_depth_limit": settings.crawl_max_depth_limit,
-            "default_max_pages": settings.crawl_default_max_pages,
-            "max_pages_limit": settings.crawl_max_pages_limit,
-        }
-        if request.method == "POST":
-            seed_url = request.form.get("seed_url", "").strip()
-            depth_raw = request.form.get("max_depth", "").strip()
-            pages_raw = request.form.get("max_pages", "").strip()
-            scope_kind = request.form.get("scope_kind", "").strip() or None
-            scope_value = request.form.get("scope_value", "").strip() or None
-            respect_robots = "respect_robots" in request.form
-            values = {
-                "seed_url": seed_url,
-                "max_depth": depth_raw,
-                "max_pages": pages_raw,
-                "scope_kind": scope_kind or "",
-                "scope_value": scope_value or "",
-                "respect_robots": respect_robots,
-            }
-            try:
-                max_depth = int(depth_raw)
-                max_pages = int(pages_raw) if pages_raw else None
-            except ValueError:
-                return render_template(
-                    "crawl_form.html",
-                    limits=limits,
-                    error="max_depth and max_pages must be whole numbers",
-                    values=values,
-                )
-            try:
-                scope, pages = resolve_crawl_request(
-                    seed_url=seed_url,
-                    max_depth=max_depth,
-                    scope_kind=scope_kind,
-                    scope_value=scope_value,
-                    max_pages=max_pages,
-                    max_depth_limit=settings.crawl_max_depth_limit,
-                    default_max_pages=settings.crawl_default_max_pages,
-                    max_pages_limit=settings.crawl_max_pages_limit,
-                )
-            except ValueError as exc:
-                return render_template(
-                    "crawl_form.html", limits=limits, error=str(exc), values=values
-                )
-            database = get_db()
-            crawl, _ = start_crawl(
-                seed_url=seed_url,
-                max_depth=max_depth,
-                scope=scope,
-                max_pages=pages,
-                database=database,
-                crawl_repo=get_crawl_repository(),
-                respect_robots=respect_robots,
-            )
-            flash(f"Started crawl #{crawl.id} from {seed_url}.", "success")
-            return redirect(url_for("crawl_detail", crawl_id=crawl.id))
-        return render_template(
-            "crawl_form.html",
-            limits=limits,
-            values={"respect_robots": settings.crawl_respect_robots},
-        )
-
-    @app.get("/crawls/<int:crawl_id>")
-    def crawl_detail(crawl_id: int) -> str:
-        repository = get_crawl_repository()
-        crawl = repository.get(crawl_id)
-        if crawl is None:
-            abort(404)
-        page = max(request.args.get("page", 1, type=int) or 1, 1)
-        urls_total = repository.count_urls(crawl_id)
-        state_counts = repository.state_counts(crawl_id)
-        stalled = _crawl_is_stalled(
-            crawl,
-            state_counts,
-            frontier_exhausted=repository.frontier_is_exhausted(
-                crawl_id, crawl.max_depth, crawl.max_pages
-            ),
-        )
-        return render_template(
-            "crawl_detail.html",
-            crawl=crawl,
-            urls_total=urls_total,
-            state_counts=state_counts,
-            stalled=stalled,
-            # Named so the banner can link straight to the resolution UI.
-            blocked_captures=(
-                repository.list_blocked_captures(crawl_id) if stalled == "awaiting_human" else []
-            ),
-            captures=repository.list_captures(crawl_id, page, CRAWL_CAPTURE_PAGE_SIZE),
-            page=page,
-            pages=max(-(-urls_total // CRAWL_CAPTURE_PAGE_SIZE), 1),
-        )
-
-    @app.post("/crawls/<int:crawl_id>/cancel")
-    def crawl_cancel(crawl_id: int) -> Response:
-        repository = get_crawl_repository()
-        if repository.get(crawl_id) is None:
-            abort(404)
-        try:
-            repository.set_state(crawl_id, CrawlState.CANCELLED)
-        except InvalidCrawlTransition:
-            flash(f"Crawl #{crawl_id} is already finished.", "error")
-            return redirect(url_for("crawl_detail", crawl_id=crawl_id))
-        flash(f"Crawl #{crawl_id} cancelled; queued captures still finish.", "success")
-        return redirect(url_for("crawl_detail", crawl_id=crawl_id))
-
-
 def create_app() -> Flask:
     """Assemble the admin application while preserving route registration order."""
     configure_logging(settings.log_level)
@@ -1157,12 +365,51 @@ def create_app() -> Flask:
     app.jinja_env.filters["timeago"] = _format_timestamp
     app.jinja_env.filters["compact"] = _format_size
 
-    _register_scrap_routes(app)
-    _register_extractor_routes(app)
-    _register_capture_workflow_routes(app)
-    _register_schedule_routes(app)
-    _register_crawl_routes(app)
-    _register_collection_routes(app)
+    register_scrap_routes(
+        app,
+        database_provider=get_db,
+        embedder_provider=get_embedder,
+        evidence_store_provider=get_evidence_store,
+        extraction_service_provider=get_extraction_service,
+        scrap_to_dict=_scrap_to_dict,
+        content_preview_chars=CONTENT_PREVIEW_CHARS,
+    )
+    register_extractor_routes(
+        app,
+        extraction_service_provider=get_extraction_service,
+        database_provider=get_db,
+        form_values=_extractor_form_values,
+        form_error=_form_error,
+        bundle_download=_bundle_download,
+    )
+    register_capture_routes(
+        app,
+        database_provider=get_db,
+        evidence_store_provider=get_evidence_store,
+        submitter=lambda url: submit_scrape(url),
+        request_interaction=lambda capture_id: request_capture_interaction(capture_id),
+        resolve_interaction=lambda session_id: resolve_capture_interaction(session_id),
+        cancel_interaction=lambda session_id: cancel_capture_interaction(session_id),
+        api_detail=_api_detail,
+    )
+    register_schedule_routes(
+        app,
+        repository_provider=get_schedule_repository,
+        cron_presets=CRON_PRESETS,
+        run_history_limit=SCHEDULE_RUN_HISTORY_LIMIT,
+    )
+    register_crawl_routes(
+        app,
+        repository_provider=get_crawl_repository,
+        database_provider=get_db,
+        stall_classifier=_crawl_is_stalled,
+        page_size_provider=lambda: CRAWL_CAPTURE_PAGE_SIZE,
+    )
+    register_collection_routes(
+        app,
+        collection_repository_provider=get_collection_repository,
+        database_provider=get_db,
+    )
     register_maintenance_routes(app, get_db)
     return app
 

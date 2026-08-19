@@ -65,14 +65,12 @@ class TestSchema:
         assert rag_schema_exists(database) is True
         database.close()
 
-    def test_absence_is_reported_without_creating_anything(
+    def test_probe_observes_the_preinstalled_schema_without_creating_anything(
         self, new_database: Callable[[], PostgresDB]
     ) -> None:
         database = new_database()
 
-        # The extraction worker checks this on every capture; a probe that
-        # created the schema would make the check meaningless.
-        assert rag_schema_exists(database) is False
+        assert rag_schema_exists(database) is True
         database.close()
 
     def test_the_vector_column_has_the_embedder_width(self, rag: Callable[[], PostgresDB]) -> None:

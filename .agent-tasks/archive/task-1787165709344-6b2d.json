@@ -1,0 +1,18 @@
+{
+  "task_id": "task-1787165709344-6b2d",
+  "agent_id": "agent-codex-gpt5-strategy",
+  "objective": "Qualify all runtime pgvector casts so RAG storage and search work with tenant-only search paths.",
+  "declared_files": [
+    "src/db/rag_repositories.py"
+  ],
+  "status": "completed",
+  "opened_at": "2026-08-19T18:55:09Z",
+  "updated_at": "2026-08-19T18:56:34Z",
+  "closed_at": "2026-08-19T18:56:34Z",
+  "result_summary": "Schema-qualified every runtime pgvector cast and the cosine-distance operator, restoring storage and semantic search under tenant-only search paths. The 56-test RAG, search-surface, and embed-worker slice passes; ruff, format, strict mypy, and diff checks pass.",
+  "actual_files": [
+    "src/db/rag_repositories.py"
+  ],
+  "scope_changes": [],
+  "blocked_by": null
+}

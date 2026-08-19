@@ -1,9 +1,8 @@
 """Concurrency guards for the PostgreSQL crawl ledger's advisory-lock sections.
 
 ``reserve_fetch`` and ``try_acquire_slot`` are read-modify-write: each reads
-current state, decides, then writes. Under SQLite they were serialized by
-``BEGIN IMMEDIATE``, which locks the whole database. PostgreSQL has no such
-database-wide lock, so both take ``pg_advisory_xact_lock`` keyed on the domain.
+current state, decides, then writes. Both take ``pg_advisory_xact_lock`` keyed
+on the domain so competing callers serialize their decisions.
 
 Every other ledger test drives one caller at a time, which cannot distinguish a
 correct lock from a missing one — a single caller never interleaves with itself.

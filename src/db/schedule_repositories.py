@@ -29,7 +29,7 @@ from src.domain.capture_job import CaptureRecord, CaptureState, validate_transit
 from src.domain.schedule import CronExpression, RefetchSchedule, ScheduleRun, ScheduleRunOutcome
 from src.services.capture import CaptureObservation
 
-from .migrations import PostgresMigration, apply_postgres_migrations
+from .schema import migrate_component, require_component_current
 
 CaptureLoader = Callable[[int], CaptureRecord | None]
 
@@ -48,13 +48,6 @@ class DuplicateSchedule(ValueError):
 
 class LostScheduleClaim(RuntimeError):
     """Raised when another worker has reclaimed an expired schedule lease."""
-
-
-def _add_postgres_claim_columns(cursor: Any) -> None:
-    cursor.execute("ALTER TABLE refetch_schedules ADD COLUMN IF NOT EXISTS claim_token TEXT")
-    cursor.execute(
-        "ALTER TABLE refetch_schedules ADD COLUMN IF NOT EXISTS claimed_until TIMESTAMPTZ"
-    )
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -112,7 +105,7 @@ def build_schedule_repository(
 
 
 def ensure_schedule_schema(database: Any) -> None:
-    """Create scheduler tables, migrate, and bind the refetch operations.
+    """Verify scheduler migrations and bind the refetch operations.
 
     ``find_content_by_hash`` and ``attach_capture_content`` are bound onto the
     adapter instance here rather than declared inside :class:`PostgresDB`. That
@@ -120,7 +113,7 @@ def ensure_schedule_schema(database: Any) -> None:
     edit to gain refetch support, and a deployment that never schedules
     anything carries none of this behavior.
     """
-    PostgresScheduleRepository(database.connection).create_schema()
+    require_component_current(database.connection, "scheduler")
     bind_refetch_operations_postgres(database)
 
 
@@ -141,77 +134,8 @@ class PostgresScheduleRepository:
         self.claim_lease = timedelta(seconds=claim_lease_seconds)
 
     def create_schema(self) -> None:
-        """Create scheduler tables and relax the legacy capture constraint."""
-        import psycopg
-
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS refetch_schedules (
-                    id SERIAL PRIMARY KEY,
-                    url TEXT NOT NULL,
-                    cron_expression TEXT NOT NULL,
-                    enabled BOOLEAN NOT NULL DEFAULT TRUE,
-                    next_run_at TIMESTAMPTZ,
-                    last_run_at TIMESTAMPTZ,
-                    claim_token TEXT,
-                    claimed_until TIMESTAMPTZ,
-                    created_at TIMESTAMPTZ NOT NULL,
-                    UNIQUE(url, cron_expression)
-                )
-                """
-            )
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS schedule_runs (
-                    id SERIAL PRIMARY KEY,
-                    schedule_id INTEGER NOT NULL
-                        REFERENCES refetch_schedules(id) ON DELETE CASCADE,
-                    capture_id INTEGER,
-                    content_id INTEGER,
-                    outcome TEXT NOT NULL,
-                    unchanged BOOLEAN NOT NULL DEFAULT FALSE,
-                    started_at TIMESTAMPTZ NOT NULL,
-                    error_code TEXT,
-                    message TEXT
-                )
-                """
-            )
-            cursor.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_refetch_schedules_due
-                ON refetch_schedules(enabled, next_run_at)
-                """
-            )
-            cursor.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_schedule_runs_schedule
-                ON schedule_runs(schedule_id, started_at DESC)
-                """
-            )
-
-        def relax_capture_constraint(cursor: Any) -> None:
-            # The default name is stable for a UNIQUE(scrap_id) declaration.
-            try:
-                cursor.execute(
-                    "ALTER TABLE capture_jobs DROP CONSTRAINT IF EXISTS capture_jobs_scrap_id_key"
-                )
-                cursor.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_capture_jobs_scrap ON capture_jobs(scrap_id)"
-                )
-            except psycopg.errors.UndefinedTable:
-                # capture_jobs is created by PostgresDB; nothing to relax yet.
-                pass
-
-        apply_postgres_migrations(
-            self.connection,
-            "scheduler",
-            (
-                PostgresMigration(1, "bootstrap", lambda _cursor: None),
-                PostgresMigration(2, "shared capture content", relax_capture_constraint),
-                PostgresMigration(3, "expiring schedule claims", _add_postgres_claim_columns),
-            ),
-        )
+        """Run the explicit scheduler migration component."""
+        migrate_component(self.connection, "scheduler")
 
     def add(self, schedule: RefetchSchedule) -> RefetchSchedule:
         import psycopg

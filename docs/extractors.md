@@ -244,10 +244,11 @@ lab posture), so treat extractor management as trusted-network functionality.
 
 ## Storage
 
-Two tables, created idempotently by the adapters (no migration needed):
+Two PostgreSQL tables are installed by the ordered `core` migration component:
 `extractors` (definitions) and `extraction_results` (one row per
-capture-extractor pair; `records`/`errors` are JSONB on PostgreSQL, JSON
-text on SQLite; rows cascade away with their capture or extractor).
+capture-extractor pair, with `records`/`errors` stored as JSONB). Foreign keys
+cascade rows away with their capture or extractor. Runtime services verify the
+component version and never create these tables.
 
 ## Limitations
 

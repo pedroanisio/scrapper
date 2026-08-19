@@ -1,9 +1,8 @@
 """Postgres crawl repository plumbing: SQL shape, params, conflict handling.
 
-Mirrors the extractor suite: mocked-connection plumbing tests always run and
-cover the Postgres SQL paths; the behavioral guarantees (real ON CONFLICT,
-FK cascades) are proven by the SQLite behavioral suite and, in CI, by a live
-Postgres run of the same operations.
+Mocked-connection plumbing tests cover SQL shape and parameters; the behavioral
+suite in ``test_crawl_repository.py`` proves real PostgreSQL conflicts,
+transactions, and foreign-key cascades.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Behavioral tests for the SQLite crawl repository and frontier semantics."""
+"""Behavioral tests for the PostgreSQL crawl repository and frontier semantics."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from src.db.crawl_repositories import (
     ensure_crawl_schema,
 )
 from src.db.postgres_db import PostgresDB
+from src.db.schema import migrate_component
 from src.domain.crawl_job import CrawlState, InvalidCrawlTransition
 from src.domain.scoping import ScopeKind, UrlScope
 
@@ -31,12 +32,12 @@ def repo(db: PostgresDB):  # type: ignore[no-untyped-def]
     return build_crawl_repository(db)
 
 
-def test_schema_exists_only_after_ensure(
+def test_schema_is_installed_before_runtime_ensure(
     new_database: Callable[[], PostgresDB], tmp_path: Path
 ) -> None:
     fresh = new_database()
     try:
-        assert crawl_schema_exists(fresh) is False
+        assert crawl_schema_exists(fresh) is True
         ensure_crawl_schema(fresh)
         assert crawl_schema_exists(fresh) is True
     finally:
@@ -71,10 +72,12 @@ def test_respect_robots_roundtrips(db: PostgresDB) -> None:
 def test_existing_crawl_jobs_without_the_column_are_migrated(
     new_database: Callable[[], PostgresDB],
 ) -> None:
-    # Simulate a pre-robots crawl_jobs table, then let ensure_crawl_schema
-    # add the column and backfill the default.
+    # Simulate the component immediately before the robots migration, then run
+    # the explicit control plane rather than a runtime ensure helper.
     old = new_database()
     try:
+        old.connection.execute("DROP TABLE crawl_urls, crawl_jobs CASCADE")
+        old.connection.execute("DELETE FROM schema_version WHERE component = 'crawl'")
         old.connection.execute(
             """
             CREATE TABLE crawl_jobs (
@@ -92,6 +95,7 @@ def test_existing_crawl_jobs_without_the_column_are_migrated(
             "('https://example.com/', 1, 'domain', 'example.com', 10, 'running', now(), now())",
         )
         old.connection.commit()
+        migrate_component(old.connection, "crawl")
         ensure_crawl_schema(old)
         migrated = build_crawl_repository(old).get(1)
         assert migrated is not None

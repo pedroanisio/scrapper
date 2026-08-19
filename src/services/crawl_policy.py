@@ -90,8 +90,8 @@ def build_crawl_ledger(settings: Any) -> "PostgresCrawlLedger":
     def connect() -> Any:
         return psycopg.connect(
             dbname=settings.postgres_db,
-            user=settings.postgres_user,
-            password=settings.postgres_password.get_secret_value(),
+            user=settings.postgres_runtime_user,
+            password=settings.postgres_runtime_password.get_secret_value(),
             host=settings.postgres_host,
             port=settings.postgres_port,
         )
@@ -105,44 +105,17 @@ class PostgresCrawlLedger:
     Two operations here are read-modify-write and must not interleave between
     workers: ``reserve_fetch`` (reads the last fetch, then writes the next
     reservation) and ``try_acquire_slot`` (counts live leases, then inserts one
-    if there is room). Under SQLite these were serialized by ``BEGIN
-    IMMEDIATE``, which locks the whole database. PostgreSQL has no such
-    database-wide lock, so both take a per-domain advisory lock for the length
-    of the transaction instead. That keeps the critical section scoped to one
+    if there is room). Both take a per-domain PostgreSQL advisory lock for the
+    length of the transaction. That keeps the critical section scoped to one
     domain, so pacing ``example.com`` never blocks a capture of another site.
     """
 
     def __init__(self, connection_factory: Callable[[], Any]) -> None:
         self._connect_to_database = connection_factory
-        with self._connect() as connection, connection.cursor() as cursor:
-            # Compose starts capture, scheduler and scraper workers together and
-            # each builds a ledger, so this DDL runs concurrently. PostgreSQL's
-            # CREATE TABLE IF NOT EXISTS is not safe under that race: two
-            # sessions both find the table absent and the loser fails with a
-            # duplicate pg_type key rather than a clean no-op. Serializing
-            # bootstrap on one advisory lock makes concurrent startup ordinary.
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
-                (_LEDGER_LOCK_NAMESPACE, "__bootstrap__"),
-            )
-            cursor.execute(
-                "CREATE TABLE IF NOT EXISTS crawl_ledger ("
-                "domain TEXT PRIMARY KEY, last_fetched_at DOUBLE PRECISION NOT NULL)"
-            )
-            cursor.execute(
-                "CREATE TABLE IF NOT EXISTS crawl_leases ("
-                "domain TEXT NOT NULL, lease_id TEXT NOT NULL, "
-                "expires_at DOUBLE PRECISION NOT NULL, PRIMARY KEY (domain, lease_id))"
-            )
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS ix_crawl_leases_expiry "
-                "ON crawl_leases(domain, expires_at)"
-            )
-            cursor.execute(
-                "CREATE TABLE IF NOT EXISTS domain_directives ("
-                "domain TEXT PRIMARY KEY, crawl_delay DOUBLE PRECISION, "
-                "updated_at DOUBLE PRECISION NOT NULL)"
-            )
+        from src.db.schema import require_component_current
+
+        with self._connect() as connection:
+            require_component_current(connection, "operations")
 
     @contextmanager
     def _connect(self) -> Iterator[Any]:
