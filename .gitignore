@@ -25,3 +25,4 @@ doc-quarantine.sh
 quarantine-manifest.json
 _ingest/
 artifacts/
+.agent-tasks/

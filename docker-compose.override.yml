@@ -1,0 +1,8 @@
+# Host-local overrides for this shared dev box (not for production).
+# - Postgres: host port 5432 belongs to another project (problem-studio's db);
+#   publish this stack's db on loopback 5457 instead. `!override` replaces the
+#   base list — plain merging would append and still collide.
+services:
+  db:
+    ports: !override
+      - "127.0.0.1:5457:5432"
